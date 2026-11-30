@@ -31,7 +31,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `APP_PASSCODE` — 로그인 대신 쓰는 비밀번호. 비용이 들거나 데이터를 바꾸는 API는 전부 확인
 - `FIREBASE_API_KEY`, `FIREBASE_APPID` — Firebase 웹 설정 (프로젝트 ID 기본값 `focus-app-76679`, `FIREBASE_PROJECT_ID`로 변경 가능)
 - `AI_DAILY_LIMIT_USD` — 하루 AI 비용 한도(달러). 없으면 2. `0` 이면 모든 AI 호출 중지 (킬 스위치)
-- `CRON_SECRET` — Vercel Cron 보호용 임의 문자열. 없으면 월요일 자동 브리핑이 돌지 않는다 (화면 버튼으로는 가능)
+- `CRON_SECRET` — (선택) Vercel Cron 보호용 임의 문자열. 없어도 자동 브리핑은 돈다: 그때는 한국 시간 월요일에만 받고, 한 주 1번만 실행(잠금)
 - `COMMAND_SIGNING_SECRET` — 실전 주문 명령 서명키. 노트북 `.env`와 같은 값. 없으면 실제 매수/매도 버튼이 꺼짐
 - 시장조사 프로그램(`research/`): `NAVER_SEARCHAD_CUSTOMER_ID`, `NAVER_SEARCHAD_ACCESS_LICENSE`, `NAVER_SEARCHAD_SECRET_KEY` (네이버 검색광고 → 도구 → API 사용 관리),
   `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` (NAVER API HUB, 네이버 클라우드 콘솔. 2026-07-31 이후 새 키는 HUB 에서만 발급).
@@ -89,7 +89,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - Next.js 위치(`app/dept/marketing/`, `app/api/marketing/`, `app/research/`, `app/api/research/`, `app/board/`, `app/api/board/`)에는 연결선 한 줄짜리 파일만 둔다.
   (예외: route 파일의 `dynamic`·`maxDuration` 설정 줄)
 - 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`. 공용 `COL` 에 넣지 않는다.
-- Vercel Cron: `vercel.json` (매주 일요일 22:00 UTC = 월요일 07:00 한국 시간 → `/api/marketing/cron/weekly`, `CRON_SECRET` 으로 보호). Hobby 는 하루 1번까지.
+- Vercel Cron: `vercel.json` (매주 일요일 22:00 UTC = 월요일 07:00 한국 시간 → `/api/marketing/cron/weekly`). 보호: `CRON_SECRET` 이 있으면 그 값, 없으면 월요일에만 + 주 1회 잠금. Hobby 는 크론마다 하루 1번까지.
 - 경계 검사 `scripts/check-module-boundaries.mjs` 가 `npm run build` 전(prebuild)에 돈다. 어기면 배포되지 않는다.
   새 모듈을 만들면 이 스크립트의 `MODULES` 에 추가한다.
 - 테스트: `npm run test:marketing`, `npm run test:research`, `npm run test:board`

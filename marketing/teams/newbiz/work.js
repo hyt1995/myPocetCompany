@@ -7,7 +7,7 @@
 // 화면이 순서대로 부르고, 서버는 주기적으로 아무것도 하지 않는다. (월요일 브리핑만 Vercel Cron 이 깨운다)
 // 비용: 자료 모으기 = Haiku + 웹 검색(최대 8~10번, 번당 $0.01), 글쓰기·회의 = 직원 모델 등급(기본 Sonnet).
 
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, runTransaction, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { callClaude, getTodaySpend, httpError, MODELS, publishPost, requireDb, webSearchTool } from '../../core/server';
 import { MKT_COL } from '../../server/collections';
 import { buildMarketingSystemPrompt, listTeam } from '../../server/team';
@@ -371,11 +371,28 @@ export async function runStep(weekKey, stepId, action, body = {}) {
   return getWeekWithSpend(weekKey);
 }
 
-// 월요일 아침 자동 브리핑 (Vercel Cron). 이미 썼으면 건너뛴다.
+// 월요일 아침 자동 브리핑 (Vercel Cron). 이미 썼거나 지금 쓰는 중이면 건너뛴다.
+// 누가 주소를 여러 번 불러도 한 주에 브리핑 1번만 돈다 (잠금 + 완료 확인). 비용 상한도 그만큼.
+const CRON_LOCK_MS = 15 * 60_000;
+
+async function acquireCronLock(weekKey) {
+  const ref = workRef(weekKey);
+  return runTransaction(requireDb(), async (tx) => {
+    const snap = await tx.get(ref);
+    const d = snap.exists() ? snap.data() : {};
+    if (d.steps?.briefing?.status === 'done') return 'done';
+    if (d.cronLockAt && Date.now() - d.cronLockAt < CRON_LOCK_MS) return 'running';
+    if (snap.exists()) tx.update(ref, { cronLockAt: Date.now() });
+    else tx.set(ref, { team: TEAM_ID, weekKey, steps: {}, cronLockAt: Date.now(), createdAt: serverTimestamp(), updatedAt: Date.now() });
+    return 'locked';
+  });
+}
+
 export async function runMondayBriefing() {
   const weekKey = weekKeyOf();
+  const lock = await acquireCronLock(weekKey);
+  if (lock !== 'locked') return { weekKey, skipped: lock };
   const { week } = await getWeekWithSpend(weekKey);
-  if (week.steps.briefing?.status === 'done') return { weekKey, skipped: true };
   if (week.steps.briefing?.status !== 'collected') await runStep(weekKey, 'briefing', 'collect');
   await runStep(weekKey, 'briefing', 'write');
   return { weekKey, skipped: false };
