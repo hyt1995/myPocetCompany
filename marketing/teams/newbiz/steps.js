@@ -96,10 +96,12 @@ export function nextSpeaker(meeting) {
 }
 
 // 월요일 브리핑(v2) 다음 단계. 끝났으면 null.
-// data(시장 숫자) → collect(취재) → write(집필) → review(팀장 검수) → done | below(미달 보고)
+// data(시장 숫자) → collect(취재) → write(분석가 초안 2~8장) → lead(팀장 0·9~11장) → review(팀장 검수) → done | below(미달 보고)
+// 단계를 잘게 나눈 이유: 한 번의 요청이 서버 시간 한도(300초) 안에 넉넉히 끝나게.
 export const BRIEFING_STAGES = {
   data: '시장 숫자 모음',
   collected: '취재 끝 · 집필 전',
+  drafted: '초안 끝 · 팀장 집필 전',
   written: '집필 끝 · 검수 전',
   insufficient: '자료 부족',
   below: '미달 보고 (게시 안 함)',
@@ -118,6 +120,8 @@ export function briefingNext(b) {
       return (b.collectAttempts || 0) < 2 ? 'collect' : null;
     case 'collected':
       return 'write';
+    case 'drafted':
+      return 'lead';
     case 'written':
       return 'review';
     default:

@@ -18,10 +18,29 @@ const STATUS = {
 const BRIEFING_BUSY = {
   data: '브리핑: 환율·코인 시세와 핫 검색어 모으는 중… (10~20초)',
   collect: '브리핑: 증시·정치경제·코인/해외판매·검색어 4곳 동시 취재 중… (1~3분)',
-  write: '브리핑: 분석가가 2~8장, 팀장이 0·9~11장 쓰는 중… (2~4분)',
+  write: '브리핑: 분석가가 2~8장 초안 쓰는 중… (1~2분)',
+  lead: '브리핑: 팀장이 핵심 판단·복기·다음 주 시나리오·회사 제안 쓰는 중… (1~2분)',
   review: '브리핑: 팀장이 100점 기준으로 검수 중… (30초~1분)',
 };
 const isV2 = (b) => b?.version === 2;
+// 중간에 멈춘 브리핑인지 (시작은 했고 아직 끝나지 않음)
+const briefingMidway = (b) => isV2(b) && Boolean(b.stage) && Boolean(briefingNext(b));
+// 연결이 끊기거나 서버 시간 한도로 끊긴 경우만 자동으로 다시 시도한다 (비용 한도·내용 오류는 다시 하지 않음)
+const isTransient = (err) => /HTTP 50[234]|Failed to fetch|Load failed|NetworkError|network|fetch/i.test(err?.message || '');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 화면이 꺼져 있거나 다른 앱에 가 있으면 돌아올 때까지 기다린다
+function whenVisible() {
+  if (typeof document === 'undefined' || !document.hidden) return Promise.resolve();
+  return new Promise((resolve) => {
+    const on = () => {
+      if (!document.hidden) {
+        document.removeEventListener('visibilitychange', on);
+        resolve();
+      }
+    };
+    document.addEventListener('visibilitychange', on);
+  });
+}
 // 브리핑 카드 상태 표시
 function briefingStatus(b) {
   if (!b) return null;
@@ -59,6 +78,16 @@ export default function WeeklyWork({ members, initialWeek }) {
     load(weekKey);
   }, [load, weekKey]);
 
+  // 중간에 멈춘 브리핑(화면을 닫았거나 연결이 끊김)은 화면을 다시 열면 자동으로 이어서 한다
+  const [resumedWeek, setResumedWeek] = useState('');
+  useEffect(() => {
+    if (!data || busy || resumedWeek === data.week.weekKey) return;
+    if (!briefingMidway(data.week.steps.briefing)) return;
+    setResumedWeek(data.week.weekKey);
+    runStep(STEPS[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, busy, resumedWeek]);
+
   const nameOf = (id) => members[id]?.name || id;
 
   async function call(stepId, action, extra = {}) {
@@ -75,12 +104,27 @@ export default function WeeklyWork({ members, initialWeek }) {
     let w = week;
     if (step.id === 'briefing') {
       if (restart) w = await call('briefing', 'reset');
-      for (let i = 0; i < 10; i += 1) {
+      let retries = 0;
+      for (let i = 0; i < 14; i += 1) {
         const b = w.steps.briefing;
         const nextStage = briefingNext(isV2(b) ? b : undefined);
         if (!nextStage || (!isV2(b) && b?.status === 'done' && !restart)) break;
         setBusy(BRIEFING_BUSY[nextStage]);
-        w = await call('briefing', 'advance');
+        try {
+          await whenVisible();
+          w = await call('briefing', 'advance');
+          retries = 0;
+        } catch (err) {
+          // 연결이 끊긴 경우: 서버는 그 단계를 끝냈을 수도 있으니 최신 상태를 다시 읽고 이어서 한다
+          if (!isTransient(err) || retries >= 3) throw err;
+          retries += 1;
+          setBusy(`연결이 끊겨서 다시 이어 가는 중… (${retries}/3)`);
+          await sleep(5000);
+          await whenVisible();
+          const fresh = await api(`/api/marketing/teams/newbiz/weeks/${weekKey}`);
+          setData(fresh);
+          w = fresh.week;
+        }
       }
       return w;
     }
@@ -194,7 +238,13 @@ export default function WeeklyWork({ members, initialWeek }) {
       <button type="button" disabled={!!busy} onClick={runAll} style={{ width: '100%', marginTop: 8 }}>
         {doneCount === STEPS.length ? '이번 주 업무 끝 ✓' : '이번 주 한 번에 진행'}
       </button>
-      {busy && <p className="msg">{busy}</p>}
+      {busy && (
+        <p className="msg">
+          {busy}
+          <br />
+          <span className="hint">화면을 끄거나 다른 앱으로 가면 잠깐 멈출 수 있어요. 돌아오면 자동으로 이어서 해요.</span>
+        </p>
+      )}
       {error && <p className="msg error">{error}</p>}
 
       <div className="member-list" style={{ marginTop: 12 }}>
@@ -228,11 +278,12 @@ function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote,
   let runLabel = '실행';
   let restart = false;
   if (step.id === 'briefing') {
+    // 중간에 멈춘 상태여도 [실행] 한 번이면 끝까지 이어서 한다
     const nextStage = briefingNext(isV2(s) ? s : undefined);
     if (s.status === 'done' || (isV2(s) && !nextStage)) {
       runLabel = '다시 하기';
       restart = true;
-    } else if (isV2(s) && s.stage) runLabel = '이어서 하기';
+    }
   } else if (s.status === 'collected' && s.notes?.trim()) runLabel = '이어서 쓰기';
   else if (s.status === 'done') runLabel = '다시 하기';
   else if (step.id === 'meeting' && s.status === 'running') runLabel = '회의 계속';

@@ -335,8 +335,8 @@ async function runBriefing(weekKey, week, exists, action) {
   const ctx = { weekKey, range: week.range, briefing: current };
   if (action === 'advance') {
     const next = briefingNext(current?.version === 2 ? current : undefined);
-    if (next === 'write' || next === 'review') ctx.members = await teamMembers();
-    if (next === 'write') {
+    if (next === 'write' || next === 'lead' || next === 'review') ctx.members = await teamMembers();
+    if (next === 'lead') {
       // 지난주 브리핑의 '다음 주 일정과 시나리오' → 이번 주 복기 (읽기 1번)
       const prev = await getDoc(workRef(week.range.prevKey));
       ctx.lastWeekText = prev.exists() ? prev.data().steps?.briefing?.text || '' : '';

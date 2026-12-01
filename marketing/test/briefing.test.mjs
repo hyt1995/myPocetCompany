@@ -147,6 +147,7 @@ test('브리핑 단계 순서', () => {
   assert.equal(briefingNext({ version: 2, stage: 'insufficient', collectAttempts: 1 }), 'collect');
   assert.equal(briefingNext({ version: 2, stage: 'insufficient', collectAttempts: 2 }), null);
   assert.equal(briefingNext({ version: 2, stage: 'collected' }), 'write');
+  assert.equal(briefingNext({ version: 2, stage: 'drafted' }), 'lead');
   assert.equal(briefingNext({ version: 2, stage: 'written' }), 'review');
   assert.equal(briefingNext({ version: 2, stage: 'done' }), null);
   assert.equal(briefingNext({ version: 2, stage: 'below' }), null);

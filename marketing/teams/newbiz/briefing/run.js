@@ -3,7 +3,8 @@
 //   data      프로그램: 환율·코인 시세, 핫 검색어 주간 순위            (AI 없음)
 //   collect   취재 4종 동시: 증시 / 정치·경제 / 코인·해외판매 / 검색어  (Haiku + 웹 검색, JSON 사건 카드)
 //             → 프로그램이 카드 검사 (출처가 검색 결과에 있나, 기간 안인가). 부족하면 글을 쓰지 않는다.
-//   write     집필: A(2~4장)·B(5~8장) 동시 → C(0·9~11장, 팀장)             (직원 모델)
+//   write     초안: A(2~4장)·B(5~8장) 동시 (분석가)                         (직원 모델)
+//   lead      팀장 집필: C(0·9~11장)                                          (직원 모델)
 //   review    팀장 100점 채점. 80점 이상이면 게시판. 아니면 1번 다시 쓰고, 그래도 미달이면 게시하지 않고 '미달 보고'.
 //
 // 화면은 끝날 때까지 advance 를 반복해 부르고, 월요일 크론은 시간 안에서 이어서 부른다.
@@ -23,7 +24,7 @@ const PROGRAM_REFS = Object.fromEntries(Object.entries(DATA_SOURCES).map(([k, v]
 const PROGRAM_SOURCES = Object.values(DATA_SOURCES);
 
 // 단계별 대략 걸리는 시간(초). 크론이 시간 안에 끝낼 수 있는지 볼 때 쓴다.
-export const STAGE_SECONDS = { data: 20, collect: 150, write: 200, review: 60 };
+export const STAGE_SECONDS = { data: 20, collect: 150, write: 130, lead: 100, review: 60 };
 
 export function briefingPeriod(range) {
   return { period: { from: range.prevMonday, to: range.prevSunday }, next: { from: range.monday, to: range.sunday } };
@@ -140,39 +141,59 @@ async function writePart(member, shared, task, purpose, maxTokens) {
   });
 }
 
-async function stageWrite(b, { members, lastWeekPlan }) {
+function checkPart(b, text) {
+  const chk = checkRefs(text || '', allowedSources(b));
+  return { text: markInvalidRefs(text || '', chk.invalid), invalid: chk.invalid };
+}
+
+// 초안: 분석가가 A(2~4장)·B(5~8장)를 동시에. 다시 쓰기면 팀장이 지적한 파트만.
+async function stageDraft(b, { members }) {
   const analyst = members['mkt-analyst'];
-  const lead = members['mkt-lead'];
   const shared = materials(b);
   const fix = b.fix || {};
   const rewriting = (b.rewrites || 0) > 0;
   const parts = { ...(b.parts || {}) };
   const cost = {};
-
-  const needA = !rewriting || fix.A || !parts.A;
-  const needB = !rewriting || fix.B || !parts.B;
+  const needA = !rewriting || Boolean(fix.A) || !parts.A;
+  const needB = !rewriting || Boolean(fix.B) || !parts.B;
   const [ra, rb] = await Promise.all([
     needA ? writePart(analyst, shared, BP.partA({ fix: fix.A }), 'newbiz:briefing:write:A', 5000) : null,
     needB ? writePart(analyst, shared, BP.partB({ fix: fix.B }), 'newbiz:briefing:write:B', 5000) : null,
   ]);
-  if (ra) [parts.A, cost.A] = [ra.reply, ra.costUsd];
-  if (rb) [parts.B, cost.B] = [rb.reply, rb.costUsd];
-
-  if (!rewriting || needA || needB || fix.C || !parts.C) {
-    const drafts = `[팀원 초안: 2~8장]\n${parts.A}\n\n${parts.B}`;
-    const rc = await writePart(lead, shared, `${drafts}\n\n${BP.partC({ fix: fix.C, lastWeekPlan })}`, 'newbiz:briefing:write:C', 4000);
-    [parts.C, cost.C] = [rc.reply, rc.costUsd];
-  }
-
-  const allowed = allowedSources(b);
-  const invalid = [];
-  for (const k of ['A', 'B', 'C']) {
-    const chk = checkRefs(parts[k] || '', allowed);
+  const invalid = [...(b.invalidRefs || [])];
+  for (const [k, r] of [['A', ra], ['B', rb]]) {
+    if (!r) continue;
+    const chk = checkPart(b, r.reply);
+    parts[k] = chk.text;
     invalid.push(...chk.invalid);
-    parts[k] = markInvalidRefs(parts[k] || '', chk.invalid);
+    cost[k] = r.costUsd;
   }
   const key = rewriting ? 'rewrite' : 'write';
-  return { ...b, stage: 'written', parts, invalidRefs: [...new Set(invalid)], costs: { ...b.costs, [key]: (b.costs?.[key] || 0) + sum(cost) } };
+  return {
+    ...b,
+    stage: 'drafted',
+    parts,
+    redoLead: !rewriting || needA || needB || Boolean(fix.C) || !parts.C,
+    invalidRefs: [...new Set(invalid)],
+    costs: { ...b.costs, [key]: (b.costs?.[key] || 0) + sum(cost) },
+  };
+}
+
+// 팀장 집필: C(0·9~11장). 초안이 바뀌지 않았고 팀장 지적도 없으면 그대로 둔다.
+async function stageLead(b, { members, lastWeekPlan }) {
+  if (!b.redoLead && b.parts?.C) return { ...b, stage: 'written' };
+  const lead = members['mkt-lead'];
+  const drafts = `[팀원 초안: 2~8장]\n${b.parts?.A || ''}\n\n${b.parts?.B || ''}`;
+  const r = await writePart(lead, materials(b), `${drafts}\n\n${BP.partC({ fix: b.fix?.C, lastWeekPlan })}`, 'newbiz:briefing:write:C', 4000);
+  const chk = checkPart(b, r.reply);
+  const key = (b.rewrites || 0) > 0 ? 'rewrite' : 'write';
+  return {
+    ...b,
+    stage: 'written',
+    parts: { ...b.parts, C: chk.text },
+    invalidRefs: [...new Set([...(b.invalidRefs || []), ...chk.invalid])],
+    costs: { ...b.costs, [key]: (b.costs?.[key] || 0) + (r.costUsd || 0) },
+  };
 }
 
 function titleOf(b) {
@@ -261,7 +282,8 @@ export async function advanceBriefing(ctx, action = 'advance') {
   if (!step) return b;
   if (step === 'data') b = await stageData(b);
   else if (step === 'collect') b = await stageCollect(b);
-  else if (step === 'write') b = await stageWrite(b, { members: ctx.members, lastWeekPlan: chapterBody(ctx.lastWeekText || '', 10).slice(0, 3000) });
+  else if (step === 'write') b = await stageDraft(b, { members: ctx.members });
+  else if (step === 'lead') b = await stageLead(b, { members: ctx.members, lastWeekPlan: chapterBody(ctx.lastWeekText || '', 10).slice(0, 3000) });
   else if (step === 'review') b = await stageReview(b, { members: ctx.members });
   b.costUsd = sum(b.costs);
   b.updatedAt = Date.now();
