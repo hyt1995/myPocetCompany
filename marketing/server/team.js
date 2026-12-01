@@ -37,6 +37,13 @@ export async function listTeam() {
       existing.set(seed.id, { ...old, ...patch });
       continue;
     }
+    if (old && old.systemPrompt !== seed.systemPrompt && LEGACY_DEFAULT_PROMPT_HASHES.includes(promptHash(old.systemPrompt))) {
+      // 예전 기본 지침 그대로면(사장님이 고친 적 없음) 새 기본 지침으로 바꾼다. 한 번만 쓴다.
+      const patch = { systemPrompt: seed.systemPrompt, updatedAt: Date.now() };
+      await updateDoc(doc(db, MKT_COL.members, seed.id), patch);
+      existing.set(seed.id, { ...old, ...patch });
+      continue;
+    }
     if (old) continue;
     const data = {
       teamId: seed.teamId,

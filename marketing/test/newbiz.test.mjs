@@ -109,3 +109,15 @@ test('예전 기본 지침 지문', () => {
   assert.equal(promptHash('abc'), promptHash('abc'));
   assert.notEqual(promptHash('abc'), promptHash('abd'));
 });
+
+test('시장 탐색: 지역이 주마다 돌고, 화장품·영양제로 범위를 좁히지 않는다', async () => {
+  const P = await import('../teams/newbiz/prompts.js');
+  const range = { monday: '2026-11-30', sunday: '2026-12-06' };
+  const a = P.exploreCollect({ today: '2026-12-02', range, weekKey: '2026-W49', lastWeekSignals: ['일본 선크림'] });
+  const b = P.exploreCollect({ today: '2026-12-09', range, weekKey: '2026-W50', lastWeekSignals: [] });
+  assert.notEqual(P.exploreFocus('2026-W49').regions, P.exploreFocus('2026-W50').regions);
+  assert.match(a, /범위가 아니다/);
+  assert.match(a, /일본 선크림/);
+  assert.doesNotMatch(b, /지난주에 이미 낸 신호/);
+  assert.doesNotMatch(a, /Qoo10 재팬·라쿠텐·@cosme 의 한국 화장품/);
+});

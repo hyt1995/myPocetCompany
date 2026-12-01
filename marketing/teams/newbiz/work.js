@@ -30,7 +30,7 @@ import { isWeekKey, kstToday, weekKeyOf, weekRange } from './week';
 
 const TEAM_ID = 'newbiz';
 const MEMBER_OF = { planner: 'mkt-planner', analyst: 'mkt-analyst', lead: 'mkt-lead' };
-const SEARCH_LIMITS = { explore: 10, deep: 10 }; // 웹 검색 최대 횟수 (비용 상한). 브리핑은 briefing/prompts.js 의 TOPICS
+const SEARCH_LIMITS = { explore: 12, deep: 10 }; // 웹 검색 최대 횟수 (비용 상한). 브리핑은 briefing/prompts.js 의 TOPICS
 const MAX_NOTE = 1000;
 
 const workRef = (weekKey) => doc(requireDb(), MKT_COL.work, `${TEAM_ID}_${weekKey}`);
@@ -77,7 +77,12 @@ async function collect(week, step, members, body) {
   const today = kstToday();
   const directive = week.steps.directive;
   let prompt;
-  if (step.id === 'explore') prompt = P.exploreCollect({ today, range });
+  if (step.id === 'explore') {
+    // 지난주에 낸 신호 이름 (읽기 1번) → 같은 신호를 반복하지 않게
+    const prev = await getDoc(workRef(range.prevKey));
+    const lastWeekSignals = signalNames(prev.exists() ? prev.data().steps?.explore?.text : '');
+    prompt = P.exploreCollect({ today, range, weekKey: week.weekKey, lastWeekSignals });
+  }
   else prompt = P.deepCollect({ today, directive: directive?.text, ownerNote: directive?.ownerNote });
 
   const r = await searchAndWrite({
@@ -172,6 +177,11 @@ function writeInput(week, step, body) {
     default:
       throw httpError(400, '글쓰기가 없는 단계예요.');
   }
+}
+
+// 시장 탐색 글에서 '### 신호 N: 이름' 의 이름만 꺼낸다
+export function signalNames(text) {
+  return [...String(text || '').matchAll(/^###\s*신호\s*\d+\s*[:：]\s*(.+)$/gm)].map((m) => m[1].trim().slice(0, 60)).slice(0, 10);
 }
 
 // 주간 보고서에 넘길 브리핑 요약: v2 는 0장(핵심 판단)과 11장(회사 제안), 예전 형식은 앞부분
