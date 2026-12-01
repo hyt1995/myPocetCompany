@@ -185,6 +185,15 @@ export default function WeeklyWork({ members, initialWeek }) {
       }
     });
 
+  // 대표가 오늘만 AI 비용 한도를 늘린다 (쓴 돈 기록은 그대로)
+  const extendToday = () =>
+    guard(async () => {
+      if (!window.confirm('오늘만 AI 비용 한도를 $1 늘릴까요?\n(약 1,400원. 쓴 돈 기록은 그대로 남아요)')) return;
+      setBusy('한도를 늘리는 중…');
+      const r = await api('/api/ai-budget', { method: 'POST', body: JSON.stringify({ addUsd: 1 }) });
+      setData((d) => (d ? { ...d, spend: r.spend } : d));
+    });
+
   const decide = (decision, memo) =>
     guard(async () => {
       setBusy('결정을 저장하는 중…');
@@ -230,9 +239,17 @@ export default function WeeklyWork({ members, initialWeek }) {
       </div>
 
       {spend && (
-        <p className="hint">
-          오늘 AI 비용 ${spend.spentUsd.toFixed(3)} / 하루 한도 ${spend.limitUsd}
-        </p>
+        <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+          <span className="hint">
+            오늘 AI 비용 ${spend.spentUsd.toFixed(3)} / 하루 한도 ${spend.limitUsd}
+            {spend.extraUsd ? ` (기본 $${spend.baseLimitUsd} + 오늘 +$${spend.extraUsd})` : ''}
+          </span>
+          {spend.baseLimitUsd > 0 && (
+            <button type="button" className="secondary" disabled={!!busy} onClick={extendToday}>
+              오늘만 한도 +$1
+            </button>
+          )}
+        </div>
       )}
 
       <button type="button" disabled={!!busy} onClick={runAll} style={{ width: '100%', marginTop: 8 }}>

@@ -11,6 +11,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - AI: Claude API. 호출은 반드시 `lib/claude.js`의 `callClaude()` 하나만 거친다.
   호출마다 비용을 `mpc_ai_calls`에 기록하고, 하루 합계를 `mpc_ai_budget/{한국 날짜}`에 더한다.
   **킬 스위치:** 하루 합계가 `AI_DAILY_LIMIT_USD`(기본 $2)를 넘으면 모든 AI 호출을 막는다(429). 0 이면 전부 멈춤.
+  대표는 화면의 [오늘만 한도 +$1] (`POST /api/ai-budget`)로 그날 한도를 늘릴 수 있다 (한 번 최대 $5, 하루 최대 +$10). 쓴 돈 기록은 지우지 않는다.
   웹 검색은 `webSearchTool({ maxUses })` 로 붙인다 (검색 1번 $0.01, 단가는 `lib/pricing.js`). 출처는 `sources` 로 돌려준다.
 - 매매 프로그램: `worker/` (Node.js, ccxt + Firebase 웹 SDK). **사장님 노트북(Ubuntu 20.04)**에서 pm2로 돌아간다.
   사이트와는 Firestore로만 주고받는다. 규격은 `WORKER_PROTOCOL.md` — 규격을 바꾸면 문서, 사이트 `lib/`, `worker/src/`를 같이 고친다.
