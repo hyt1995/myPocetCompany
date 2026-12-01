@@ -15,6 +15,7 @@ import * as P from './prompts';
 import { checkRefs, lastTag, markInvalidRefs, notesWithRefs, numberSources, sectionFirstLine, sourceList } from './sources';
 import { advanceBriefing, STAGE_SECONDS } from './briefing/run';
 import { searchAndWrite } from './search';
+import { untilDone } from './untilDone';
 import { chapterBody } from './briefing/assemble';
 import {
   blockedReason,
@@ -77,10 +78,11 @@ async function collect(week, step, members, body) {
   const today = kstToday();
   const directive = week.steps.directive;
   let prompt;
+  let lastWeekSignals = [];
   if (step.id === 'explore') {
     // 지난주에 낸 신호 이름 (읽기 1번) → 같은 신호를 반복하지 않게
     const prev = await getDoc(workRef(range.prevKey));
-    const lastWeekSignals = signalNames(prev.exists() ? prev.data().steps?.explore?.text : '');
+    lastWeekSignals = signalNames(prev.exists() ? prev.data().steps?.explore?.text : '');
     prompt = P.exploreCollect({ today, range, weekKey: week.weekKey, lastWeekSignals });
   }
   else prompt = P.deepCollect({ today, directive: directive?.text, ownerNote: directive?.ownerNote });
@@ -109,6 +111,7 @@ async function collect(week, step, members, body) {
     collectedAt: Date.now(),
     collectCostUsd: r.costUsd,
     ownerNote: body.ownerNote ?? week.steps[step.id]?.ownerNote ?? '',
+    ...(step.id === 'explore' ? { lastWeekSignals } : {}), // 글쓰기 때도 넘겨서 같은 신호를 반복하지 않게
   };
 }
 
@@ -119,13 +122,19 @@ function writeInput(week, step, body) {
   const mine = s[step.id] || {};
   const range = week.range;
   const block = (title, text) => ({ title, body: text ? P.clip(text) : '' });
+  // 이번 단계에서 직접 모은 자료는 통째로 넘긴다 (6천 자에서 자르면 뒤쪽 출처를 못 보고 '자료가 잘렸다'고 쓴다)
+  const notesBlock = (title, text) => ({ title, body: text ? P.clip(text, P.NOTES_CLIP) : '' });
   const srcBlock = (ids) => block('출처 목록', sourceList(allSources(s, ids)));
 
   switch (step.id) {
     case 'explore':
       return {
         ...P.exploreWrite({ range }),
-        parts: [block('모은 자료', mine.notes), srcBlock(['explore'])],
+        parts: [
+          notesBlock('모은 자료', mine.notes),
+          block('지난주에 낸 신호', mine.lastWeekSignals?.length ? mine.lastWeekSignals.map((x) => `- ${x}`).join('\n') : ''),
+          srcBlock(['explore']),
+        ],
         allowed: ['explore'],
       };
     case 'directive': {
@@ -146,7 +155,7 @@ function writeInput(week, step, body) {
         ...P.deepWrite(),
         parts: [
           block('팀장 지시', s.directive?.text),
-          block('새로 모은 자료', mine.notes),
+          notesBlock('새로 모은 자료', mine.notes),
           block('이번 주 시장 신호 (앞 단계)', P.clip(s.explore?.text, 3000)),
           srcBlock(['deep', 'explore']),
         ],
@@ -204,14 +213,15 @@ async function write(week, step, members, body) {
   const member = members[step.who];
   const input = writeInput(week, step, body);
   const system = await buildMarketingSystemPrompt(member, input.extra);
-  const r = await callClaude({
+  // 한도에 걸려 잘리면 잘린 곳부터 한 번 더 이어 쓴다 (지난번 '[E' 에서 끊긴 글)
+  const r = await untilDone(callClaude, {
     department: 'marketing',
     memberId: member.id,
     purpose: `newbiz:${step.id}:write`,
     model: modelOf(member),
     system,
     messages: [{ role: 'user', content: P.materials(input.parts) || '(자료 없음)' }],
-    maxTokens: 6000, // 한국어 보고서가 잘리지 않게
+    maxTokens: 8000,
   });
 
   const allowed = allSources(week.steps, input.allowed);
@@ -228,6 +238,8 @@ async function write(week, step, members, body) {
     model: r.model,
     writtenAt: Date.now(),
     writeCostUsd: r.costUsd,
+    // 진단용: 몇 토큰 썼는지, 이어 쓰기를 몇 번 했는지, 그래도 잘렸는지
+    writeInfo: { outputTokens: r.outputTokens, continued: r.continued, stopReason: r.stopReason, cut: r.cut },
   };
   if (step.id === 'directive') {
     result.ownerNote = input.ownerNote;

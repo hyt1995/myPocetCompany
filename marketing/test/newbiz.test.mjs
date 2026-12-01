@@ -121,3 +121,51 @@ test('시장 탐색: 지역이 주마다 돌고, 화장품·영양제로 범위�
   assert.doesNotMatch(b, /지난주에 이미 낸 신호/);
   assert.doesNotMatch(a, /Qoo10 재팬·라쿠텐·@cosme 의 한국 화장품/);
 });
+
+test('잘린 글은 이어 쓰고, 그래도 잘리면 cut 으로 알린다', async () => {
+  const { untilDone, joinParts } = await import('../teams/newbiz/untilDone.js');
+  const calls = [];
+  const fake = (replies) => async (args) => {
+    calls.push(args);
+    return replies[calls.length - 1];
+  };
+  const args = { purpose: 'newbiz:explore:write', messages: [{ role: 'user', content: '자료' }], maxTokens: 8000 };
+  let r = await untilDone(
+    fake([
+      { reply: '## 흐름\n- 일본 선크림 [E', stopReason: 'max_tokens', costUsd: 0.1, usage: { output_tokens: 8000 } },
+      { reply: '3] 판매 증가\n## 끝', stopReason: 'end_turn', costUsd: 0.05, usage: { output_tokens: 20 } },
+    ]),
+    args,
+  );
+  assert.equal(r.reply, '## 흐름\n- 일본 선크림 [E3] 판매 증가\n## 끝');
+  assert.equal(r.continued, 1);
+  assert.equal(r.cut, false);
+  assert.equal(r.outputTokens, 8020);
+  assert.ok(Math.abs(r.costUsd - 0.15) < 1e-9);
+  assert.equal(calls[1].maxTokens, 4000);
+  assert.equal(calls[1].messages.at(-2).role, 'assistant');
+
+  calls.length = 0;
+  r = await untilDone(
+    fake([
+      { reply: 'a ', stopReason: 'max_tokens' },
+      { reply: 'b', stopReason: 'max_tokens' },
+    ]),
+    args,
+  );
+  assert.equal(r.reply, 'a b');
+  assert.equal(r.cut, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].messages.at(-2).content, 'a'); // 끝 공백은 지우고 보낸다
+
+  assert.equal(joinParts('줄 끝\n', '다음 줄'), '줄 끝\n다음 줄');
+});
+
+test('글쓰기 지시문에는 작업 사정 금지 규칙이 들어간다', async () => {
+  const P = await import('../teams/newbiz/prompts.js');
+  const range = { monday: '2026-11-30', sunday: '2026-12-06' };
+  for (const w of [P.exploreWrite({ range }), P.directiveWrite(), P.deepWrite(), P.reportWrite({ weekKey: '2026-W49', range })]) {
+    assert.match(w.extra, /작업 사정을 쓰지 않는다/);
+  }
+  assert.ok(P.NOTES_CLIP >= 20000);
+});

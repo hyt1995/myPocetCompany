@@ -384,6 +384,11 @@ function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote,
         <details open={step.id === 'report'}>
           <summary>결과 보기</summary>
           <Markdown text={s.text} refLinks={refLinks} />
+          {s.writeInfo?.cut && (
+            <p className="muted small" style={{ color: 'var(--danger, #c0392b)' }}>
+              글이 길어서 끝부분이 잘렸어요 (이어 쓰기 후에도). [다시 하기]로 다시 쓰게 할 수 있어요.
+            </p>
+          )}
           {s.postId && (
             <Link href={`/board/${s.postId}`} className="enter">
               회사 게시판에서 보기 →
