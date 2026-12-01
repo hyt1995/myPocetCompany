@@ -86,7 +86,7 @@ async function collect(week, step, members, body) {
     system: P.COLLECT_SYSTEM,
     prompt,
     maxUses: SEARCH_LIMITS[step.id],
-    maxTokens: 4000,
+    maxTokens: 8000,
     isUsable: (text) => text.trim().length >= 200, // 한두 줄짜리 답은 자료로 못 쓴다
   });
 
@@ -201,7 +201,7 @@ async function write(week, step, members, body) {
     model: modelOf(member),
     system,
     messages: [{ role: 'user', content: P.materials(input.parts) || '(자료 없음)' }],
-    maxTokens: 4000,
+    maxTokens: 6000, // 한국어 보고서가 잘리지 않게
   });
 
   const allowed = allSources(week.steps, input.allowed);

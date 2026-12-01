@@ -24,7 +24,7 @@ const PROGRAM_REFS = Object.fromEntries(Object.entries(DATA_SOURCES).map(([k, v]
 const PROGRAM_SOURCES = Object.values(DATA_SOURCES);
 
 // 단계별 대략 걸리는 시간(초). 크론이 시간 안에 끝낼 수 있는지 볼 때 쓴다.
-export const STAGE_SECONDS = { data: 20, collect: 150, write: 130, lead: 100, review: 60 };
+export const STAGE_SECONDS = { data: 20, collect: 170, write: 160, lead: 120, review: 60 };
 
 export function briefingPeriod(range) {
   return { period: { from: range.prevMonday, to: range.prevSunday }, next: { from: range.monday, to: range.sunday } };
@@ -73,7 +73,7 @@ async function stageCollect(b) {
         system: BP.COLLECT_SYSTEM,
         prompt: t.prompt({ period: b.period, next: b.next, trendsTop }),
         maxUses: t.maxUses,
-        maxTokens: 4000,
+        maxTokens: 8000, // 한국어 JSON 은 토큰을 많이 쓴다. 4000 으로는 잘렸다
         isUsable: (text) => extractJson(text) !== null, // JSON 이 없으면 정리를 한 번 더 시킨다
       })
         .then((r) => ({ t, r }))
@@ -157,8 +157,8 @@ async function stageDraft(b, { members }) {
   const needA = !rewriting || Boolean(fix.A) || !parts.A;
   const needB = !rewriting || Boolean(fix.B) || !parts.B;
   const [ra, rb] = await Promise.all([
-    needA ? writePart(analyst, shared, BP.partA({ fix: fix.A }), 'newbiz:briefing:write:A', 5000) : null,
-    needB ? writePart(analyst, shared, BP.partB({ fix: fix.B }), 'newbiz:briefing:write:B', 5000) : null,
+    needA ? writePart(analyst, shared, BP.partA({ fix: fix.A }), 'newbiz:briefing:write:A', 7000) : null,
+    needB ? writePart(analyst, shared, BP.partB({ fix: fix.B }), 'newbiz:briefing:write:B', 7000) : null,
   ]);
   const invalid = [...(b.invalidRefs || [])];
   for (const [k, r] of [['A', ra], ['B', rb]]) {
@@ -184,7 +184,7 @@ async function stageLead(b, { members, lastWeekPlan }) {
   if (!b.redoLead && b.parts?.C) return { ...b, stage: 'written' };
   const lead = members['mkt-lead'];
   const drafts = `[팀원 초안: 2~8장]\n${b.parts?.A || ''}\n\n${b.parts?.B || ''}`;
-  const r = await writePart(lead, materials(b), `${drafts}\n\n${BP.partC({ fix: b.fix?.C, lastWeekPlan })}`, 'newbiz:briefing:write:C', 4000);
+  const r = await writePart(lead, materials(b), `${drafts}\n\n${BP.partC({ fix: b.fix?.C, lastWeekPlan })}`, 'newbiz:briefing:write:C', 5000);
   const chk = checkPart(b, r.reply);
   const key = (b.rewrites || 0) > 0 ? 'rewrite' : 'write';
   return {
