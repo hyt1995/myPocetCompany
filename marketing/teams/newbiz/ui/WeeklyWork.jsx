@@ -96,7 +96,8 @@ export default function WeeklyWork({ members, initialWeek }) {
       }
       return w;
     }
-    if (step.phases.includes('collect') && w.steps[step.id]?.status !== 'collected') {
+    const cur = w.steps[step.id];
+    if (step.phases.includes('collect') && (cur?.status !== 'collected' || !cur?.notes?.trim())) {
       setBusy(`${step.label}: 웹에서 자료 모으는 중… (1~2분)`);
       w = await call(step.id, 'collect', { ownerNote });
     }
@@ -232,7 +233,7 @@ function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote,
       runLabel = '다시 하기';
       restart = true;
     } else if (isV2(s) && s.stage) runLabel = '이어서 하기';
-  } else if (s.status === 'collected') runLabel = '이어서 쓰기';
+  } else if (s.status === 'collected' && s.notes?.trim()) runLabel = '이어서 쓰기';
   else if (s.status === 'done') runLabel = '다시 하기';
   else if (step.id === 'meeting' && s.status === 'running') runLabel = '회의 계속';
 

@@ -8,12 +8,13 @@
 // 비용: 자료 모으기 = Haiku + 웹 검색(최대 8~10번, 번당 $0.01), 글쓰기·회의 = 직원 모델 등급(기본 Sonnet).
 
 import { doc, getDoc, runTransaction, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { callClaude, getTodaySpend, httpError, MODELS, publishPost, requireDb, webSearchTool } from '../../core/server';
+import { callClaude, getTodaySpend, httpError, MODELS, publishPost, requireDb } from '../../core/server';
 import { MKT_COL } from '../../server/collections';
 import { buildMarketingSystemPrompt, listTeam } from '../../server/team';
 import * as P from './prompts';
 import { checkRefs, lastTag, markInvalidRefs, notesWithRefs, numberSources, sectionFirstLine, sourceList } from './sources';
 import { advanceBriefing, STAGE_SECONDS } from './briefing/run';
+import { searchAndWrite } from './search';
 import { chapterBody } from './briefing/assemble';
 import {
   blockedReason,
@@ -79,15 +80,14 @@ async function collect(week, step, members, body) {
   if (step.id === 'explore') prompt = P.exploreCollect({ today, range });
   else prompt = P.deepCollect({ today, directive: directive?.text, ownerNote: directive?.ownerNote });
 
-  const r = await callClaude({
-    department: 'marketing',
+  const r = await searchAndWrite({
     memberId: step.who,
     purpose: `newbiz:${step.id}:collect`,
-    model: MODELS.cheap,
     system: P.COLLECT_SYSTEM,
-    messages: [{ role: 'user', content: prompt }],
-    maxTokens: 3500,
-    tools: [webSearchTool({ maxUses: SEARCH_LIMITS[step.id] })],
+    prompt,
+    maxUses: SEARCH_LIMITS[step.id],
+    maxTokens: 4000,
+    isUsable: (text) => text.trim().length >= 200, // 한두 줄짜리 답은 자료로 못 쓴다
   });
 
   const sources = numberSources(r.sources, step.prefix, r.content);
@@ -96,6 +96,7 @@ async function collect(week, step, members, body) {
   }
   return {
     status: 'collected',
+    retried: r.retried,
     notes: notesWithRefs(r.content, sources) || r.reply,
     sources,
     searches: r.searches,
@@ -186,7 +187,9 @@ function cleanNote(text) {
 
 async function write(week, step, members, body) {
   const mine = week.steps[step.id] || {};
-  if (step.phases.includes('collect') && !mine.notes) throw httpError(400, '먼저 자료를 모아 주세요.');
+  if (step.phases.includes('collect') && !mine.notes?.trim()) {
+    throw httpError(400, '모은 자료가 비어 있어요. [실행]을 다시 누르면 자료부터 다시 모아요.');
+  }
 
   const member = members[step.who];
   const input = writeInput(week, step, body);

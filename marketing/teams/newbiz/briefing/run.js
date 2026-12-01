@@ -8,7 +8,8 @@
 //
 // 화면은 끝날 때까지 advance 를 반복해 부르고, 월요일 크론은 시간 안에서 이어서 부른다.
 
-import { callClaude, httpError, MODELS, publishPost, webSearchTool } from '../../../core/server';
+import { callClaude, httpError, MODELS, publishPost } from '../../../core/server';
+import { searchAndWrite } from '../search';
 import { buildMarketingSystemPrompt } from '../../../server/team';
 import { checkRefs, markInvalidRefs } from '../sources';
 import { briefingNext } from '../steps';
@@ -65,15 +66,14 @@ async function stageCollect(b) {
   const trendsTop = b.data?.trends?.top || [];
   const results = await Promise.all(
     BP.TOPICS.map((t) =>
-      callClaude({
-        department: 'marketing',
+      searchAndWrite({
         memberId: 'mkt-analyst',
         purpose: `newbiz:briefing:collect:${t.id}`,
-        model: MODELS.cheap,
         system: BP.COLLECT_SYSTEM,
-        messages: [{ role: 'user', content: t.prompt({ period: b.period, next: b.next, trendsTop }) }],
+        prompt: t.prompt({ period: b.period, next: b.next, trendsTop }),
+        maxUses: t.maxUses,
         maxTokens: 4000,
-        tools: [webSearchTool({ maxUses: t.maxUses })],
+        isUsable: (text) => extractJson(text) !== null, // JSON 이 없으면 정리를 한 번 더 시킨다
       })
         .then((r) => ({ t, r }))
         .catch((err) => ({ t, err })),
