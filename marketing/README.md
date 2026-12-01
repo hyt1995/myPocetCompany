@@ -28,7 +28,7 @@ Next.js 위치에는 **연결선 한 줄짜리 파일**만 있다.
 - `app/dept/marketing/team/[teamId]/page.jsx` → `ui/TeamPage.jsx`
 - `app/api/marketing/team`, `members/[memberId]`, `research/...` → `api/team.js`, `api/member.js`, `api/research.js`
 - `app/api/marketing/teams/[teamId]/weeks/[weekKey]` (GET), `.../steps/[step]` (POST) → `api/work.js`
-- `app/api/marketing/cron/weekly` → `api/cron.js` (`vercel.json` 의 crons 가 매주 월요일 07:00 한국 시간에 부른다)
+- `app/api/marketing/cron/[job]` → `api/cron.js` (`vercel.json` 의 crons: 브리핑 weekly·weekly-2·weekly-3, 검색어 trends-1·2·3)
 
 ## 신사업팀 주간 업무 (`teams/newbiz/`)
 | 파일 | 내용 |
@@ -39,10 +39,11 @@ Next.js 위치에는 **연결선 한 줄짜리 파일**만 있다.
 | `prompts.js` | 단계별 지시문과 보고서 형식 |
 | `work.js` | 실행·저장 (Firestore `mpc_mkt_work/newbiz_{주}`), 게시판 올리기 |
 | `ui/WeeklyWork.jsx` | 주간 업무 화면 |
+| `briefing/` | **월요일 경제 브리핑 v2** (아래) |
 
 | 단계 | 누가 | 하는 일 | AI |
 | --- | --- | --- | --- |
-| ① 월요일 경제 브리핑 | 팀원1 | 지난주 경제·증시·비트코인·환율·정치 이슈·핫 검색어, 이슈 → 시장 반응. **게시판** | 자료: Haiku+웹 검색(최대 8번) / 글: 직원 모델 |
+| ① 월요일 경제 브리핑 | 팀원1 + 팀장 | 11장 보고서 (아래). 팀장 검수 80점 이상만 **게시판** | 숫자: 프로그램 / 취재: Haiku+웹 검색 4종 / 글: 직원 모델 |
 | ② 이번 주 시장 탐색 | 팀원1 | 크몽·숨고·SNS·일본/동남아/중국/미국 쇼핑몰에서 '누가 얼마를 내나' 신호 카드 | Haiku+웹 검색(최대 10번) / 직원 모델 |
 | ③ 팀장 지시 | 팀장 | 더 팔 신호와 질문, 또는 '넘어감'. 사장님 지시 반영 | 직원 모델 |
 | ④ 심층 조사 | 팀원1 | 질문별 답, 돈 흐름 표, 월 100만 원 계산 | Haiku+웹 검색(최대 10번) / 직원 모델 |
@@ -53,6 +54,25 @@ Next.js 위치에는 **연결선 한 줄짜리 파일**만 있다.
 - Cron 보호: `CRON_SECRET` 이 있으면 그 값, 없으면 한국 시간 월요일에만 받고 주 1회 잠금(`cronLockAt`, 15분) + 완료 확인.
 - 출처: 단계마다 접두어 B·E·D. 글에 목록에 없는 번호가 있으면 `[출처 없음]` 으로 바꾸고 화면에 경고.
 - 비용: 한 주 전체 약 $0.6~1. 모든 호출은 `callClaude()` → 하루 한도(킬 스위치)와 비용 기록이 적용된다.
+
+## 월요일 경제 브리핑 v2 (`teams/newbiz/briefing/`)
+대표·전 직원이 사업 판단과 시장 공부에 쓰는 정식 보고서. 숫자는 프로그램, AI 는 해석.
+
+| 파일 | 내용 |
+| --- | --- |
+| `market.js` | 순수 계산: 기간 통계(주간 종가·등락·고저·4주 등락), 환율 변환, 코인 시계열, 김치 프리미엄, 구글 트렌드 RSS 읽기·합치기·주간 TOP 20 |
+| `data.js` | 키 없는 공개 데이터 수집: Frankfurter(유럽중앙은행 환율), 업비트, 코인게코(`COINGECKO_API_KEY` 선택), 구글 트렌드 RSS → `mpc_mkt_trends/{날짜}` |
+| `cards.js` | 취재 JSON 검사: 출처가 검색 결과에 없거나·기간 밖이거나·형식이 틀린 카드는 버림. 자료 부족 판단 |
+| `assemble.js` | 1장 시장 성적표·6장 검색어 표를 프로그램이 만들고, 장 0~11 을 순서대로 조립 |
+| `prompts.js` | 취재 4종(증시 / 정치·경제·다음 주 일정 / 코인·해외판매 / 검색어 이유), 집필 A·B·C, 팀장 100점 채점표 |
+| `run.js` | 단계 기계: data → collect → write → review → done / below(미달) / insufficient(자료 부족) |
+
+- 장: 0 핵심 판단 · 1 시장 성적표 · 2 사건(원리 포함) · 3 업종·테마 · 4 코인 · 5 정책 · 6 핫 검색어 TOP 20 · 7 해외 판매 · 8 개념 정리 · 9 지난주 복기 · 10 다음 주 일정·시나리오 · 11 회사 제안 · 부록 출처
+- 기간: 실행한 주의 직전 월~일. 다음 주 일정은 실행한 주.
+- 검수: 80점 미만이면 고칠 파트만 1번 다시 쓰고, 그래도 미달이면 게시하지 않고 '미달 보고' (화면에서 [그래도 게시하기]).
+- 자료 부족(기간 안 출처 있는 사건 3개 미만 등)이면 집필하지 않는다 (AI 집필 비용 0). 취재는 최대 2번.
+- 비용: 웹 검색 최대 22번($0.22) + 토큰. 집필 자료는 캐시 표시로 반복 읽기를 싸게.
+- 크론: 월 06·07·08시(이어서 진행), 검색어 기록 매일 09·15·21시. `/api/marketing/cron/[job]`.
 
 ## 경계 규칙 (빌드 전에 자동 검사)
 `scripts/check-module-boundaries.mjs` 가 `npm run build` 전에 돈다. 어기면 빌드가 실패해서 배포되지 않는다.
@@ -65,6 +85,7 @@ Next.js 위치에는 **연결선 한 줄짜리 파일**만 있다.
 - `mpc_mkt_members/{memberId}` — 직원 (teamId, title, name, role, model, systemPrompt, order). 처음 열 때 `team.js` 로 만든다
 - `mpc_mkt_settings/department` — 부서 공통 지침 (없으면 기본 규칙)
 - `mpc_mkt_research/{agendaId}` — 키워드 조사 안건: topic, candidates, status, runId(→ `mpc_rsh_runs`), report
+- `mpc_mkt_trends/{YYYY-MM-DD}` — 구글 트렌드 한국 급상승 검색어 하루 기록 (items 맵, snaps, lastSnapAt)
 - `mpc_mkt_work/{팀}_{주}` — 팀 주간 업무. `steps.{단계}` = status(collected/done/skipped/running), notes, sources[{ref,url,title}], text, invalidRefs, 비용, 시각. 회의는 turns[], verdict. 보고서는 ownerDecision
 
 ## 키워드 조사 (신사업팀 화면 아래)

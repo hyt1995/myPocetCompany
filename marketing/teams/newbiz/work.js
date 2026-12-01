@@ -13,8 +13,11 @@ import { MKT_COL } from '../../server/collections';
 import { buildMarketingSystemPrompt, listTeam } from '../../server/team';
 import * as P from './prompts';
 import { checkRefs, lastTag, markInvalidRefs, notesWithRefs, numberSources, sectionFirstLine, sourceList } from './sources';
+import { advanceBriefing, STAGE_SECONDS } from './briefing/run';
+import { chapterBody } from './briefing/assemble';
 import {
   blockedReason,
+  briefingNext,
   DIRECTIVE_DECISIONS,
   findStep,
   MAX_ROUNDS,
@@ -26,7 +29,7 @@ import { isWeekKey, kstToday, weekKeyOf, weekRange } from './week';
 
 const TEAM_ID = 'newbiz';
 const MEMBER_OF = { planner: 'mkt-planner', analyst: 'mkt-analyst', lead: 'mkt-lead' };
-const SEARCH_LIMITS = { briefing: 8, explore: 10, deep: 10 }; // 웹 검색 최대 횟수 (비용 상한)
+const SEARCH_LIMITS = { explore: 10, deep: 10 }; // 웹 검색 최대 횟수 (비용 상한). 브리핑은 briefing/prompts.js 의 TOPICS
 const MAX_NOTE = 1000;
 
 const workRef = (weekKey) => doc(requireDb(), MKT_COL.work, `${TEAM_ID}_${weekKey}`);
@@ -73,8 +76,7 @@ async function collect(week, step, members, body) {
   const today = kstToday();
   const directive = week.steps.directive;
   let prompt;
-  if (step.id === 'briefing') prompt = P.briefingCollect({ today, range });
-  else if (step.id === 'explore') prompt = P.exploreCollect({ today, range });
+  if (step.id === 'explore') prompt = P.exploreCollect({ today, range });
   else prompt = P.deepCollect({ today, directive: directive?.text, ownerNote: directive?.ownerNote });
 
   const r = await callClaude({
@@ -114,12 +116,6 @@ function writeInput(week, step, body) {
   const srcBlock = (ids) => block('출처 목록', sourceList(allSources(s, ids)));
 
   switch (step.id) {
-    case 'briefing':
-      return {
-        ...P.briefingWrite({ range }),
-        parts: [block('모은 자료', mine.notes), srcBlock(['briefing'])],
-        allowed: ['briefing'],
-      };
     case 'explore':
       return {
         ...P.exploreWrite({ range }),
@@ -156,7 +152,7 @@ function writeInput(week, step, body) {
       return {
         ...P.reportWrite({ weekKey: week.weekKey, range }),
         parts: [
-          block('월요일 경제 브리핑', P.clip(s.briefing?.text, 3000)),
+          block('월요일 경제 브리핑 (핵심 판단·회사 제안)', briefingDigest(s.briefing)),
           block('이번 주 시장 신호', s.explore?.text),
           block('팀장 지시', s.directive?.text),
           block('사장님(감사) 지시', s.directive?.ownerNote),
@@ -175,6 +171,13 @@ function writeInput(week, step, body) {
     default:
       throw httpError(400, '글쓰기가 없는 단계예요.');
   }
+}
+
+// 주간 보고서에 넘길 브리핑 요약: v2 는 0장(핵심 판단)과 11장(회사 제안), 예전 형식은 앞부분
+function briefingDigest(b) {
+  if (!b?.text) return '';
+  if (b.version !== 2) return P.clip(b.text, 3000);
+  return P.clip(`${chapterBody(b.text, 0)}\n\n${chapterBody(b.text, 11)}`, 3500);
 }
 
 function cleanNote(text) {
@@ -321,6 +324,26 @@ async function publish(week, stepId, result) {
   });
 }
 
+// ── 월요일 브리핑 (briefing/run.js 의 단계 기계) ─────────────
+
+async function runBriefing(weekKey, week, exists, action) {
+  if (!['advance', 'reset', 'publish'].includes(action)) throw httpError(400, '브리핑은 advance·reset·publish 만 있어요.');
+  const current = week.steps.briefing;
+  const ctx = { weekKey, range: week.range, briefing: current };
+  if (action === 'advance') {
+    const next = briefingNext(current?.version === 2 ? current : undefined);
+    if (next === 'write' || next === 'review') ctx.members = await teamMembers();
+    if (next === 'write') {
+      // 지난주 브리핑의 '다음 주 일정과 시나리오' → 이번 주 복기 (읽기 1번)
+      const prev = await getDoc(workRef(week.range.prevKey));
+      ctx.lastWeekText = prev.exists() ? prev.data().steps?.briefing?.text || '' : '';
+    }
+  }
+  const result = await advanceBriefing(ctx, action);
+  await saveStep(weekKey, 'briefing', result, exists);
+  return getWeekWithSpend(weekKey);
+}
+
 // ── 입구 ────────────────────────────────────────────────────
 
 // action: collect | write | turn | decide
@@ -331,6 +354,8 @@ export async function runStep(weekKey, stepId, action, body = {}) {
 
   const snap = await getDoc(workRef(weekKey));
   const week = { weekKey, range: weekRange(weekKey), steps: snap.exists() ? snap.data().steps || {} : {} };
+
+  if (stepId === 'briefing') return runBriefing(weekKey, week, snap.exists(), action);
 
   if (action === 'decide') {
     // 사장님(감사) 결정: AI 없음
@@ -354,7 +379,7 @@ export async function runStep(weekKey, stepId, action, body = {}) {
   else if (phase === 'turn') result = await meetingTurn(week, members, body);
   else result = await write(week, step, members, body);
 
-  if (phase === 'write' && (stepId === 'briefing' || stepId === 'report')) {
+  if (phase === 'write' && stepId === 'report') {
     week.steps[stepId] = result;
     const post = await publish(week, stepId, result);
     result.postId = post.id;
@@ -380,7 +405,8 @@ async function acquireCronLock(weekKey) {
   return runTransaction(requireDb(), async (tx) => {
     const snap = await tx.get(ref);
     const d = snap.exists() ? snap.data() : {};
-    if (d.steps?.briefing?.status === 'done') return 'done';
+    const b = d.steps?.briefing;
+    if (b?.status === 'done' || (b?.version === 2 && !briefingNext(b))) return 'done';
     if (d.cronLockAt && Date.now() - d.cronLockAt < CRON_LOCK_MS) return 'running';
     if (snap.exists()) tx.update(ref, { cronLockAt: Date.now() });
     else tx.set(ref, { team: TEAM_ID, weekKey, steps: {}, cronLockAt: Date.now(), createdAt: serverTimestamp(), updatedAt: Date.now() });
@@ -389,11 +415,20 @@ async function acquireCronLock(weekKey) {
 }
 
 export async function runMondayBriefing() {
+  const started = Date.now();
+  const BUDGET_MS = 270_000; // 함수 시간 한도(300초) 안에서 끝낼 수 있는 단계만 한다. 나머지는 다음 크론(1시간 뒤)이 이어서.
   const weekKey = weekKeyOf();
   const lock = await acquireCronLock(weekKey);
   if (lock !== 'locked') return { weekKey, skipped: lock };
-  const { week } = await getWeekWithSpend(weekKey);
-  if (week.steps.briefing?.status !== 'collected') await runStep(weekKey, 'briefing', 'collect');
-  await runStep(weekKey, 'briefing', 'write');
-  return { weekKey, skipped: false };
+  const done = [];
+  for (let i = 0; i < 8; i += 1) {
+    const { week } = await getWeekWithSpend(weekKey);
+    const b = week.steps.briefing;
+    const next = briefingNext(b);
+    if (!next || (b?.status === 'done' && b?.version !== 2)) break;
+    if (Date.now() - started + STAGE_SECONDS[next] * 1000 > BUDGET_MS) break;
+    await runStep(weekKey, 'briefing', 'advance');
+    done.push(next);
+  }
+  return { weekKey, skipped: false, done };
 }

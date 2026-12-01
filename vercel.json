@@ -1,3 +1,10 @@
 {
-  "crons": [{ "path": "/api/marketing/cron/weekly", "schedule": "0 22 * * 0" }]
+  "crons": [
+    { "path": "/api/marketing/cron/weekly", "schedule": "0 21 * * 0" },
+    { "path": "/api/marketing/cron/weekly-2", "schedule": "0 22 * * 0" },
+    { "path": "/api/marketing/cron/weekly-3", "schedule": "0 23 * * 0" },
+    { "path": "/api/marketing/cron/trends-1", "schedule": "0 0 * * *" },
+    { "path": "/api/marketing/cron/trends-2", "schedule": "0 6 * * *" },
+    { "path": "/api/marketing/cron/trends-3", "schedule": "0 12 * * *" }
+  ]
 }

@@ -6,7 +6,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatCost, formatTime, Markdown, useApi } from '../../../core/client';
-import { blockedReason, MAX_ROUNDS, nextSpeaker, OWNER_DECISIONS, STEPS } from '../steps';
+import { blockedReason, BRIEFING_STAGES, briefingNext, MAX_ROUNDS, nextSpeaker, OWNER_DECISIONS, STEPS } from '../steps';
 import { shortRange, weekKeyOf } from '../week';
 
 const STATUS = {
@@ -15,6 +15,21 @@ const STATUS = {
   skipped: { label: '건너뜀', cls: 'chip' },
   running: { label: '진행 중', cls: 'chip' },
 };
+const BRIEFING_BUSY = {
+  data: '브리핑: 환율·코인 시세와 핫 검색어 모으는 중… (10~20초)',
+  collect: '브리핑: 증시·정치경제·코인/해외판매·검색어 4곳 동시 취재 중… (1~3분)',
+  write: '브리핑: 분석가가 2~8장, 팀장이 0·9~11장 쓰는 중… (2~4분)',
+  review: '브리핑: 팀장이 100점 기준으로 검수 중… (30초~1분)',
+};
+const isV2 = (b) => b?.version === 2;
+// 브리핑 카드 상태 표시
+function briefingStatus(b) {
+  if (!b) return null;
+  if (!isV2(b)) return STATUS[b.status] || null;
+  const label = BRIEFING_STAGES[b.stage];
+  if (!label) return null;
+  return { label, cls: b.stage === 'done' ? 'chip chip-on' : 'chip' };
+}
 const WHO = { planner: 'mkt-planner', analyst: 'mkt-analyst', lead: 'mkt-lead' };
 const MAX_MEETING_CALLS = MAX_ROUNDS * 3;
 
@@ -55,9 +70,20 @@ export default function WeeklyWork({ members, initialWeek }) {
     return d.week;
   }
 
-  // 한 단계를 끝까지: (자료 모으기) → 글쓰기, 회의는 끝날 때까지 발언
-  async function runOne(step, week) {
+  // 한 단계를 끝까지: (자료 모으기) → 글쓰기, 회의는 끝날 때까지 발언, 브리핑은 끝날 때까지 다음 단계
+  async function runOne(step, week, { restart = false } = {}) {
     let w = week;
+    if (step.id === 'briefing') {
+      if (restart) w = await call('briefing', 'reset');
+      for (let i = 0; i < 10; i += 1) {
+        const b = w.steps.briefing;
+        const nextStage = briefingNext(isV2(b) ? b : undefined);
+        if (!nextStage || (!isV2(b) && b?.status === 'done' && !restart)) break;
+        setBusy(BRIEFING_BUSY[nextStage]);
+        w = await call('briefing', 'advance');
+      }
+      return w;
+    }
     if (step.id === 'meeting') {
       let restart = w.steps.meeting?.status === 'done';
       for (let i = 0; i < MAX_MEETING_CALLS; i += 1) {
@@ -89,9 +115,15 @@ export default function WeeklyWork({ members, initialWeek }) {
     }
   }
 
-  const runStep = (step) =>
+  const runStep = (step, opts) =>
     guard(async () => {
-      await runOne(step, data.week);
+      await runOne(step, data.week, opts);
+    });
+
+  const publishAnyway = () =>
+    guard(async () => {
+      setBusy('미달 보고서를 게시판에 올리는 중…');
+      await call('briefing', 'publish');
     });
 
   const runAll = () =>
@@ -99,8 +131,11 @@ export default function WeeklyWork({ members, initialWeek }) {
       if (!window.confirm('이번 주 업무를 처음부터 끝까지 진행할까요?\n약 5~10분, AI 비용 약 $0.6~1 (화면을 켜 두세요)')) return;
       let w = data.week;
       for (const step of STEPS) {
-        const st = w.steps[step.id]?.status;
-        if (st === 'done' || st === 'skipped' || blockedReason(step.id, w)) continue;
+        const cur = w.steps[step.id];
+        const st = cur?.status;
+        if (step.id === 'briefing') {
+          if (st === 'done' || (isV2(cur) && !briefingNext(cur))) continue;
+        } else if (st === 'done' || st === 'skipped' || blockedReason(step.id, w)) continue;
         w = await runOne(step, w);
       }
     });
@@ -173,7 +208,8 @@ export default function WeeklyWork({ members, initialWeek }) {
             refLinks={refLinks}
             ownerNote={ownerNote}
             setOwnerNote={setOwnerNote}
-            onRun={() => runStep(step)}
+            onRun={(opts) => runStep(step, opts)}
+            onPublishAnyway={publishAnyway}
             onDecide={decide}
           />
         ))}
@@ -182,20 +218,28 @@ export default function WeeklyWork({ members, initialWeek }) {
   );
 }
 
-function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote, onRun, onDecide }) {
+function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote, onRun, onPublishAnyway, onDecide }) {
   const s = week.steps[step.id] || {};
   const blocked = blockedReason(step.id, week);
-  const status = STATUS[s.status];
+  const status = step.id === 'briefing' ? briefingStatus(s) : STATUS[s.status];
   const cost = step.id === 'meeting' ? (s.turns || []).reduce((a, t) => a + (t.costUsd || 0), 0) : s.costUsd ?? s.collectCostUsd;
 
   let runLabel = '실행';
-  if (s.status === 'collected') runLabel = '이어서 쓰기';
+  let restart = false;
+  if (step.id === 'briefing') {
+    const nextStage = briefingNext(isV2(s) ? s : undefined);
+    if (s.status === 'done' || (isV2(s) && !nextStage)) {
+      runLabel = '다시 하기';
+      restart = true;
+    } else if (isV2(s) && s.stage) runLabel = '이어서 하기';
+  } else if (s.status === 'collected') runLabel = '이어서 쓰기';
   else if (s.status === 'done') runLabel = '다시 하기';
   else if (step.id === 'meeting' && s.status === 'running') runLabel = '회의 계속';
 
   function run() {
-    if (s.status === 'done' && !window.confirm(`'${step.label}'을(를) 다시 할까요? 지금 결과는 새 결과로 바뀌어요.`)) return;
-    onRun();
+    const redo = restart || (step.id !== 'briefing' && s.status === 'done');
+    if (redo && !window.confirm(`'${step.label}'을(를) 다시 할까요? 지금 결과는 새 결과로 바뀌어요.`)) return;
+    onRun({ restart });
   }
 
   return (
@@ -248,6 +292,8 @@ function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote,
           </div>
         )
       )}
+
+      {step.id === 'briefing' && isV2(s) && <BriefingDetail b={s} busy={busy} onPublishAnyway={onPublishAnyway} />}
 
       {step.id === 'meeting' && s.turns?.length > 0 && (
         <details open={s.status !== 'done'}>
@@ -333,5 +379,67 @@ function OwnerDecision({ report, busy, onDecide }) {
       </div>
       <p className="hint">결정은 게시판의 보고서에도 붙어요. 승인해도 밖으로 나가는 일(게시·발송·결제)은 따로 승인해야 해요.</p>
     </div>
+  );
+}
+
+// 월요일 브리핑 카드의 진행 정보: 검수 점수, 미달 보고, 자료 부족, 취재 기록
+function BriefingDetail({ b, busy, onPublishAnyway }) {
+  const last = b.reviews?.[b.reviews.length - 1];
+  const log = b.collectLog;
+  return (
+    <>
+      {last && (
+        <p className="hint">
+          팀장 검수 {last.score === null ? '(채점표를 읽지 못해 통과 처리)' : `${last.score}/100`}
+          {b.reviews.length > 1 ? ` · 다시 쓴 뒤 점수 (처음 ${b.reviews[0].score ?? '?'}점)` : ''}
+          {last.summary ? ` · ${last.summary}` : ''}
+        </p>
+      )}
+      {b.stage === 'below' && (
+        <div className="msg error">
+          <p style={{ margin: 0 }}>미달 보고: 다시 써도 80점이 안 돼서 게시판에 올리지 않았어요.</p>
+          <button type="button" className="secondary" disabled={busy} onClick={onPublishAnyway} style={{ marginTop: 8 }}>
+            그래도 게시하기
+          </button>
+        </div>
+      )}
+      {b.stage === 'insufficient' && (
+        <div className="msg error">
+          <p style={{ margin: 0 }}>자료가 부족해서 글을 쓰지 않았어요 (AI 집필 비용 없음).</p>
+          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+            {(b.insufficient || []).map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {(log || b.data?.errors?.length > 0) && (
+        <details>
+          <summary>취재 기록</summary>
+          <ul className="hint" style={{ paddingLeft: 18 }}>
+            {log && <li>웹 검색 {log.searches}번 · 출처 {b.sources?.length || 0}개 · 사건 카드 {b.cards?.events?.length || 0}개</li>}
+            {log?.dropped && (
+              <li>
+                버린 카드: 출처 없음 {log.dropped.noSource} · 기간 밖 {log.dropped.outOfRange} · 형식 틀림 {log.dropped.badFormat}
+              </li>
+            )}
+            {b.data?.trends && (
+              <li>
+                핫 검색어 기록: {b.data.trends.days}일 · {b.data.trends.snapshots || 0}번 (없으면 웹 검색으로 대신)
+              </li>
+            )}
+            {(log?.failed || []).map((f) => (
+              <li key={f}>취재 실패: {f}</li>
+            ))}
+            {(log?.parseFailed || []).map((f) => (
+              <li key={f}>형식을 못 읽은 취재: {f}</li>
+            ))}
+            {(b.data?.errors || []).map((e) => (
+              <li key={e}>시세 실패: {e}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
   );
 }

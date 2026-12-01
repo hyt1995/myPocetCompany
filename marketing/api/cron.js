@@ -1,25 +1,45 @@
-// /api/marketing/cron/weekly — Vercel Cron 이 매주 월요일 07:00~07:59 (한국 시간) 에 부른다. (vercel.json)
-// 신사업팀 월요일 경제 브리핑을 쓰고 회사 게시판에 올린다.
+// /api/marketing/cron/[job] — Vercel Cron 이 부른다 (vercel.json). Hobby 플랜은 크론마다 하루 1번이라 여러 개를 건다.
+//
+//   weekly, weekly-2, weekly-3   매주 월요일 06·07·08시 (한국 시간): 신사업팀 월요일 경제 브리핑.
+//                                한 번에 함수 시간(300초) 안에서 할 수 있는 단계까지 하고, 다음 크론이 이어서 한다.
+//   trends-1, trends-2, trends-3 매일 09·15·21시 (한국 시간): 구글 트렌드 한국 급상승 검색어 기록 (AI 없음)
 //
 // 보호 (비용이 새지 않게):
 // - CRON_SECRET 환경변수가 있으면: Vercel 이 붙여 보내는 'Authorization: Bearer <CRON_SECRET>' 이 맞아야 한다.
-// - 없으면: 한국 시간 월요일에만 받는다. 그리고 한 주에 브리핑은 1번만 돈다 (work.js 의 잠금·완료 확인).
-//   누가 주소를 반복해서 불러도 추가 비용은 없다. (하루 AI 한도도 그대로 적용)
+// - 없으면: 브리핑은 한국 시간 월요일에만 받고 한 주 1번만 돈다(잠금). 검색어 기록은 2시간 안에 다시 부르면 무시한다.
 
+import { collectTrendsSnapshot } from '../teams/newbiz/briefing/data';
 import { runMondayBriefing } from '../teams/newbiz/work';
+
+const JOBS = {
+  weekly: 'briefing',
+  'weekly-2': 'briefing',
+  'weekly-3': 'briefing',
+  'trends-1': 'trends',
+  'trends-2': 'trends',
+  'trends-3': 'trends',
+};
 
 function isKstMonday(ms = Date.now()) {
   return new Date(ms + 9 * 3600_000).getUTCDay() === 1;
 }
 
-export async function cronHandler(request) {
+export async function cronHandler(request, context) {
+  const { job } = (await context?.params) || {};
+  const kind = JOBS[job];
+  if (!kind) return Response.json({ error: 'unknown job' }, { status: 404 });
+
   const secret = process.env.CRON_SECRET;
-  const authorized = secret ? request.headers.get('authorization') === `Bearer ${secret}` : isKstMonday();
+  const authorized = secret
+    ? request.headers.get('authorization') === `Bearer ${secret}`
+    : kind === 'trends' || isKstMonday();
   if (!authorized) return Response.json({ error: 'unauthorized' }, { status: 401 });
+
   try {
-    return Response.json({ ok: true, ...(await runMondayBriefing()) });
+    const result = kind === 'briefing' ? await runMondayBriefing() : await collectTrendsSnapshot();
+    return Response.json({ ok: true, job, ...result });
   } catch (err) {
-    console.error('[cron] 월요일 브리핑 실패:', err);
-    return Response.json({ ok: false, error: err.message }, { status: 500 });
+    console.error(`[cron:${job}] 실패:`, err);
+    return Response.json({ ok: false, job, error: err.message }, { status: 500 });
   }
 }

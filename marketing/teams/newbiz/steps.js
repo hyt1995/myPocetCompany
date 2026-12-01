@@ -11,10 +11,10 @@ export const STEPS = [
     id: 'briefing',
     label: '월요일 경제 브리핑',
     who: 'mkt-analyst',
-    phases: ['collect', 'write'],
+    phases: ['advance'],
     needs: [],
     prefix: 'B',
-    desc: '지난주 경제·한국/미국 증시·비트코인·환율·정치 이슈·핫 검색어, 어떤 이슈로 무엇이 오르고 내렸는지. 회사 게시판에 올라가요. (매주 월요일 아침 7시 자동)',
+    desc: '지난주 시장 성적표(환율·코인은 프로그램이 계산), 시장을 움직인 사건과 원리, 업종·코인·정책, 핫 검색어 TOP 20, 해외 판매, 개념 정리, 복기, 다음 주 시나리오, 회사 제안. 팀장 검수 80점 이상만 회사 게시판에 올라가요. (매주 월요일 아침 자동)',
   },
   {
     id: 'explore',
@@ -93,4 +93,34 @@ export function nextSpeaker(meeting) {
   if (last.who === 'analyst') return { round: last.round, who: 'lead' };
   if (last.verdict === '반려' && last.round < MAX_ROUNDS) return { round: last.round + 1, who: 'planner' };
   return null;
+}
+
+// 월요일 브리핑(v2) 다음 단계. 끝났으면 null.
+// data(시장 숫자) → collect(취재) → write(집필) → review(팀장 검수) → done | below(미달 보고)
+export const BRIEFING_STAGES = {
+  data: '시장 숫자 모음',
+  collected: '취재 끝 · 집필 전',
+  written: '집필 끝 · 검수 전',
+  insufficient: '자료 부족',
+  below: '미달 보고 (게시 안 함)',
+  done: '완료',
+};
+
+export function briefingNext(b) {
+  if (!b || b.version !== 2) return 'data';
+  switch (b.stage) {
+    case undefined:
+    case null:
+      return 'data';
+    case 'data':
+      return 'collect';
+    case 'insufficient':
+      return (b.collectAttempts || 0) < 2 ? 'collect' : null;
+    case 'collected':
+      return 'write';
+    case 'written':
+      return 'review';
+    default:
+      return null;
+  }
 }

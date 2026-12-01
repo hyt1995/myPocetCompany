@@ -56,7 +56,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `mpc_commands` — 사이트 → 매매 프로그램 명령, `mpc_trades` / `mpc_positions` / `mpc_worker` — 매매 프로그램이 씀
 - 부서의 기본 직원은 `lib/departments.js`의 `defaultMembers`로 처음 열 때 생성된다.
 - 마케팅사업부: `mpc_mkt_members` (직원, teamId), `mpc_mkt_settings/department` (부서 공통 지침), `mpc_mkt_research` (키워드 조사 안건),
-  `mpc_mkt_work/{팀}_{주}` (팀 주간 업무, 예: newbiz_2026-W48) — `marketing/` 모듈만 쓴다
+  `mpc_mkt_work/{팀}_{주}` (팀 주간 업무, 예: newbiz_2026-W48), `mpc_mkt_trends/{날짜}` (구글 트렌드 급상승 검색어 하루 기록) — `marketing/` 모듈만 쓴다
 - 회사 게시판: `mpc_board_posts` (부서 보고서, 같은 id 면 덮어씀) — `board/` 모듈만 쓴다. 다른 모듈은 `publishPost()` 로만 쓴다
 - AI 비용: `mpc_ai_calls` (호출 기록), `mpc_ai_budget/{YYYY-MM-DD}` (하루 합계, 킬 스위치) — `lib/claude.js` 만 쓴다
 - 시장조사 프로그램: `mpc_rsh_runs` (조사 1번 = 문서 1개: 키워드·결과 rows·진행 cursor) — `research/` 모듈만 쓴다
@@ -65,7 +65,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 비서 (`/dept/secretary`): 일정(구글 캘린더), API 크레딧·토큰 비용, 매출·비용·순수익 보고. 지침 편집 가능.
 - 마케팅사업부 (`/dept/marketing`): **별도 모듈 `marketing/`** (아래 '분리된 모듈' 참고). 부서 안에 팀이 계속 생긴다 (`marketing/org.js`).
   - 신사업팀 (`/dept/marketing/team/newbiz`, 운영 중): 팀원1 데이터 분석가 · 팀원2 사업 기획자 · 팀장, 감사는 사장님.
-    주간 업무: ① 월요일 경제 브리핑(자동, 월 07:00) ② 시장 탐색 ③ 팀장 지시(+사장님 지시) ④ 심층 조사 ⑤ 회의(최대 3라운드) ⑥ 주간 보고서(매주 필수).
+    주간 업무: ① 월요일 경제 브리핑(자동, 월 06~08시. v2 = 11장 보고서, 숫자는 프로그램, 팀장 80점 검수) ② 시장 탐색 ③ 팀장 지시(+사장님 지시) ④ 심층 조사 ⑤ 회의(최대 3라운드) ⑥ 주간 보고서(매주 필수).
     자료는 Haiku+웹 검색, 글은 직원 모델. 브리핑·보고서는 회사 게시판에 올라간다. 국내 + 해외 판매(일본·동남아·중국·미국). 교육·레슨 제외.
     업무 정의 문서: https://claude.ai/artifact/XKFZLd4FKotxQXoN5hRLEA
   - 운영팀 (준비 중): 승인된 사업의 SNS·판매 채널 운영.
@@ -89,7 +89,9 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - Next.js 위치(`app/dept/marketing/`, `app/api/marketing/`, `app/research/`, `app/api/research/`, `app/board/`, `app/api/board/`)에는 연결선 한 줄짜리 파일만 둔다.
   (예외: route 파일의 `dynamic`·`maxDuration` 설정 줄)
 - 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`. 공용 `COL` 에 넣지 않는다.
-- Vercel Cron: `vercel.json` (매주 일요일 22:00 UTC = 월요일 07:00 한국 시간 → `/api/marketing/cron/weekly`). 보호: `CRON_SECRET` 이 있으면 그 값, 없으면 월요일에만 + 주 1회 잠금. Hobby 는 크론마다 하루 1번까지.
+- Vercel Cron: `vercel.json` → `/api/marketing/cron/[job]`. 브리핑 weekly·weekly-2·weekly-3 (월 06·07·08시 한국, 함수 300초 안에서 이어서 진행), 검색어 기록 trends-1·2·3 (매일 09·15·21시).
+  보호: `CRON_SECRET` 이 있으면 그 값, 없으면 브리핑은 월요일에만 + 주 1회 잠금, 검색어는 2시간 간격. Hobby 는 크론마다 하루 1번까지.
+- 브리핑 시세는 키 없는 공개 데이터: Frankfurter(환율), 업비트·코인게코(코인), 구글 트렌드 RSS(검색어). `COINGECKO_API_KEY` 는 선택.
 - 경계 검사 `scripts/check-module-boundaries.mjs` 가 `npm run build` 전(prebuild)에 돈다. 어기면 배포되지 않는다.
   새 모듈을 만들면 이 스크립트의 `MODULES` 에 추가한다.
 - 테스트: `npm run test:marketing`, `npm run test:research`, `npm run test:board`
