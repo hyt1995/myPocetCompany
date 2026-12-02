@@ -169,3 +169,32 @@ test('글쓰기 지시문에는 작업 사정 금지 규칙이 들어간다', as
   }
   assert.ok(P.NOTES_CLIP >= 20000);
 });
+
+test('회의: 사장님 발언은 순서를 바꾸지 않고, 판정 뒤에 말하면 한 라운드 더 (상한까지)', async () => {
+  const { nextSpeaker, ownerRound, MAX_MEETING_ROUNDS } = await import('../teams/newbiz/steps.js');
+  const t = (who, round, verdict) => ({ who, round, ...(verdict ? { verdict } : {}) });
+  // 처음에 사장님이 먼저 말해도 기획자부터
+  assert.deepEqual(nextSpeaker({ turns: [t('owner', 1)] }), { round: 1, who: 'planner' });
+  // 기획자 다음 사장님이 끼어들어도 다음은 분석가
+  assert.deepEqual(nextSpeaker({ turns: [t('planner', 1), t('owner', 1)] }), { round: 1, who: 'analyst' });
+  // 통과로 끝난 라운드 → 사장님이 말하면 2라운드
+  const passed = [t('planner', 1), t('analyst', 1), t('lead', 1, '통과')];
+  assert.equal(nextSpeaker({ turns: passed }), null);
+  assert.deepEqual(nextSpeaker({ turns: [...passed, t('owner', 2)] }), { round: 2, who: 'planner' });
+  assert.equal(ownerRound({ turns: passed }), 2);
+  assert.equal(ownerRound({ turns: [t('planner', 1)] }), 1);
+  // 상한 라운드에서는 더 열리지 않는다
+  const last = [t('planner', MAX_MEETING_ROUNDS), t('analyst', MAX_MEETING_ROUNDS), t('lead', MAX_MEETING_ROUNDS, '통과')];
+  assert.equal(nextSpeaker({ turns: [...last, t('owner', MAX_MEETING_ROUNDS + 1)] }), null);
+  // 끝난(done) 회의는 null
+  assert.equal(nextSpeaker({ status: 'done', turns: [t('owner', 1)] }), null);
+});
+
+test('팀장 지시: 사장님 지시와 수정 지시를 합치고, 수정 모드 지시문이 붙는다', async () => {
+  const { ownerNotesOf } = await import('../teams/newbiz/steps.js');
+  const P = await import('../teams/newbiz/prompts.js');
+  assert.equal(ownerNotesOf({ ownerNote: '동남아 위주', revisions: [{ note: '2번 빼', at: 1 }] }), '동남아 위주\n(수정 지시) 2번 빼');
+  assert.equal(ownerNotesOf(undefined), '');
+  assert.match(P.directiveWrite({ revise: true }).extra, /새로 쓰지 않는다/);
+  assert.doesNotMatch(P.directiveWrite().extra, /새로 쓰지 않는다/);
+});

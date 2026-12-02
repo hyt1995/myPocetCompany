@@ -47,7 +47,7 @@ Next.js 위치에는 **연결선 한 줄짜리 파일**만 있다.
 | ② 이번 주 시장 탐색 | 팀원1 | 크몽·숨고·SNS·일본/동남아/중국/미국 쇼핑몰에서 '누가 얼마를 내나' 신호 카드 | Haiku+웹 검색(최대 10번) / 직원 모델 |
 | ③ 팀장 지시 | 팀장 | 더 팔 신호와 질문, 또는 '넘어감'. 사장님 지시 반영 | 직원 모델 |
 | ④ 심층 조사 | 팀원1 | 질문별 답, 돈 흐름 표, 월 100만 원 계산 | Haiku+웹 검색(최대 10번) / 직원 모델 |
-| ⑤ 회의 | 팀 | 기획자 제안 → 분석가 검증 → 팀장 판정, 반려면 다시 (최대 3라운드) | 발언마다 직원 모델 |
+| ⑤ 회의 | 팀 | 기획자 제안 → 분석가 검증 → 팀장 판정, 반려면 다시 (최대 3라운드). 카톡식 회의실: 사장님이 멈추고 발언(who: owner, 비용 0), 판정 뒤 발언이면 한 라운드 더 (최대 5) | 발언마다 직원 모델 |
 | ⑥ 주간 보고서 | 팀장 | 아이템이 없어도 매주. 사장님 결정(승인·보류·반려)이 붙는다. **게시판** | 직원 모델 |
 
 - 한 요청 = 한 단계의 한 부분. 화면이 순서대로 부른다 (서버가 혼자 돌지 않음, 폴링 없음). 월요일 브리핑만 Cron.
@@ -86,7 +86,7 @@ Next.js 위치에는 **연결선 한 줄짜리 파일**만 있다.
 - `mpc_mkt_settings/department` — 부서 공통 지침 (없으면 기본 규칙)
 - `mpc_mkt_research/{agendaId}` — 키워드 조사 안건: topic, candidates, status, runId(→ `mpc_rsh_runs`), report
 - `mpc_mkt_trends/{YYYY-MM-DD}` — 구글 트렌드 한국 급상승 검색어 하루 기록 (items 맵, snaps, lastSnapAt)
-- `mpc_mkt_work/{팀}_{주}` — 팀 주간 업무. `steps.{단계}` = status(collected/done/skipped/running), notes, sources[{ref,url,title}], text, invalidRefs, 비용, 시각. 회의는 turns[], verdict. 보고서는 ownerDecision
+- `mpc_mkt_work/{팀}_{주}` — 팀 주간 업무. `steps.{단계}` = status(collected/done/skipped/running), notes, sources[{ref,url,title}], text, invalidRefs, 비용, 시각. 회의는 turns[](사장님 발언 who: owner), verdict. 팀장 지시는 ownerNote + revisions[{note,at}] (수정 지시). 보고서는 ownerDecision. 모든 단계 action reset = 그 단계만 비움
 
 ## 키워드 조사 (신사업팀 화면 아래)
 주제 → 데이터 분석가가 후보 키워드 50개 (Haiku) → 사장님이 고치고 [조사 시작] → 시장조사 프로그램(`research/`)이 네이버 숫자 → 분석가 보고서.

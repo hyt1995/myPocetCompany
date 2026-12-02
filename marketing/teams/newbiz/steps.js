@@ -5,6 +5,8 @@
 // phases: collect = 웹 검색으로 자료 모으기 (Haiku), write = 직원이 글쓰기, turn = 회의 발언 1번
 
 export const MAX_ROUNDS = 3;
+// 사장님이 회의 중에 말하면 판정 뒤에도 한 라운드 더 한다. 그래도 전체는 이 라운드까지 (비용 상한)
+export const MAX_MEETING_ROUNDS = MAX_ROUNDS + 2;
 
 export const STEPS = [
   {
@@ -31,7 +33,7 @@ export const STEPS = [
     who: 'mkt-lead',
     phases: ['write'],
     needs: ['explore'],
-    desc: '팀장이 더 파 볼 신호를 고르고 질문을 정해요. 없으면 "이번 주는 넘어감". 사장님 지시도 같이 넣을 수 있어요.',
+    desc: '팀장이 더 파 볼 신호를 고르고 질문을 정해요. 없으면 "이번 주는 넘어감". 사장님 지시도 같이 넣을 수 있고, 나온 지시를 사장님 말대로 고쳐서 다시 뽑을 수 있어요.',
   },
   {
     id: 'deep',
@@ -40,7 +42,7 @@ export const STEPS = [
     phases: ['collect', 'write'],
     needs: ['directive'],
     prefix: 'D',
-    desc: '팀장이 고른 신호의 가격·판매량·경쟁·수수료·규제를 더 모으고, 돈 흐름 표와 월 100만 원 계산을 해요.',
+    desc: '팀장 지시(사장님 수정까지 반영된 최신본)대로 가격·판매량·경쟁·수수료·규제를 더 모으고, 돈 흐름 표와 월 100만 원 계산을 해요.',
   },
   {
     id: 'meeting',
@@ -48,7 +50,7 @@ export const STEPS = [
     who: 'team',
     phases: ['turn'],
     needs: ['explore'],
-    desc: '기획자 제안 → 분석가 검증 → 팀장 판정. 반려면 다시 (최대 3라운드).',
+    desc: '기획자 제안 → 분석가 검증 → 팀장 판정. 반려면 다시 (최대 3라운드). 사장님도 언제든 멈추고 말할 수 있어요.',
   },
   {
     id: 'report',
@@ -84,15 +86,41 @@ export function blockedReason(stepId, week) {
 
 // 회의 다음 발언자. 끝났으면 null.
 // 라운드: 기획자(planner) → 분석가(analyst) → 팀장(lead). 팀장이 '반려'하고 3라운드 전이면 다음 라운드.
+// 사장님 발언(who: 'owner')은 순서를 바꾸지 않는다. 다만 팀장 판정 뒤에 사장님이 말하면 한 라운드 더 (MAX_MEETING_ROUNDS 까지).
 export function nextSpeaker(meeting) {
   const turns = meeting?.turns || [];
   if (meeting?.status === 'done') return null;
-  const last = turns[turns.length - 1];
+  let lastAt = -1;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turns[i].who !== 'owner') {
+      lastAt = i;
+      break;
+    }
+  }
+  const last = turns[lastAt];
   if (!last) return { round: 1, who: 'planner' };
   if (last.who === 'planner') return { round: last.round, who: 'analyst' };
   if (last.who === 'analyst') return { round: last.round, who: 'lead' };
   if (last.verdict === '반려' && last.round < MAX_ROUNDS) return { round: last.round + 1, who: 'planner' };
+  const ownerAfter = turns.slice(lastAt + 1).some((t) => t.who === 'owner');
+  if (ownerAfter && last.round < MAX_MEETING_ROUNDS) return { round: last.round + 1, who: 'planner' };
   return null;
+}
+
+// 사장님 발언이 들어갈 라운드 (화면 표시용): 팀장 판정 뒤면 다음 라운드
+export function ownerRound(meeting) {
+  const ai = (meeting?.turns || []).filter((t) => t.who !== 'owner');
+  const last = ai[ai.length - 1];
+  if (!last) return 1;
+  return last.who === 'lead' ? last.round + 1 : last.round;
+}
+
+// 팀장 지시 + 사장님 지시(처음 지시와 수정 지시들)를 한 글로. 심층 조사·회의·보고서가 쓴다.
+export function ownerNotesOf(directive) {
+  const lines = [];
+  if (directive?.ownerNote) lines.push(directive.ownerNote);
+  for (const r of directive?.revisions || []) lines.push(`(수정 지시) ${r.note}`);
+  return lines.join('\n');
 }
 
 // 월요일 브리핑(v2) 다음 단계. 끝났으면 null.

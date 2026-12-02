@@ -4,9 +4,9 @@
 // 화면이 단계를 하나씩 서버에 부탁한다 (서버는 혼자 돌지 않는다). 진행 중에는 화면을 켜 둔다.
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatCost, formatTime, Markdown, useApi } from '../../../core/client';
-import { blockedReason, BRIEFING_STAGES, briefingNext, MAX_ROUNDS, nextSpeaker, OWNER_DECISIONS, STEPS } from '../steps';
+import { blockedReason, BRIEFING_STAGES, briefingNext, MAX_MEETING_ROUNDS, nextSpeaker, OWNER_DECISIONS, STEPS } from '../steps';
 import { shortRange, weekKeyOf } from '../week';
 
 const STATUS = {
@@ -50,7 +50,8 @@ function briefingStatus(b) {
   return { label, cls: b.stage === 'done' ? 'chip chip-on' : 'chip' };
 }
 const WHO = { planner: 'mkt-planner', analyst: 'mkt-analyst', lead: 'mkt-lead' };
-const MAX_MEETING_CALLS = MAX_ROUNDS * 3;
+const MAX_MEETING_CALLS = MAX_MEETING_ROUNDS * 3;
+const MEETING = STEPS.find((x) => x.id === 'meeting');
 
 export default function WeeklyWork({ members, initialWeek }) {
   const api = useApi();
@@ -59,6 +60,14 @@ export default function WeeklyWork({ members, initialWeek }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [ownerNote, setOwnerNote] = useState('');
+  // 회의: 멈춤 신호, 회의 중에 보낸 사장님 말(지금 직원 발언이 끝나면 넣는다), 지금 말하는 직원
+  const stopRef = useRef(false);
+  const queueRef = useRef([]);
+  const meetingRunRef = useRef(false);
+  const [queued, setQueued] = useState([]);
+  const [speaking, setSpeaking] = useState(null);
+  const [meetingRunning, setMeetingRunning] = useState(false);
+  const [meetingDraft, setMeetingDraft] = useState('');
 
   const load = useCallback(
     (key) => {
@@ -129,14 +138,34 @@ export default function WeeklyWork({ members, initialWeek }) {
       return w;
     }
     if (step.id === 'meeting') {
-      let restart = w.steps.meeting?.status === 'done';
-      for (let i = 0; i < MAX_MEETING_CALLS; i += 1) {
-        const sp = restart ? { round: 1, who: 'planner' } : nextSpeaker(w.steps.meeting);
-        if (!sp) break;
-        setBusy(`회의 ${sp.round}라운드: ${nameOf(WHO[sp.who])} 발언 중… (30초~1분)`);
-        w = await call('meeting', 'turn', { restart });
-        restart = false;
-        if (w.steps.meeting?.status === 'done') break;
+      stopRef.current = false;
+      meetingRunRef.current = true;
+      setMeetingRunning(true);
+      try {
+        if (restart) w = await call('meeting', 'reset');
+        for (let i = 0; i < MAX_MEETING_CALLS; i += 1) {
+          w = await flushOwner(w); // 사장님이 보낸 말부터 넣는다
+          if (stopRef.current) break;
+          const sp = nextSpeaker(w.steps.meeting);
+          if (!sp) break;
+          setSpeaking(sp);
+          setBusy(`회의 ${sp.round}라운드: ${nameOf(WHO[sp.who])} 발언 중… (30초~1분)`);
+          await whenVisible();
+          w = await call('meeting', 'turn');
+          setSpeaking(null);
+        }
+        w = await flushOwner(w);
+      } finally {
+        meetingRunRef.current = false;
+        setMeetingRunning(false);
+        setSpeaking(null);
+        stopRef.current = false;
+        if (queueRef.current.length) {
+          // 못 보낸 말은 입력칸으로 돌려준다
+          setMeetingDraft(queueRef.current.join('\n'));
+          queueRef.current = [];
+          setQueued([]);
+        }
       }
       return w;
     }
@@ -149,12 +178,24 @@ export default function WeeklyWork({ members, initialWeek }) {
     return call(step.id, 'write', { ownerNote });
   }
 
+  // 회의 중에 쌓인 사장님 말을 차례로 저장한다
+  async function flushOwner(w) {
+    let cur = w;
+    while (queueRef.current.length) {
+      cur = await call('meeting', 'say', { text: queueRef.current[0] });
+      queueRef.current = queueRef.current.slice(1);
+      setQueued(queueRef.current);
+    }
+    return cur;
+  }
+
   async function guard(fn) {
     setError('');
     try {
-      await fn();
+      return await fn();
     } catch (err) {
       setError(err.message);
+      return undefined;
     } finally {
       setBusy('');
     }
@@ -163,6 +204,41 @@ export default function WeeklyWork({ members, initialWeek }) {
   const runStep = (step, opts) =>
     guard(async () => {
       await runOne(step, data.week, opts);
+    });
+
+  // 사장님 회의 발언: 회의 중이면 지금 직원 말이 끝난 뒤 넣고, 회의가 쉬고 있으면 넣고 바로 이어서 회의한다
+  const sayInMeeting = (text) => {
+    const t = text.trim();
+    if (!t) return;
+    queueRef.current = [...queueRef.current, t];
+    setQueued(queueRef.current);
+    setMeetingDraft('');
+    if (!meetingRunRef.current) runStep(MEETING);
+  };
+
+  const pauseMeeting = () => {
+    stopRef.current = true;
+    setBusy('지금 말하는 직원까지만 하고 멈춰요…');
+  };
+
+  // 초기화: 이 단계 결과만 지운다
+  const resetStep = (step) =>
+    guard(async () => {
+      const extra = step.id === 'report' ? '\n(회사 게시판에 올라간 글은 그대로 남아요)' : '';
+      if (!window.confirm(`'${step.label}' 결과를 지우고 처음 상태로 돌릴까요?\n쓴 AI 비용 기록은 그대로 남아요.${extra}`)) return;
+      setBusy(`${step.label} 초기화 중…`);
+      await call(step.id, 'reset');
+    });
+
+  // 팀장 지시를 사장님 수정 지시대로 고친다 (심층 조사는 고친 지시로 다시)
+  const reviseDirective = (note) =>
+    guard(async () => {
+      const hasDeep = data.week.steps.deep && Object.keys(data.week.steps.deep).length > 0;
+      const warn = hasDeep ? '\n지금 심층 조사 결과는 지워지고, 고친 지시로 다시 조사해요.' : '';
+      if (!window.confirm(`팀장 지시를 이 수정 지시대로 고칠까요?${warn}`)) return false;
+      setBusy('팀장이 사장님 수정 지시대로 지시를 고치는 중… (1~2분)');
+      await call('directive', 'revise', { reviseNote: note });
+      return true;
     });
 
   const publishAnyway = () =>
@@ -277,8 +353,24 @@ export default function WeeklyWork({ members, initialWeek }) {
             ownerNote={ownerNote}
             setOwnerNote={setOwnerNote}
             onRun={(opts) => runStep(step, opts)}
+            onReset={() => resetStep(step)}
+            onRevise={reviseDirective}
             onPublishAnyway={publishAnyway}
             onDecide={decide}
+            meetingProps={
+              step.id === 'meeting'
+                ? {
+                    speaking,
+                    running: meetingRunning,
+                    queued,
+                    draft: meetingDraft,
+                    setDraft: setMeetingDraft,
+                    onSay: sayInMeeting,
+                    onPause: pauseMeeting,
+                    nameOfWho: (who) => nameOf(WHO[who]),
+                  }
+                : null
+            }
           />
         ))}
       </div>
@@ -286,7 +378,7 @@ export default function WeeklyWork({ members, initialWeek }) {
   );
 }
 
-function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote, onRun, onPublishAnyway, onDecide }) {
+function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote, onRun, onReset, onRevise, onPublishAnyway, onDecide, meetingProps }) {
   const s = week.steps[step.id] || {};
   const blocked = blockedReason(step.id, week);
   const status = step.id === 'briefing' ? briefingStatus(s) : STATUS[s.status];
@@ -302,8 +394,14 @@ function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote,
       restart = true;
     }
   } else if (s.status === 'collected' && s.notes?.trim()) runLabel = '이어서 쓰기';
-  else if (s.status === 'done') runLabel = '다시 하기';
-  else if (step.id === 'meeting' && s.status === 'running') runLabel = '회의 계속';
+  else if (s.status === 'done') {
+    runLabel = '다시 하기';
+    restart = step.id === 'meeting';
+  } else if (step.id === 'meeting') runLabel = s.turns?.length ? '회의 계속' : '회의 시작';
+
+  // 결과가 있으면 [초기화]. 팀장 지시가 나온 뒤에는 [다시 하기] 대신 '수정 지시'로 고친다 (처음부터는 초기화 후 실행).
+  const hasResult = Object.keys(s).length > 0 && s.status !== 'skipped';
+  const canRun = !blocked && s.status !== 'skipped' && !(step.id === 'directive' && s.status === 'done');
 
   function run() {
     const redo = restart || (step.id !== 'briefing' && s.status === 'done');
@@ -350,34 +448,28 @@ function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote,
         <p className="msg error">출처 목록에 없는 번호 {s.invalidRefs.join(', ')} 를 '[출처 없음]'으로 바꿨어요. 그 부분은 믿지 마세요.</p>
       )}
 
-      {blocked && s.status !== 'skipped' ? (
-        <p className="hint">{blocked}</p>
-      ) : (
-        s.status !== 'skipped' && (
-          <div className="row">
+      {blocked && s.status !== 'skipped' && <p className="hint">{blocked}</p>}
+      {(canRun || hasResult) && (
+        <div className="row">
+          {canRun && (
             <button type="button" disabled={busy} onClick={run}>
               {runLabel}
             </button>
-          </div>
-        )
+          )}
+          {hasResult && (
+            <button type="button" className="secondary" disabled={busy} onClick={onReset}>
+              초기화
+            </button>
+          )}
+        </div>
       )}
+
+      {step.id === 'directive' && s.status === 'done' && <DirectiveRevise directive={s} busy={busy} onRevise={onRevise} />}
 
       {step.id === 'briefing' && isV2(s) && <BriefingDetail b={s} busy={busy} onPublishAnyway={onPublishAnyway} />}
 
-      {step.id === 'meeting' && s.turns?.length > 0 && (
-        <details open={s.status !== 'done'}>
-          <summary>회의록 ({s.turns.length}번 발언)</summary>
-          {s.turns.map((t, i) => (
-            <div key={i} className="result" style={{ marginTop: 8 }}>
-              <div className="chips">
-                <span className="chip">{t.round}라운드</span>
-                <span className="chip">{t.name}</span>
-                {t.verdict && <span className="chip chip-on">판정: {t.verdict}</span>}
-              </div>
-              <Markdown text={t.text} refLinks={refLinks} />
-            </div>
-          ))}
-        </details>
+      {step.id === 'meeting' && meetingProps && (!blocked || s.turns?.length > 0) && (
+        <MeetingRoom meeting={s} canSay={!blocked && (!busy || meetingProps.running)} refLinks={refLinks} {...meetingProps} />
       )}
 
       {s.text && (
@@ -421,6 +513,131 @@ function StepCard({ n, step, week, busy, who, refLinks, ownerNote, setOwnerNote,
       )}
 
       {step.id === 'report' && s.status === 'done' && <OwnerDecision report={s} busy={busy} onDecide={onDecide} />}
+    </div>
+  );
+}
+
+// 팀장 지시가 나온 뒤: 사장님 수정 지시 → 지금 지시를 고쳐서 다시 뽑는다
+function DirectiveRevise({ directive, busy, onRevise }) {
+  const [note, setNote] = useState('');
+  const revisions = directive.revisions || [];
+  async function submit() {
+    if (await onRevise(note.trim())) setNote('');
+  }
+  return (
+    <div className="ask" style={{ marginTop: 10 }}>
+      <span className="hint">사장님 수정 지시 — 지금 나온 지시를 이 말대로 고쳐서 다시 뽑아요. (처음부터 새로 쓰려면 [초기화] 후 [실행])</span>
+      {directive.ownerNote && <p className="hint">처음 사장님 지시: {directive.ownerNote}</p>}
+      <textarea
+        rows={3}
+        placeholder="예: 2번 신호는 빼고, 1번은 일본 말고 미국 가격으로 알아 와 / 질문에 경쟁 판매자 수 추가"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+      />
+      <div className="row">
+        <button type="button" disabled={busy || !note.trim()} onClick={submit}>
+          수정해서 다시 뽑기
+        </button>
+      </div>
+      {revisions.length > 0 && (
+        <details>
+          <summary>수정 지시 기록 ({revisions.length})</summary>
+          <ol className="hint" style={{ paddingLeft: 18 }}>
+            {revisions.map((r) => (
+              <li key={r.at}>
+                {r.note} · {formatTime(r.at)}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+    </div>
+  );
+}
+
+// 회의실: 카톡처럼 발언이 끝나는 대로 말풍선이 올라온다. 사장님은 언제든 멈추고 말할 수 있다.
+function MeetingRoom({ meeting, speaking, running, queued, draft, setDraft, canSay, onSay, onPause, nameOfWho, refLinks }) {
+  const turns = meeting?.turns || [];
+  const endRef = useRef(null);
+  useEffect(() => {
+    if (running || queued.length) endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [turns.length, speaking, queued.length, running]);
+
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ maxHeight: '65vh', overflowY: 'auto', background: '#b2c7d9', borderRadius: 12, padding: '8px 10px' }}>
+        {turns.length === 0 && !speaking && queued.length === 0 && (
+          <p style={{ color: '#333', fontSize: 13, margin: '6px 0' }}>
+            아직 회의 전이에요. [회의 시작]을 누르거나, 아래에 먼저 한마디 남기면 그걸 듣고 회의를 시작해요.
+          </p>
+        )}
+        {turns.map((t, i) => (
+          <Bubble key={`${t.at}-${i}`} t={t} refLinks={refLinks} />
+        ))}
+        {queued.map((q, i) => (
+          <Bubble key={`q${i}`} t={{ who: 'owner', text: q, pending: true }} refLinks={refLinks} />
+        ))}
+        {speaking && (
+          <p style={{ color: '#333', fontSize: 13, margin: '8px 0' }}>
+            {nameOfWho(speaking.who)} 입력 중… ({speaking.round}라운드)
+          </p>
+        )}
+        <div ref={endRef} />
+      </div>
+
+      {meeting?.capped && (
+        <p className="hint">회의는 최대 {MAX_MEETING_ROUNDS}라운드라 직원들은 더 답하지 않아요. 사장님 말은 회의록과 주간 보고서에 들어가요.</p>
+      )}
+      {running && (
+        <button type="button" className="secondary" onClick={onPause} style={{ width: '100%', marginTop: 6 }}>
+          ⏸ 멈추기 (지금 말하는 직원까지만 하고 멈춰요)
+        </button>
+      )}
+      <div className="row" style={{ marginTop: 6, alignItems: 'flex-end' }}>
+        <textarea
+          rows={2}
+          style={{ flex: 1 }}
+          placeholder="회의에 한마디 (예: 단가가 너무 낮아. 5만 원 이상으로 다시 봐)"
+          value={draft}
+          disabled={!canSay}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button type="button" disabled={!canSay || !draft.trim()} onClick={() => onSay(draft)}>
+          보내기
+        </button>
+      </div>
+      <p className="hint">
+        회의 중에 보내면 지금 직원 말이 끝난 뒤 바로 들어가고, 다음 직원이 사장님 말에 먼저 답해요. 판정이 난 뒤에 말하면 한 라운드 더 해요. (AI 발언 1번 약 $0.02~0.04)
+      </p>
+    </div>
+  );
+}
+
+function Bubble({ t, refLinks }) {
+  const mine = t.who === 'owner';
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start', margin: '8px 0' }}>
+      {!mine && (
+        <span style={{ fontSize: 12, color: '#333', marginBottom: 2 }}>
+          {t.name} · {t.round}라운드
+        </span>
+      )}
+      <div
+        style={{
+          maxWidth: '88%',
+          background: mine ? '#fee500' : '#fff',
+          color: '#111',
+          borderRadius: 12,
+          padding: '4px 10px',
+          fontSize: 14,
+          opacity: t.pending ? 0.6 : 1,
+          wordBreak: 'break-word',
+        }}
+      >
+        <Markdown text={t.text} refLinks={refLinks} />
+        {t.verdict && <p style={{ margin: '4px 0', fontWeight: 700 }}>판정: {t.verdict}</p>}
+      </div>
+      <span style={{ fontSize: 11, color: '#444', marginTop: 2 }}>{t.pending ? '보내는 중…' : formatTime(t.at)}</span>
     </div>
   );
 }

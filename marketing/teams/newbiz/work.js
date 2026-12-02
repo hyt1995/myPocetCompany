@@ -25,6 +25,8 @@ import {
   MAX_ROUNDS,
   nextSpeaker,
   OWNER_DECISIONS,
+  ownerNotesOf,
+  ownerRound,
   VERDICTS,
 } from './steps';
 import { isWeekKey, kstToday, weekKeyOf, weekRange } from './week';
@@ -85,7 +87,8 @@ async function collect(week, step, members, body) {
     lastWeekSignals = signalNames(prev.exists() ? prev.data().steps?.explore?.text : '');
     prompt = P.exploreCollect({ today, range, weekKey: week.weekKey, lastWeekSignals });
   }
-  else prompt = P.deepCollect({ today, directive: directive?.text, ownerNote: directive?.ownerNote });
+  // 심층 조사는 최신 팀장 지시(사장님 수정 지시까지 반영된 글)로 조사한다
+  else prompt = P.deepCollect({ today, directive: directive?.text, ownerNote: ownerNotesOf(directive) });
 
   const r = await searchAndWrite({
     memberId: step.who,
@@ -138,6 +141,23 @@ function writeInput(week, step, body) {
         allowed: ['explore'],
       };
     case 'directive': {
+      if (body.revise) {
+        // 사장님 수정 지시: 나온 지시를 고친다 (처음 사장님 지시·지난 수정 지시도 같이 본다)
+        const note = cleanNote(body.reviseNote);
+        return {
+          ...P.directiveWrite({ revise: true }),
+          ownerNote: mine.ownerNote || '',
+          reviseNote: note,
+          parts: [
+            block('기존 팀장 지시 (이걸 고친다)', mine.text),
+            block('사장님 수정 지시 (반드시 반영)', note),
+            block('앞서 받은 사장님 지시', ownerNotesOf(mine)),
+            block('데이터 분석가: 이번 주 시장 신호', s.explore?.text),
+            srcBlock(['explore']),
+          ],
+          allowed: ['explore'],
+        };
+      }
       const ownerNote = cleanNote(body.ownerNote ?? mine.ownerNote);
       return {
         ...P.directiveWrite(),
@@ -170,12 +190,12 @@ function writeInput(week, step, body) {
           block('월요일 경제 브리핑 (핵심 판단·회사 제안)', briefingDigest(s.briefing)),
           block('이번 주 시장 신호', s.explore?.text),
           block('팀장 지시', s.directive?.text),
-          block('사장님(감사) 지시', s.directive?.ownerNote),
+          block('사장님(감사) 지시', ownerNotesOf(s.directive)),
           block('심층 조사', s.deep?.status === 'done' ? s.deep.text : '이번 주는 심층 조사 없음'),
           block(
             '회의 결과',
             m?.status === 'done'
-              ? `최종 판정: ${m.verdict || '판정 없음'} (${m.turns.length}번 발언)\n\n[기획자 마지막 제안]\n${P.clip(last('planner'), 2000)}\n\n[분석가 마지막 검증]\n${P.clip(last('analyst'), 1500)}\n\n[팀장 마지막 심사]\n${P.clip(last('lead'), 2000)}`
+              ? `최종 판정: ${m.verdict || '판정 없음'} (${m.turns.length}번 발언)${ownerRemarks(m) ? `\n\n[사장님 회의 발언]\n${ownerRemarks(m)}` : ''}\n\n[기획자 마지막 제안]\n${P.clip(last('planner'), 2000)}\n\n[분석가 마지막 검증]\n${P.clip(last('analyst'), 1500)}\n\n[팀장 마지막 심사]\n${P.clip(last('lead'), 2000)}`
               : '이번 주는 회의를 하지 않았음',
           ),
           srcBlock(['briefing', 'explore', 'deep']),
@@ -186,6 +206,15 @@ function writeInput(week, step, body) {
     default:
       throw httpError(400, '글쓰기가 없는 단계예요.');
   }
+}
+
+// 회의에서 사장님이 한 말 (라운드 표시, 최근 6개)
+function ownerRemarks(meeting) {
+  return (meeting?.turns || [])
+    .filter((t) => t.who === 'owner')
+    .slice(-6)
+    .map((t) => `- (${t.round}라운드) ${t.text}`)
+    .join('\n');
 }
 
 // 시장 탐색 글에서 '### 신호 N: 이름' 의 이름만 꺼낸다
@@ -226,8 +255,8 @@ async function write(week, step, members, body) {
 
   const allowed = allSources(week.steps, input.allowed);
   const { used, invalid } = checkRefs(r.reply, allowed);
-  // 다시 쓰면 예전 글에 붙어 있던 사장님 결정·게시판 번호는 버린다.
-  const { ownerDecision: _oldDecision, postId: _oldPost, ...kept } = mine;
+  // 다시 쓰면 예전 글에 붙어 있던 사장님 결정·게시판 번호는 버린다. 처음부터 다시 쓰면 수정 지시 기록도 버린다.
+  const { ownerDecision: _oldDecision, postId: _oldPost, revisions: oldRevisions, ...kept } = mine;
   const result = {
     ...kept,
     status: 'done',
@@ -243,6 +272,7 @@ async function write(week, step, members, body) {
   };
   if (step.id === 'directive') {
     result.ownerNote = input.ownerNote;
+    if (body.revise) result.revisions = [...(oldRevisions || []), { note: input.reviseNote, at: Date.now() }];
     result.decision = lastTag(r.reply, '결정', DIRECTIVE_DECISIONS) || '심층조사';
   }
   return result;
@@ -252,7 +282,7 @@ async function write(week, step, members, body) {
 
 async function meetingTurn(week, members, body) {
   const s = week.steps;
-  const meeting = body.restart ? { turns: [] } : s.meeting || { turns: [] };
+  const meeting = body.restart ? { turns: [] } : s.meeting?.turns ? s.meeting : { turns: [] };
   const speaker = nextSpeaker(meeting);
   if (!speaker) throw httpError(400, '회의가 이미 끝났어요. 다시 하려면 [회의 다시]를 눌러 주세요.');
 
@@ -263,10 +293,12 @@ async function meetingTurn(week, members, body) {
   const data = [
     { title: '이번 주 시장 신호', body: P.clip(s.explore?.text, 4500) },
     { title: '팀장 지시', body: P.clip(s.directive?.text, 1500) },
-    { title: '사장님(감사) 지시', body: s.directive?.ownerNote || '' },
+    { title: '사장님(감사) 지시', body: ownerNotesOf(s.directive) },
     { title: '심층 조사', body: s.deep?.status === 'done' ? P.clip(s.deep.text, 5000) : '' },
   ];
 
+  // 사장님이 회의에서 한 말은 누구 차례든 맨 앞에 넣는다
+  const owner = { title: '사장님(감사) 회의 발언 — 가장 최근 것에 먼저 답한다', body: ownerRemarks(meeting) };
   let prompt;
   let parts;
   if (speaker.who === 'planner') {
@@ -292,7 +324,7 @@ async function meetingTurn(week, members, body) {
     purpose: `newbiz:meeting:${speaker.who}`,
     model: modelOf(member),
     system,
-    messages: [{ role: 'user', content: P.materials([...parts, { title: '출처 목록', body: sourceList(allSources(s, ['explore', 'deep'])) }]) }],
+    messages: [{ role: 'user', content: P.materials([owner, ...parts, { title: '출처 목록', body: sourceList(allSources(s, ['explore', 'deep'])) }]) }],
     maxTokens: speaker.who === 'analyst' ? 1500 : 2000,
   });
 
@@ -313,6 +345,21 @@ async function meetingTurn(week, members, body) {
     next.status = 'done';
     next.verdict = turn.verdict || '판정 없음';
     next.endedAt = Date.now();
+  }
+  return next;
+}
+
+// 사장님 회의 발언 (AI 없음, 비용 0). 판정이 끝난 회의에서 말하면 한 라운드 더 열린다 (상한까지).
+function ownerSay(week, body) {
+  const text = String(body.text ?? '').trim().slice(0, MAX_NOTE);
+  if (!text) throw httpError(400, '할 말을 적어 주세요.');
+  const meeting = week.steps.meeting?.turns ? week.steps.meeting : { turns: [] };
+  const turn = { who: 'owner', name: '사장님', round: ownerRound(meeting), text, costUsd: 0, at: Date.now() };
+  const { verdict: _v, endedAt: _e, ...rest } = meeting;
+  const next = { ...rest, status: 'running', turns: [...meeting.turns, turn], startedAt: meeting.startedAt || Date.now() };
+  if (!nextSpeaker(next)) {
+    // 라운드 상한: 발언만 기록하고 회의는 닫힌 그대로
+    return { ...meeting, turns: next.turns, status: meeting.status === 'done' ? 'done' : 'running', capped: true };
   }
   return next;
 }
@@ -393,7 +440,25 @@ export async function runStep(weekKey, stepId, action, body = {}) {
     return getWeekWithSpend(weekKey);
   }
 
-  const phase = action === 'turn' ? 'turn' : action;
+  if (action === 'reset') {
+    // 초기화: 이 단계 결과만 지운다 (AI 비용 기록은 그대로). 팀장 지시를 지우면 '건너뜀'이던 심층 조사도 풀어 준다.
+    await saveStep(weekKey, stepId, {}, snap.exists());
+    if (stepId === 'directive' && week.steps.deep?.status === 'skipped') await saveStep(weekKey, 'deep', {}, true);
+    return getWeekWithSpend(weekKey);
+  }
+  if (action === 'say') {
+    if (stepId !== 'meeting') throw httpError(400, '발언은 회의에서만 할 수 있어요.');
+    const blockedSay = blockedReason('meeting', week);
+    if (blockedSay) throw httpError(400, blockedSay);
+    await saveStep(weekKey, 'meeting', ownerSay(week, body), snap.exists());
+    return getWeekWithSpend(weekKey);
+  }
+  if (action === 'revise') {
+    if (stepId !== 'directive' || week.steps.directive?.status !== 'done') throw httpError(400, '팀장 지시가 나온 뒤에 수정 지시를 할 수 있어요.');
+    if (!cleanNote(body.reviseNote)) throw httpError(400, '수정 지시를 적어 주세요.');
+  }
+
+  const phase = action === 'turn' ? 'turn' : action === 'revise' ? 'write' : action;
   if (!step.phases.includes(phase)) throw httpError(400, `'${step.label}'에는 '${action}'이(가) 없어요.`);
   const blocked = blockedReason(stepId, week);
   if (blocked) throw httpError(400, blocked);
@@ -402,7 +467,7 @@ export async function runStep(weekKey, stepId, action, body = {}) {
   let result;
   if (phase === 'collect') result = await collect(week, step, members, body);
   else if (phase === 'turn') result = await meetingTurn(week, members, body);
-  else result = await write(week, step, members, body);
+  else result = await write(week, step, members, { ...body, revise: action === 'revise' });
 
   if (phase === 'write' && stepId === 'report') {
     week.steps[stepId] = result;
@@ -413,10 +478,11 @@ export async function runStep(weekKey, stepId, action, body = {}) {
 
   await saveStep(weekKey, stepId, result, snap.exists());
   if (stepId === 'directive' && phase === 'write') {
-    // 팀장이 넘어가기로 하면 심층 조사는 '건너뜀'. 다시 심층조사로 바뀌면 건너뜀 표시를 지운다.
+    // 팀장 지시가 바뀌면(다시 쓰기·사장님 수정) 예전 지시로 한 심층 조사는 지운다 → 새 지시로 다시 조사한다.
+    // 팀장이 넘어가기로 하면 심층 조사는 '건너뜀'.
     const deep = week.steps.deep;
-    if (result.decision === '넘어감' && deep?.status !== 'done') await saveStep(weekKey, 'deep', { status: 'skipped' }, true);
-    if (result.decision === '심층조사' && deep?.status === 'skipped') await saveStep(weekKey, 'deep', {}, true);
+    if (result.decision === '넘어감') await saveStep(weekKey, 'deep', { status: 'skipped' }, true);
+    else if (deep && Object.keys(deep).length) await saveStep(weekKey, 'deep', {}, true);
   }
   return getWeekWithSpend(weekKey);
 }
