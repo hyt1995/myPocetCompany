@@ -1,0 +1,148 @@
+"""테마 급등 연구 도구. 저장소 맨 위 폴더에서 실행한다.
+
+  python3 -m research <명령> [옵션]
+
+처음 한 번:
+  init            DB 만들기 + 설정 확인
+  stocks          themes.json 의 종목 이름 → 종목코드 (DART)
+  backfill        5년치 일봉·공시 → 이벤트 → 최근 1년 이벤트 날 분봉 (오래 걸려요, 중간에 끊겨도 다시 실행하면 이어서)
+  bigkinds FILE.. 빅카인즈에서 내려받은 과거 뉴스 엑셀 가져오기
+
+매일 (장 마감 후, crontab 으로 자동):
+  daily           최근 일봉·공시·분봉·네이버 뉴스 → 이벤트 다시 계산 → 보고서
+
+보기:
+  report          보고서 다시 만들기 (research/data/report/summary.md)
+  status          저장된 데이터 양
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import collect, config, report
+from .db import connect
+
+
+def _kis():
+    from .sources.kis import Kis
+    return Kis()
+
+
+def cmd_init(args, conn):
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    checks = [
+        ("한국투자증권 KIS_APP_KEY/SECRET", bool(config.KIS_APP_KEY and config.KIS_APP_SECRET), f"({config.KIS_ENV})"),
+        ("DART_API_KEY", bool(config.DART_API_KEY), ""),
+        ("NAVER_CLIENT_ID/SECRET", bool(config.NAVER_CLIENT_ID and config.NAVER_CLIENT_SECRET), f"({config.NAVER_API})"),
+        ("themes.json", config.THEMES_PATH.exists(), str(config.THEMES_PATH)),
+    ]
+    print(f"DB: {config.DB_PATH}")
+    for name, ok, note in checks:
+        print(f"  {'OK ' if ok else '없음'}  {name} {note}")
+
+
+def cmd_stocks(args, conn):
+    collect.resolve_themes(conn)
+
+
+def cmd_backfill(args, conn):
+    kis = _kis()
+    collect.collect_daily(conn, kis, args.years)
+    if config.DART_API_KEY:
+        collect.collect_disclosures(conn, args.years)
+    else:
+        collect.log("DART 키가 없어 공시는 건너뜀")
+    collect.build_events(conn, args.threshold, args.gap)
+    collect.collect_minutes(conn, kis, collect.event_minute_targets(conn, args.minute_days, args.all_members))
+    collect.build_events(conn, args.threshold, args.gap)  # 분봉으로 '처음 +기준% 넘은 분' 채우기
+    collect.label_unlabeled(conn)
+    report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost)
+
+
+def cmd_daily(args, conn):
+    kis = _kis()
+    collect.collect_daily(conn, kis, args.years)
+    if config.DART_API_KEY:
+        collect.collect_disclosures(conn, args.years)
+    collect.collect_minutes(conn, kis, collect.recent_minute_targets(conn, 5))
+    if config.NAVER_CLIENT_ID:
+        collect.collect_naver(conn, args.news)
+    collect.label_unlabeled(conn)
+    collect.build_events(conn, args.threshold, args.gap)
+    report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost)
+
+
+def cmd_minutes(args, conn):
+    collect.collect_minutes(conn, _kis(), collect.event_minute_targets(conn, args.minute_days, args.all_members))
+    collect.build_events(conn, args.threshold, args.gap)
+
+
+def cmd_news(args, conn):
+    collect.collect_naver(conn, args.news)
+    collect.label_unlabeled(conn)
+
+
+def cmd_bigkinds(args, conn):
+    collect.import_bigkinds(conn, args.files)
+    collect.label_unlabeled(conn)
+
+
+def cmd_events(args, conn):
+    collect.build_events(conn, args.threshold, args.gap)
+
+
+def cmd_report(args, conn):
+    collect.label_unlabeled(conn)
+    collect.build_events(conn, args.threshold, args.gap)
+    report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost)
+
+
+def cmd_relabel(args, conn):
+    collect.relabel_all(conn)
+
+
+def cmd_status(args, conn):
+    for table in ["stocks", "themes", "daily", "minute", "disclosures", "news", "events"]:
+        n = conn.execute(f"SELECT COUNT(*) c FROM {table}").fetchone()["c"]
+        print(f"  {table:12s} {n:>10,}")
+    for r in conn.execute("SELECT task, at FROM runs ORDER BY task"):
+        print(f"  마지막 {r['task']}: {r['at']}")
+
+
+def main(argv=None):
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--threshold", type=float, default=5.0, help="대장주 급등 기준 %% (기본 5)")
+    common.add_argument("--gap", type=int, default=5, help="이 거래일 안에 다시 급등하면 같은 이벤트로 봄 (기본 5)")
+    common.add_argument("--years", type=float, default=5, help="일봉·공시 기간(년, 기본 5)")
+    common.add_argument("--minute-days", type=int, default=370, help="분봉을 받을 최근 일수 (기본 370, 보관 약 1년)")
+    common.add_argument("--all-members", action="store_true", help="이벤트 날 분봉을 테마 전 종목 받기 (오래 걸림)")
+    common.add_argument("--news", type=int, default=200, help="네이버 검색어당 최신 기사 수 (최대 1000, 기본 200)")
+    common.add_argument("--cost", type=float, default=0.3, help="Q3 수익률에서 뺄 매매 비용 %% (가정, 기본 0.3)")
+    p = argparse.ArgumentParser(prog="python3 -m research", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd")
+    for name in ["init", "stocks", "backfill", "daily", "minutes", "news", "events", "report", "relabel", "status"]:
+        sub.add_parser(name, parents=[common])
+    b = sub.add_parser("bigkinds", parents=[common])
+    b.add_argument("files", nargs="+")
+    args = p.parse_args(argv)
+    if not args.cmd:
+        p.print_help()
+        return 1
+    conn = connect(config.DB_PATH)
+    try:
+        globals()[f"cmd_{args.cmd}"](args, conn)
+    except KeyboardInterrupt:
+        print("\n중단했어요. 다시 실행하면 이어서 해요.")
+        return 130
+    except Exception as e:  # 사람이 읽을 수 있게
+        print(f"오류: {e}", file=sys.stderr)
+        raise
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

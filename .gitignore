@@ -5,3 +5,9 @@ out
 .env
 .env*.local
 .DS_Store
+
+# 주식 연구 도구 (노트북 데이터·키)
+research/.env
+research/data/
+research/themes.json
+__pycache__/
