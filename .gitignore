@@ -5,3 +5,6 @@ out
 .env
 .env*.local
 .DS_Store
+
+# 노트북 관리 프로그램 상태 파일 (노트북에만)
+ops/agent/.state.json

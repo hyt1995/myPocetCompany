@@ -34,6 +34,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `AI_DAILY_LIMIT_USD` — 하루 AI 비용 한도(달러). 없으면 2. `0` 이면 모든 AI 호출 중지 (킬 스위치)
 - `CRON_SECRET` — (선택) Vercel Cron 보호용 임의 문자열. 없어도 자동 브리핑은 돈다: 그때는 한국 시간 월요일에만 받고, 한 주 1번만 실행(잠금)
 - `COMMAND_SIGNING_SECRET` — 실전 주문 명령 서명키. 노트북 `.env`와 같은 값. 없으면 실제 매수/매도 버튼이 꺼짐
+- `OPS_SIGNING_SECRET` — 노트북 관리 버튼 명령 서명키. `ops/agent/.env` 와 같은 값. 없으면 `COMMAND_SIGNING_SECRET` 을 쓰고, 둘 다 없으면 버튼이 꺼짐
 - 시장조사 프로그램(`research/`): `NAVER_SEARCHAD_CUSTOMER_ID`, `NAVER_SEARCHAD_ACCESS_LICENSE`, `NAVER_SEARCHAD_SECRET_KEY` (네이버 검색광고 → 도구 → API 사용 관리),
   `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` (NAVER API HUB, 네이버 클라우드 콘솔. 2026-07-31 이후 새 키는 HUB 에서만 발급).
   예전 개발자센터 키를 쓰면 `NAVER_API_LEGACY=true`. 키 상태는 `/research` 화면에서 확인 (값은 안 보여 줌)
@@ -60,6 +61,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   `mpc_mkt_work/{팀}_{주}` (팀 주간 업무, 예: newbiz_2026-W48), `mpc_mkt_trends/{날짜}` (구글 트렌드 급상승 검색어 하루 기록) — `marketing/` 모듈만 쓴다
 - 회사 게시판: `mpc_board_posts` (부서 보고서, 같은 id 면 덮어씀) — `board/` 모듈만 쓴다. 다른 모듈은 `publishPost()` 로만 쓴다
 - AI 비용: `mpc_ai_calls` (호출 기록), `mpc_ai_budget/{YYYY-MM-DD}` (하루 합계, 킬 스위치) — `lib/claude.js` 만 쓴다
+- 노트북 관리: `mpc_ops_commands` (버튼 명령·결과), `mpc_ops_status/agent` (관리 프로그램 연결 신호) — `ops/` 모듈만 쓴다
 - 시장조사 프로그램: `mpc_rsh_runs` (조사 1번 = 문서 1개: 키워드·결과 rows·진행 cursor) — `research/` 모듈만 쓴다
 
 ## 부서
@@ -76,7 +78,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   직원 화면 탭: 학습(사진·URL·글) → 전략(버전·승인) → 프로그램(모드, 지금 실행, 모의/실제 매매) → 현황(수익률·보유·내역) → 대화·지침.
   부서 화면: 직원 목록(모의 수익률 순), [+ 직원 추가], 부서 공통 지침, 노트북 연결 상태.
 
-## 분리된 모듈 (marketing/, research/, board/)
+## 분리된 모듈 (marketing/, research/, board/, ops/)
 - **다른 기능을 고칠 때 모듈 폴더는 건드리지 않는다. 모듈을 고칠 때는 그 폴더 안에서만 고친다.**
 - `marketing/` = 마케팅사업부 (화면·API·데이터·지침). 구조는 `marketing/README.md`.
 - `research/` = 시장조사 프로그램 (네이버 숫자를 재는 고정 프로그램, AI 없음). 구조는 `research/README.md`.
@@ -84,18 +86,21 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   줄 세우기 기준(정렬·거르기·보고서 줄 수)은 조사마다 고른다 (`SORT_KEYS`, `research/ranking.js`). AI 표에는 기준을 통과한 상위 N줄만 넘긴다.
 - 공용 코드는 각 모듈의 `core/server.js`·`core/client.js` 로만 가져온다. 공용 코드 사용법이 바뀌면 이 파일들만 고친다.
 - `board/` = 회사 게시판 (글 저장·목록·화면, 마크다운 표시기). 구조는 `board/README.md`.
+- `ops/` = 노트북 관리 (첫 화면 [노트북 관리] 칸: 업데이트=git pull→바뀐 프로그램만 재시작, 켜기·끄기·재시작·에러 보기·되돌리기). 구조는 `ops/README.md`.
+  노트북 쪽은 `ops/agent/` (pm2 `mpc-ops`, 매매 프로그램과 따로). 정해진 버튼만, 서명 확인, 업데이트는 `main` 만.
+  첫 화면(`app/page.jsx`)은 `ops/client.js` 만 가져오고(경계 검사 예외 목록에 있음), 칸 전체가 오류 경계라 여기서 오류가 나도 첫 화면은 정상.
 - 모듈끼리는 공개 입구만: 마케팅 → `research/index.js`·`research/client.js`·`board/index.js`·`board/client.js` (마케팅의 `core/` 를 거쳐서).
-- 공용 코드가 모듈을 가져오는 곳은 `lib/departments.js` → `marketing/department.js` 하나뿐 (조직도 등록).
+- 공용 코드가 모듈을 가져오는 곳은 `lib/departments.js` → `marketing/department.js` (조직도 등록), `app/page.jsx` → `ops/client.js` (노트북 관리 칸) 둘뿐.
   부서 정보의 `ownModule: true` → 공용 직원 코드(`lib/members.js`, `/api/departments`, `/api/members`, `app/dept/[id]`)는 그 부서를 다루지 않는다.
-- Next.js 위치(`app/dept/marketing/`, `app/api/marketing/`, `app/research/`, `app/api/research/`, `app/board/`, `app/api/board/`)에는 연결선 한 줄짜리 파일만 둔다.
+- Next.js 위치(`app/dept/marketing/`, `app/api/marketing/`, `app/research/`, `app/api/research/`, `app/board/`, `app/api/board/`, `app/api/ops/`)에는 연결선 한 줄짜리 파일만 둔다.
   (예외: route 파일의 `dynamic`·`maxDuration` 설정 줄)
-- 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`. 공용 `COL` 에 넣지 않는다.
+- 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`, 노트북 관리 `mpc_ops_`. 공용 `COL` 에 넣지 않는다.
 - Vercel Cron: `vercel.json` → `/api/marketing/cron/[job]`. 브리핑 weekly·weekly-2·weekly-3 (월 06·07·08시 한국, 함수 300초 안에서 이어서 진행), 검색어 기록 trends-1·2·3 (매일 09·15·21시).
   보호: `CRON_SECRET` 이 있으면 그 값, 없으면 브리핑은 월요일에만 + 주 1회 잠금, 검색어는 2시간 간격. Hobby 는 크론마다 하루 1번까지.
 - 브리핑 시세는 키 없는 공개 데이터: Frankfurter(환율), 업비트·코인게코(코인), 구글 트렌드 RSS(검색어). `COINGECKO_API_KEY` 는 선택.
 - 경계 검사 `scripts/check-module-boundaries.mjs` 가 `npm run build` 전(prebuild)에 돈다. 어기면 배포되지 않는다.
   새 모듈을 만들면 이 스크립트의 `MODULES` 에 추가한다.
-- 테스트: `npm run test:marketing`, `npm run test:research`, `npm run test:board`
+- 테스트: `npm run test:marketing`, `npm run test:research`, `npm run test:board`, `npm run test:ops`
 
 ## 다음 할 일
 - 노트북에 worker 설치·실행 (worker/README.md) → 모의매매 확인 → 테스트넷 → 소액 실전

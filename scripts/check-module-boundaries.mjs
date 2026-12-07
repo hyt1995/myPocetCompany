@@ -1,7 +1,7 @@
 // 모듈 경계 검사. `npm run build` 전에 자동으로 돈다 (package.json 의 prebuild).
 // 규칙을 어기면 빌드가 실패해서 Vercel 에 배포되지 않는다.
 //
-// 모듈: marketing/ (마케팅사업부), research/ (시장조사 프로그램), board/ (회사 게시판)
+// 모듈: marketing/ (마케팅사업부), research/ (시장조사 프로그램), board/ (회사 게시판), ops/ (노트북 관리)
 //
 // 규칙
 // 1. 모듈 안의 파일은 자기 모듈 안의 파일만 가져온다. (npm 패키지·node 내장은 괜찮다)
@@ -39,8 +39,17 @@ const MODULES = [
     wires: ['app/board', 'app/api/board'],
     entries: ['board/index.js', 'board/client.js'],
   },
+  {
+    dir: 'ops',
+    label: '노트북 관리',
+    wires: ['app/api/ops'],
+    entries: ['ops/client.js'],
+  },
 ];
-const ALLOWED_SHARED_IMPORTS = [{ from: 'lib/departments.js', to: 'marketing/department.js' }];
+const ALLOWED_SHARED_IMPORTS = [
+  { from: 'lib/departments.js', to: 'marketing/department.js' },
+  { from: 'app/page.jsx', to: 'ops/client.js' }, // 첫 화면의 [노트북 관리] 칸
+];
 
 const IMPORT_PATTERNS = [
   /\b(?:import|export)\s[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/g, // import x from '...', export { x } from '...'

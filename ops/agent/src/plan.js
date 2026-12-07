@@ -1,0 +1,71 @@
+// 순수 함수 (테스트용으로 분리). 무엇을 설치·재시작할지 정한다.
+
+export function parseApps(text) {
+  return String(text || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((pair) => {
+      const [name, dir] = pair.split(':').map((s) => (s || '').trim());
+      return { name, dir: (dir || name).replace(/^\.?\/+|\/+$/g, '') };
+    })
+    .filter((a) => /^[a-zA-Z0-9_.-]{1,40}$/.test(a.name) && a.dir && !a.dir.includes('..'));
+}
+
+const inside = (file, dir) => file === dir || file.startsWith(`${dir}/`);
+
+// 바뀐 파일이 있는 프로그램
+export function changedApps(files, apps) {
+  return apps.filter((a) => files.some((f) => inside(f, a.dir)));
+}
+
+// 패키지 목록이 바뀌어서 npm install 이 필요한지
+export function needsInstall(files, dir) {
+  return files.some((f) => f === `${dir}/package.json` || f === `${dir}/package-lock.json`);
+}
+
+export const SELF_FILES = ['ops/agent/', 'ops/protocol.mjs', 'ops/signing.mjs'];
+
+export function selfChanged(files) {
+  return files.some((f) => SELF_FILES.some((p) => (p.endsWith('/') ? f.startsWith(p) : f === p)));
+}
+
+// 자기 재시작 전에 문법 검사할 파일
+export function selfCheckFiles(files) {
+  return files.filter((f) => selfChanged([f]) && /\.(m?js)$/.test(f));
+}
+
+// pm2 jlist → 화면에 보여 줄 요약
+export function summarizePm2(list, names) {
+  const byName = new Map((Array.isArray(list) ? list : []).map((p) => [p.name, p]));
+  return names.map((name) => {
+    const p = byName.get(name);
+    if (!p) return { name, status: 'not_found' };
+    const e = p.pm2_env || {};
+    return {
+      name,
+      status: e.status || 'unknown',
+      restarts: e.restart_time ?? null,
+      memoryMb: p.monit?.memory != null ? Math.round(p.monit.memory / 1024 / 1024) : null,
+      uptimeSince: e.status === 'online' ? e.pm_uptime || null : null,
+    };
+  });
+}
+
+// .env 내용 → 비밀 값 목록 (로그에서 가리기용)
+export function secretValues(text) {
+  const out = [];
+  for (const line of String(text || '').split('\n')) {
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+    if (!m) continue;
+    const value = m[2].replace(/^['"]|['"]$/g, '');
+    if (value.length >= 6 && !/^(true|false|\d+)$/i.test(value)) out.push(value);
+  }
+  return out;
+}
+
+export function tailLines(text, n) {
+  const lines = String(text || '').split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  return lines.slice(-n).join('\n');
+}

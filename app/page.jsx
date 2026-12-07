@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import OrgChart from '../components/OrgChart';
 import { departments } from '../lib/departments';
+import { OpsSection } from '../ops/client';
 
 export default function Home() {
   // 배포 버전 표시: 폰에서 새 버전이 올라왔는지 확인하는 용도.
@@ -29,6 +30,9 @@ export default function Home() {
       <Link href="/board" className="enter">
         회사 게시판 (부서 보고서) →
       </Link>
+
+      {/* 노트북 관리: 별도 모듈 ops/. 오류가 나도 이 칸 안에서만 표시된다 */}
+      <OpsSection />
 
       <footer className="foot">
         배포 버전 {version} · {builtAt}

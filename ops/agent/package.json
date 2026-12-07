@@ -1,0 +1,16 @@
+{
+  "name": "mpc-ops",
+  "version": "1.0.0",
+  "private": true,
+  "description": "내 손안의 회사 - 노트북 관리 프로그램 (사이트 버튼으로 업데이트·재시작·에러 보기)",
+  "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "start": "node --env-file=.env src/index.js"
+  },
+  "dependencies": {
+    "firebase": "^11.0.0"
+  }
+}
