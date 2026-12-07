@@ -1,0 +1,119 @@
+# 주식 테마 연구 도구 (`stocklab/`, 노트북용)
+
+모의 주식매매를 만들기 전에 아래 세 가지를 데이터로 확인하는 도구예요.
+
+1. 테마 대장주가 급등하기 전에 뉴스가 있었나 → 어떤 종류, 어느 언론사였나 (+ 같은 종류 뉴스가 났을 때 실제로 오른 비율)
+2. 뉴스가 나오고 몇 분 만에 대장주가 +5% 에 닿았나
+3. 같은 테마 수혜주는 그 뒤 어떻게 움직였나 (사서 1·3·5일 들고 있으면?)
+
+- 파이썬 기본 기능만 써요. **설치할 패키지가 없어요.** 우분투 20.04 기본 `python3`(3.8)로 돌아가요.
+- 데이터는 노트북의 SQLite 파일 하나(`stocklab/data/research.db`)에 저장돼요. DB 서버 설치가 필요 없어요.
+- 주식 **주문 기능은 없어요.** 시세 조회만 해요.
+- 키와 데이터(`stocklab/.env`, `stocklab/data/`, `stocklab/themes.json`)는 GitHub에 올라가지 않아요.
+
+## 데이터 출처
+
+| 데이터 | 출처 | 기간 |
+| --- | --- | --- |
+| 일봉 (거래대금 포함) | 한국투자증권 Open API | 5년 |
+| 1분봉 | 한국투자증권 Open API | 최근 약 1년 (그보다 오래된 건 증권사가 안 줘요 → 매일 쌓아요) |
+| 공시 | DART OpenAPI | 5년 (시각은 없음, 날짜만) |
+| 최근 뉴스 (시각·언론사) | 네이버 뉴스 검색 API | 검색어당 최신 1000건까지 → 매일 쌓기용 |
+| 과거 뉴스 (5년) | 빅카인즈 엑셀 다운로드 | 날짜·언론사·제목·본문 (보통 시각은 없음) |
+
+## 1. 처음 한 번 설정
+
+저장소 맨 위 폴더(`myPocetCompany`)에서 실행해요.
+
+```bash
+git pull
+python3 --version            # 3.8 이상이면 OK
+
+cp stocklab/.env.example stocklab/.env
+chmod 600 stocklab/.env
+nano stocklab/.env           # 키 채우기 (아래 '키 받는 곳')
+
+cp stocklab/themes.example.json stocklab/themes.json
+nano stocklab/themes.json    # 볼 테마·종목 정하기
+
+python3 -m stocklab init     # 설정 확인 (OK / 없음)
+python3 -m stocklab stocks   # 종목 이름 → 종목코드. 못 찾은 이름은 비슷한 이름을 알려 줘요
+```
+
+### 키 받는 곳
+- **한국투자증권:** KIS Developers(apiportal.koreainvestment.com) → API 신청 → 앱키·앱시크릿.
+  실전 키(`KIS_ENV=real`)가 빠르고, 이 도구는 시세만 조회해요. 모의투자 키(`KIS_ENV=mock`)도 되지만 초당 1회라 느려요.
+- **DART:** opendart.fss.or.kr → 인증키 신청 (무료).
+- **네이버:** developers.naver.com → 애플리케이션 등록 → 사용 API '검색' → Client ID·Secret (`NAVER_API=developers`).
+  네이버 클라우드의 NAVER API HUB 키를 쓰면 `NAVER_API=hub`.
+
+## 2. 과거 데이터 받기 (처음 한 번, 이어받기 됨)
+
+```bash
+python3 -m stocklab backfill
+```
+
+5년치 일봉·공시 → 이벤트 찾기 → 최근 1년 이벤트 날의 대장주 분봉 → 보고서 순서로 해요.
+중간에 끊겨도 다시 실행하면 받은 건 건너뛰고 이어서 해요.
+
+옵션 (명령 뒤에 붙여요):
+- `--threshold 5` 급등 기준 % (기본 5)
+- `--gap 5` 이 거래일 안에 다시 급등하면 같은 이벤트로 봐요 (첫 급등만 보기)
+- `--all-members` 이벤트 날 분봉을 테마 전 종목 받기 (수혜주 분 단위까지 보고 싶을 때, 오래 걸림)
+
+### 빅카인즈 과거 뉴스 (5년치 뉴스 유형·언론사용)
+1. bigkinds.or.kr 가입·로그인 (본인 인증)
+2. 뉴스검색·분석 → 검색어에 **테마 키워드나 종목 이름** (예: `로봇 OR 휴머노이드`, `레인보우로보틱스`)
+3. 기간을 1년씩 나눠서 검색해요 (한 번에 최대 2만 건)
+4. [엑셀 다운로드] → 받은 파일들을 가져오기:
+
+```bash
+python3 -m stocklab bigkinds ~/다운로드/NewsResult_*.xlsx
+```
+
+제목·본문에 `themes.json` 의 종목 이름이나 테마 키워드가 나온 기사만 저장해요.
+
+## 3. 매일 자동 수집 (장 마감 후)
+
+```bash
+timedatectl                  # Time zone 이 Asia/Seoul 인지 확인
+crontab -e
+```
+
+맨 아래에 한 줄 추가 (경로는 본인 것으로):
+
+```
+10 16 * * 1-5 cd /home/사용자/myPocetCompany && /usr/bin/python3 -m stocklab daily >> stocklab/data/daily.log 2>&1
+```
+
+평일 16:10 에 최근 일봉·공시, 최근 5거래일 분봉(빠진 날만), 네이버 뉴스를 받고 보고서를 다시 만들어요.
+노트북이 꺼져 있던 날은 다음 실행 때 채워요 (분봉은 1년 안이면 받을 수 있어요). 절전 모드는 꺼 두세요.
+
+## 4. 결과 보기
+
+```bash
+python3 -m stocklab report   # 보고서 다시 만들기
+python3 -m stocklab status   # 저장된 양
+cat stocklab/data/report/summary.md
+```
+
+`stocklab/data/report/` 의 파일들:
+
+| 파일 | 내용 |
+| --- | --- |
+| `summary.md` | 요약 (Q1 원인 뉴스 유형·언론사·비교군 적중률 / Q2 걸린 시간 / Q3 수혜주 수익률) |
+| `q1_events.csv` | 이벤트별 첫 원인 후보 (시각, 유형, 언론사, 제목) |
+| `q1_event_news.csv` | 이벤트 전후 기사·공시 전체 (위치: 전날 장 마감 후 / 당일 급등 전 / 급등 후 …) |
+| `q1_hit_rate.csv` | 이 유형 뉴스·공시가 난 날 그 종목이 실제로 +5% 간 비율 |
+| `q2_lag.csv` | 원인 뉴스 시각 → 처음 +5% 닿은 분, 걸린 분 |
+| `q3_followers.csv` | 이벤트별 테마 종목들의 당일·1~5일 뒤 수익률, 거래대금 배수, 같은 기사 동반 여부 |
+
+CSV 는 엑셀·LibreOffice 로 바로 열려요 (한글 깨짐 방지 처리됨).
+
+## 알아 둘 점
+- **뉴스 유형**은 제목 키워드 규칙(`stocklab/classify.py`)으로 나눠요. AI 비용이 0원인 대신 틀린 분류가 섞여요.
+  규칙을 고친 뒤 `python3 -m stocklab relabel` 로 다시 분류할 수 있어요.
+- **대장주** = 그날 테마 안에서 거래대금 1위. 테마 구성(`themes.json`)이 결과를 크게 좌우해요.
+- 지금 테마 목록을 과거에 그대로 쓰기 때문에, 그때는 테마가 아니던 종목이 섞일 수 있어요.
+- 분봉 시각은 증권사가 주는 체결 시각 그대로예요 (`YYYYMMDDHHMM`).
+- 테스트: `python3 -m unittest discover -s stocklab/tests -t .`

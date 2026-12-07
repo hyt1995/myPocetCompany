@@ -27,6 +27,11 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 채팅 확인 카드: 매매 직원은 Claude 도구(`lib/proposals.js`)로 주문·설정·지금 실행 '제안'만 만든다.
   사장님이 카드 [실행]을 눌러야 명령이 생긴다. 실전 카드는 확인창 + 서명. 30분 지난 카드는 실행 불가.
 
+- 주식 테마 연구 도구: `stocklab/` (노트북 전용, Python 표준 라이브러리만, 우분투 20.04 기본 python3 3.8 호환 — 3.9+ 문법·API 금지).
+  사이트·Vercel·Firestore 와 연결 없음. 데이터는 노트북 SQLite(`stocklab/data/research.db`), 키는 `stocklab/.env`.
+  한국투자증권(시세만, 주문 없음)·DART·네이버 뉴스·빅카인즈 엑셀 → 테마 대장주 급등 이벤트의 원인 뉴스(Q1)·걸린 시간(Q2)·수혜주(Q3) 보고서.
+  실행 `python3 -m stocklab <명령>`, 테스트 `python3 -m unittest discover -s stocklab/tests -t .` (마케팅의 시장조사 모듈 `research/` 와는 다른 프로그램)
+
 ## 환경변수 (Vercel에만 저장, 코드·GitHub에 절대 넣지 않는다)
 - `ANTHROPIC_API_KEY` — Claude API 키
 - `APP_PASSCODE` — 로그인 대신 쓰는 비밀번호. 비용이 들거나 데이터를 바꾸는 API는 전부 확인
