@@ -2,6 +2,7 @@
 
 AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회사 운영 사이트.
 지금은 사장님 혼자 쓴다. 수익이 나면 나중에 제품화한다.
+비서 개발을 시작하면 `docs/SECRETARY.md` (기획서 요약·비서 역할·개발 매뉴얼·추천 순서)를 먼저 읽는다.
 
 ## 스택
 - Next.js (App Router, JavaScript) on Vercel. GitHub `main`에 push하면 실제 사이트에 자동 배포.
