@@ -82,12 +82,12 @@ export default function SecretaryChat() {
         />
         <textarea
           rows={2}
-          placeholder="비서에게 물어볼 것 (예: 오늘 할 일 정리해줘)"
+          placeholder="비서에게 시킬 일 (예: 투자부에 오늘 전략 점검시켜줘 / 금요일 7시 회식 일정 추가)"
           value={message}
           onChange={(e) => setMessage(e.target.value)}
         />
         <button type="submit" disabled={loading || !passcode || !message.trim()}>
-          {loading ? '답변 기다리는 중…' : '비서에게 물어보기'}
+          {loading ? '비서가 처리 중…' : '비서에게 시키기'}
         </button>
       </form>
 
@@ -97,9 +97,7 @@ export default function SecretaryChat() {
         <div className="msg reply">
           <p>{answer.reply}</p>
           <small>
-            {answer.model} · 입력 {answer.usage?.input_tokens ?? '?'} / 출력{' '}
-            {answer.usage?.output_tokens ?? '?'} 토큰 · {formatUsd(answer.costUsd)} ·{' '}
-            {answer.logged ? '비용 기록됨' : '비용 기록 안 됨 (DB 미연결)'}
+            {answer.model} · {formatUsd(answer.costUsd)} · 비서 화면의 명령·결과표에 기록됨
           </small>
         </div>
       )}

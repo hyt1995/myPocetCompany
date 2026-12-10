@@ -11,7 +11,8 @@
     "test:marketing": "node --test marketing/test/*.test.mjs",
     "test:research": "node --test research/test/*.test.mjs",
     "test:board": "node --test board/test/*.test.mjs",
-    "test:ops": "node --test ops/test/*.test.mjs"
+    "test:ops": "node --test ops/test/*.test.mjs",
+    "test:secretary": "node --test secretary/test/*.test.mjs"
   },
   "dependencies": {
     "firebase": "^11.0.0",

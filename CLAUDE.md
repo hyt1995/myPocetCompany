@@ -65,12 +65,17 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 마케팅사업부: `mpc_mkt_members` (직원, teamId), `mpc_mkt_settings/department` (부서 공통 지침), `mpc_mkt_research` (키워드 조사 안건),
   `mpc_mkt_work/{팀}_{주}` (팀 주간 업무, 예: newbiz_2026-W48), `mpc_mkt_trends/{날짜}` (구글 트렌드 급상승 검색어 하루 기록) — `marketing/` 모듈만 쓴다
 - 회사 게시판: `mpc_board_posts` (부서 보고서, 같은 id 면 덮어씀) — `board/` 모듈만 쓴다. 다른 모듈은 `publishPost()` 로만 쓴다
+- 비서: `mpc_sec_settings/main` (지침·모델), `mpc_sec_commands` (명령·결과표, 명령 1개 = 문서 1개), `mpc_sec_schedule` (일정) — `secretary/` 모듈만 쓴다.
+  예전 비서 `mpc_members/secretary-1` 의 지침·대화는 처음 열 때 옮겼고 원본은 남겨 둠
 - AI 비용: `mpc_ai_calls` (호출 기록), `mpc_ai_budget/{YYYY-MM-DD}` (하루 합계, 킬 스위치) — `lib/claude.js` 만 쓴다
 - 노트북 관리: `mpc_ops_commands` (버튼 명령·결과), `mpc_ops_status/agent` (관리 프로그램 연결 신호) — `ops/` 모듈만 쓴다
 - 시장조사 프로그램: `mpc_rsh_runs` (조사 1번 = 문서 1개: 키워드·결과 rows·진행 cursor) — `research/` 모듈만 쓴다
 
 ## 부서
-- 비서 (`/dept/secretary`): 일정(구글 캘린더), API 크레딧·토큰 비용, 매출·비용·순수익 보고. 지침 편집 가능.
+- 비서 (`/dept/secretary`): **별도 모듈 `secretary/`** (구조는 `secretary/README.md`). 탭: 대화 · 명령·결과표 · 일정 · 지침.
+  사장님 명령을 부서 직원에게 전달하고 답을 받아 온다(전달·정리만, 최종 실행은 사장님). 공용 직원 부서는 `lib/memberTask.js` 의 `runMemberTask`(직원 업무 채팅과 같은 함수),
+  마케팅은 `marketing/index.js` 의 `askMarketingMember`. 부서에 전달한 명령은 회사 게시판에도 올린다(종류 note). 일정은 사이트 안에 저장(구글 캘린더 안 씀).
+  첫 화면 비서 카드 빠른 질문(`/api/secretary`)도 같은 처리 → 명령·결과표에 남는다.
 - 마케팅사업부 (`/dept/marketing`): **별도 모듈 `marketing/`** (아래 '분리된 모듈' 참고). 부서 안에 팀이 계속 생긴다 (`marketing/org.js`).
   - 신사업팀 (`/dept/marketing/team/newbiz`, 운영 중): 팀원1 데이터 분석가 · 팀원2 사업 기획자 · 팀장, 감사는 사장님.
     주간 업무: ① 월요일 경제 브리핑(자동, 월 06~08시. v2 = 11장 보고서, 숫자는 프로그램, 팀장 80점 검수) ② 시장 탐색 ③ 팀장 지시(+사장님 지시, 나온 지시를 사장님 수정 지시로 고치기) ④ 심층 조사(최신 팀장 지시로) ⑤ 회의(최대 3라운드, 카톡식 회의실에서 사장님이 멈추고 발언 가능 → 최대 5라운드) ⑥ 주간 보고서(매주 필수). 단계마다 [초기화].
@@ -83,7 +88,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   직원 화면 탭: 학습(사진·URL·글) → 전략(버전·승인) → 프로그램(모드, 지금 실행, 모의/실제 매매) → 현황(수익률·보유·내역) → 대화·지침.
   부서 화면: 직원 목록(모의 수익률 순), [+ 직원 추가], 부서 공통 지침, 노트북 연결 상태.
 
-## 분리된 모듈 (marketing/, research/, board/, ops/)
+## 분리된 모듈 (marketing/, research/, board/, ops/, secretary/)
 - **다른 기능을 고칠 때 모듈 폴더는 건드리지 않는다. 모듈을 고칠 때는 그 폴더 안에서만 고친다.**
 - `marketing/` = 마케팅사업부 (화면·API·데이터·지침). 구조는 `marketing/README.md`.
 - `research/` = 시장조사 프로그램 (네이버 숫자를 재는 고정 프로그램, AI 없음). 구조는 `research/README.md`.
@@ -94,20 +99,22 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `ops/` = 노트북 관리 (첫 화면 [노트북 관리] 칸: 업데이트=git pull→바뀐 프로그램만 재시작, 켜기·끄기·재시작·에러 보기·되돌리기). 구조는 `ops/README.md`.
   노트북 쪽은 `ops/agent/` (pm2 `mpc-ops`, 매매 프로그램과 따로). 정해진 버튼만, 서명 확인, 업데이트는 `main` 만.
   첫 화면(`app/page.jsx`)은 `ops/client.js` 만 가져오고(경계 검사 예외 목록에 있음), 칸 전체가 오류 경계라 여기서 오류가 나도 첫 화면은 정상.
-- 모듈끼리는 공개 입구만: 마케팅 → `research/index.js`·`research/client.js`·`board/index.js`·`board/client.js` (마케팅의 `core/` 를 거쳐서).
-- 공용 코드가 모듈을 가져오는 곳은 `lib/departments.js` → `marketing/department.js` (조직도 등록), `app/page.jsx` → `ops/client.js` (노트북 관리 칸) 둘뿐.
+- `secretary/` = 비서 (명령 전달·명령·결과표·일정·지침). 구조는 `secretary/README.md`.
+- 모듈끼리는 공개 입구만: 마케팅 → `research/index.js`·`research/client.js`·`board/index.js`·`board/client.js`,
+  비서 → `marketing/index.js`·`board/index.js` (각 모듈의 `core/` 를 거쳐서).
+- 공용 코드가 모듈을 가져오는 곳은 `lib/departments.js` → `marketing/department.js`·`secretary/department.js` (조직도 등록), `app/page.jsx` → `ops/client.js` (노트북 관리 칸)뿐.
   부서 정보의 `ownModule: true` → 공용 직원 코드(`lib/members.js`, `/api/departments`, `/api/members`, `app/dept/[id]`)는 그 부서를 다루지 않는다.
-- Next.js 위치(`app/dept/marketing/`, `app/api/marketing/`, `app/research/`, `app/api/research/`, `app/board/`, `app/api/board/`, `app/api/ops/`)에는 연결선 한 줄짜리 파일만 둔다.
+- Next.js 위치(`app/dept/marketing/`, `app/api/marketing/`, `app/research/`, `app/api/research/`, `app/board/`, `app/api/board/`, `app/api/ops/`, `app/dept/secretary/`, `app/api/secretary/`)에는 연결선 한 줄짜리 파일만 둔다.
   (예외: route 파일의 `dynamic`·`maxDuration` 설정 줄)
-- 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`, 노트북 관리 `mpc_ops_`. 공용 `COL` 에 넣지 않는다.
+- 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`, 노트북 관리 `mpc_ops_`, 비서 `mpc_sec_`. 공용 `COL` 에 넣지 않는다.
 - Vercel Cron: `vercel.json` → `/api/marketing/cron/[job]`. 브리핑 weekly·weekly-2·weekly-3 (월 06·07·08시 한국, 함수 300초 안에서 이어서 진행), 검색어 기록 trends-1·2·3 (매일 09·15·21시).
   보호: `CRON_SECRET` 이 있으면 그 값, 없으면 브리핑은 월요일에만 + 주 1회 잠금, 검색어는 2시간 간격. Hobby 는 크론마다 하루 1번까지.
 - 브리핑 시세는 키 없는 공개 데이터: Frankfurter(환율), 업비트·코인게코(코인), 구글 트렌드 RSS(검색어). `COINGECKO_API_KEY` 는 선택.
 - 경계 검사 `scripts/check-module-boundaries.mjs` 가 `npm run build` 전(prebuild)에 돈다. 어기면 배포되지 않는다.
   새 모듈을 만들면 이 스크립트의 `MODULES` 에 추가한다.
-- 테스트: `npm run test:marketing`, `npm run test:research`, `npm run test:board`, `npm run test:ops`
+- 테스트: `npm run test:marketing`, `npm run test:research`, `npm run test:board`, `npm run test:ops`, `npm run test:secretary`
 
 ## 다음 할 일
 - 노트북에 worker 설치·실행 (worker/README.md) → 모의매매 확인 → 테스트넷 → 소액 실전
 - 신사업팀 첫 주 돌려 보기 → 보고서 품질 보고 지시문(`marketing/teams/newbiz/prompts.js`) 다듬기 → 운영팀
-- 비서: API 크레딧·토큰 비용 보고 (충전액 $8 − 누적 비용, `mpc_ai_budget` 활용) → 매출·비용 장부 → 구글 캘린더 → 아침 텔레그램 브리핑
+- 비서: (완료) 모듈 분리·명령 전달·명령·결과표·일정 → API 크레딧·토큰 비용 보고 (충전액 $8 − 누적 비용, `mpc_ai_budget` 활용) → 매출·비용 장부 → 아침 텔레그램 브리핑

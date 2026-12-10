@@ -16,6 +16,7 @@
 | `org.js` | 팀 목록 (이름·상태·역할·맡을 일) |
 | `team.js` | 직원(팀별)과 기본 지침, 부서 공통 지침. 예전 기본 지침 지문(고친 적 없으면 새 지침으로 자동 교체) |
 | `department.js` | 조직도에 보이는 부서 정보. 공용 코드(`lib/departments.js`)가 가져가는 유일한 파일 |
+| `index.js` | **다른 모듈용 공개 입구** (지금은 비서가 씀): `listTeam`, `askMarketingMember`(비서가 전달한 지시에 직원 한 명이 답, `server/ask.js`), `TEAMS` |
 | `core/server.js`, `core/client.js` | **공용 코드·다른 모듈과의 연결선.** callClaude·webSearchTool·guarded·requireDb·useApi, 시장조사 프로그램, 회사 게시판(publishPost·Markdown) |
 | `server/` | 직원·지침·키워드 조사 안건 저장. 컬렉션은 `mpc_mkt_` 로 시작 (`server/collections.js`) |
 | `teams/newbiz/` | 신사업팀 주간 업무 (아래) |
@@ -79,6 +80,7 @@ Next.js 위치에는 **연결선 한 줄짜리 파일**만 있다.
 1. `marketing/` 안의 파일은 `marketing/` 안의 파일만 가져온다. 공용 코드와 다른 모듈은 `marketing/core/` 로만 가져온다.
    다른 모듈은 공개 입구만: `research/index.js`, `research/client.js`, `board/index.js`, `board/client.js`.
 2. 공용 코드(lib/, components/, app/ 의 다른 곳)는 마케팅 코드를 가져오지 않는다. 예외: `lib/departments.js` → `marketing/department.js`.
+   다른 모듈은 공개 입구 `marketing/index.js` 만 가져올 수 있다.
 3. 연결선 파일은 `marketing/` 안의 파일만 가져온다.
 
 ## 데이터 (Firestore)
