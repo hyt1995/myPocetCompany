@@ -38,6 +38,11 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   실제 주문은 `/stocks` 의 사장님 버튼 → 확인창 → `COMMAND_SIGNING_SECRET` 서명 명령만. 노트북 `.env` `TOSS_LIVE_ENABLED`(기본 false)·`TOSS_LIVE_MAX_ORDER_KRW`(기본 50만 원)로 한 번 더 막는다.
   직원은 실제 주문을 내지 않는다. 테스트 `npm run test:stocktrade`.
 
+- 매일 개선 루프: `improve/` (별도 모듈, `/improve`). 매일 05:30 크론이 모의 거래(체결의 entryContext)로 손실 원인을 나누고
+  제안 카드(전략 수정 / 시장조사 수정 / 개발 필요, 하루 최대 3장)를 만든다. 숫자는 프로그램(`improve/analyze.mjs`), AI 안 씀.
+  사장님 [승인] → 주식 규칙표 새 버전(`stocktrade/index.js`) / 조사 설정 새 버전(`marketwatch/index.js`) / 개발 카드는 디지스트로.
+  읽기 전용 디지스트 `/api/improve/digest?token=DIGEST_TOKEN` 을 06:00 개발 세션이 읽는다. 지금은 주식만 (코인은 단계 1 뒤). 테스트 `npm run test:improve`.
+
 - 주식 테마 연구 도구: `stocklab/` (노트북 전용, Python 표준 라이브러리만, 우분투 20.04 기본 python3 3.8 호환 — 3.9+ 문법·API 금지).
   사이트·Vercel·Firestore 와 연결 없음. 데이터는 노트북 SQLite(`stocklab/data/research.db`), 키는 `stocklab/.env`.
   한국투자증권(시세만, 주문 없음)·DART·네이버 뉴스·빅카인즈 엑셀 → 테마 대장주 급등 이벤트의 원인 뉴스(Q1)·걸린 시간(Q2)·수혜주(Q3) 보고서.
@@ -57,6 +62,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 시장 현황판(`marketwatch/`): `PERPLEXITY_API_KEY` (퍼플렉시티 Search API, 요청 1번 $0.005 — 회사 AI 하루 한도에 포함).
   토스·DART·KRX 키는 Vercel 이 아니라 **노트북 `marketwatch/collector/.env`** (토스는 허용 IP = 노트북 공인 IP)
 - 국내 주식 매매(`stocktrade/`): Vercel 에는 `COMMAND_SIGNING_SECRET` 만 (실제 주문 서명). 토스 키·실전 스위치는 노트북 `stocktrade/worker/.env`
+- 매일 개선 루프(`improve/`): `DIGEST_TOKEN` (16자 이상, 선택) — 있으면 읽기 전용 디지스트가 켜진다. 없으면 404
 
 ## 규칙
 - 로그인은 없다. API 라우트는 `lib/http.js`의 `guarded()`로 감싸서 비밀번호를 먼저 확인한다.
@@ -86,6 +92,8 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 시장조사 프로그램: `mpc_rsh_runs` (조사 1번 = 문서 1개: 키워드·결과 rows·진행 cursor) — `research/` 모듈만 쓴다
 - 국내 주식 매매: `mpc_stk_members` (+ `versions/v*`), `mpc_stk_ledger`, `mpc_stk_positions`, `mpc_stk_trades`, `mpc_stk_commands`, `mpc_stk_account/live`, `mpc_stk_status/worker` — `stocktrade/` 모듈만 쓴다
 - 시장 현황판: `mpc_mw_latest/{coin|stock|brief}`, `mpc_mw_snapshots`, `mpc_mw_briefs`, `mpc_mw_status/{collector|request}`, `mpc_mw_settings/{current|v*}` — `marketwatch/` 모듈만 쓴다 (매매 프로그램은 읽기만)
+- 매일 개선 루프: `mpc_imp_cards` (제안 카드), `mpc_imp_runs/{날짜}` (하루 분석 요약), `mpc_imp_status/run` (잠금) — `improve/` 모듈만 쓴다.
+  주식·현황판 자료는 각 모듈의 공개 입구(`stocktrade/index.js`, `marketwatch/index.js`)로만 읽고 바꾼다
 
 ## 부서
 - 비서 (`/dept/secretary`): **별도 모듈 `secretary/`** (구조는 `secretary/README.md`). 탭: 대화 · 명령·결과표 · 일정 · 지침.
@@ -104,7 +112,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   직원 화면 탭: 학습(사진·URL·글) → 전략(버전·승인) → 프로그램(모드, 지금 실행, 모의/실제 매매) → 현황(수익률·보유·내역) → 대화·지침.
   부서 화면: 직원 목록(모의 수익률 순), [+ 직원 추가], 부서 공통 지침, 노트북 연결 상태.
 
-## 분리된 모듈 (marketing/, research/, board/, ops/, secretary/, marketwatch/, stocktrade/)
+## 분리된 모듈 (marketing/, research/, board/, ops/, secretary/, marketwatch/, stocktrade/, improve/)
 - **다른 기능을 고칠 때 모듈 폴더는 건드리지 않는다. 모듈을 고칠 때는 그 폴더 안에서만 고친다.**
 - `marketing/` = 마케팅사업부 (화면·API·데이터·지침). 구조는 `marketing/README.md`.
 - `research/` = 시장조사 프로그램 (네이버 숫자를 재는 고정 프로그램, AI 없음). 구조는 `research/README.md`.
@@ -118,24 +126,26 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   첫 화면(`app/page.jsx`)은 `ops/client.js` 만 가져오고(경계 검사 예외 목록에 있음), 칸 전체가 오류 경계라 여기서 오류가 나도 첫 화면은 정상.
 - `secretary/` = 비서 (명령 전달·명령·결과표·일정·지침). 구조는 `secretary/README.md`.
 - 모듈끼리는 공개 입구만: 마케팅 → `research/index.js`·`research/client.js`·`board/index.js`·`board/client.js`,
-  비서 → `marketing/index.js`·`board/index.js` (각 모듈의 `core/` 를 거쳐서).
+  비서 → `marketing/index.js`·`board/index.js`, 개선 루프 → `stocktrade/index.js`·`marketwatch/index.js`·각 `client.js`,
+  주식 매매 화면 → `improve/client.js` (각 모듈의 `core/` 를 거쳐서).
 - 공용 코드가 모듈을 가져오는 곳은 `lib/departments.js` → `marketing/department.js`·`secretary/department.js` (조직도 등록), `app/page.jsx` → `ops/client.js` (노트북 관리 칸)뿐.
   부서 정보의 `ownModule: true` → 공용 직원 코드(`lib/members.js`, `/api/departments`, `/api/members`, `app/dept/[id]`)는 그 부서를 다루지 않는다.
 - Next.js 위치(`app/dept/marketing/`, `app/api/marketing/`, `app/research/`, `app/api/research/`, `app/board/`, `app/api/board/`, `app/api/ops/`, `app/dept/secretary/`, `app/api/secretary/`)에는 연결선 한 줄짜리 파일만 둔다.
   (예외: route 파일의 `dynamic`·`maxDuration` 설정 줄)
 - `marketwatch/` = 시장 현황판 (수집기·화면·AI 분석·조사 설정). 구조는 `marketwatch/README.md`. 게시판은 `board/index.js` 공개 입구로만.
 - `stocktrade/` = 국내 주식 매매 (노트북 프로그램·화면·규칙표·실제 주문). 구조는 `stocktrade/README.md`. 시장 현황판 문서는 읽기만 (컬렉션 이름은 `MARKET_DOCS`).
-- 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`, 노트북 관리 `mpc_ops_`, 비서 `mpc_sec_`, 시장 현황판 `mpc_mw_`, 국내 주식 매매 `mpc_stk_`. 공용 `COL` 에 넣지 않는다.
+- `improve/` = 매일 개선 루프 (손실 원인·제안 카드·디지스트). 구조는 `improve/README.md`.
+- 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`, 노트북 관리 `mpc_ops_`, 비서 `mpc_sec_`, 시장 현황판 `mpc_mw_`, 국내 주식 매매 `mpc_stk_`, 개선 루프 `mpc_imp_`. 공용 `COL` 에 넣지 않는다.
 - Vercel Cron: `vercel.json` → `/api/market/cron/analyze-1·2·3` (시장 현황판 AI 분석, 한국 08:50·12:20·16:20, 2시간 안 재실행 무시),
-  `/api/marketing/cron/[job]`. 브리핑 weekly·weekly-2·weekly-3 (월 06·07·08시 한국, 함수 300초 안에서 이어서 진행), 검색어 기록 trends-1·2·3 (매일 09·15·21시).
+  `/api/improve/cron` (매일 개선 분석, 한국 05:30, 하루 1번 잠금, AI 안 씀), `/api/marketing/cron/[job]`. 브리핑 weekly·weekly-2·weekly-3 (월 06·07·08시 한국, 함수 300초 안에서 이어서 진행), 검색어 기록 trends-1·2·3 (매일 09·15·21시).
   보호: `CRON_SECRET` 이 있으면 그 값, 없으면 브리핑은 월요일에만 + 주 1회 잠금, 검색어는 2시간 간격. Hobby 는 크론마다 하루 1번까지.
 - 브리핑 시세는 키 없는 공개 데이터: Frankfurter(환율), 업비트·코인게코(코인), 구글 트렌드 RSS(검색어). `COINGECKO_API_KEY` 는 선택.
 - 경계 검사 `scripts/check-module-boundaries.mjs` 가 `npm run build` 전(prebuild)에 돈다. 어기면 배포되지 않는다.
   새 모듈을 만들면 이 스크립트의 `MODULES` 에 추가한다.
-- 테스트: `npm run test:marketing`, `npm run test:research`, `npm run test:board`, `npm run test:ops`, `npm run test:secretary`, `npm run test:marketwatch`, `npm run test:stocktrade`
+- 테스트: `npm run test:marketing`, `npm run test:research`, `npm run test:board`, `npm run test:ops`, `npm run test:secretary`, `npm run test:marketwatch`, `npm run test:stocktrade`, `npm run test:improve`
 
 ## 다음 할 일
-- 투자운영사업부: `docs/TRADING_PLAN.md` 단계 순서 (주식 모의매매 5일 운영(완료: stocktrade) → 매일 개선 루프(주식 먼저) → 코인 매매 ↔ 시장조사 연결 → 백테스트). 매일 06:00 예약 세션이 이어서 한다.
+- 투자운영사업부: `docs/TRADING_PLAN.md` 단계 순서 (주식 모의매매 5일 운영(완료: stocktrade) → 매일 개선 루프(주식 먼저, 1차: improve/) → 코인 매매 ↔ 시장조사 연결 → 백테스트). 매일 06:00 예약 세션이 이어서 한다.
 - 노트북에 worker 설치·실행 (worker/README.md) → 모의매매 확인 → 테스트넷 → 소액 실전
 - 신사업팀 첫 주 돌려 보기 → 보고서 품질 보고 지시문(`marketing/teams/newbiz/prompts.js`) 다듬기 → 운영팀
 - 비서: (완료) 모듈 분리·명령 전달·명령·결과표·일정 → API 크레딧·토큰 비용 보고 (충전액 $8 − 누적 비용, `mpc_ai_budget` 활용) → 매출·비용 장부 → 아침 텔레그램 브리핑

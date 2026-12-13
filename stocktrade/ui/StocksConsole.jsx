@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkLiveOrder, floorTick } from '../protocol.mjs';
-import { formatTime, useApi } from '../core/client';
+import { IMPROVE_PATH, formatTime, useApi } from '../core/client';
 
 const won = (x) => (x == null || !Number.isFinite(Number(x)) ? '-' : `${Math.round(Number(x)).toLocaleString('ko-KR')}원`);
 const pct = (x) => (x == null || !Number.isFinite(Number(x)) ? '-' : `${x > 0 ? '+' : ''}${Number(x).toFixed(2)}%`);
@@ -370,6 +370,9 @@ export default function StocksConsole() {
             시장 현황판 →
           </a>
         </div>
+        <a className="enter" href={IMPROVE_PATH} style={{ marginTop: 8, textAlign: 'center' }}>
+          매일 개선 제안 (손실 원인·전략 수정 카드) →
+        </a>
         {msg ? <p className="msg">{msg}</p> : null}
         {err ? <p className="msg error">{err}</p> : null}
       </section>

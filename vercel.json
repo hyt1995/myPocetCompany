@@ -8,6 +8,7 @@
     { "path": "/api/marketing/cron/trends-3", "schedule": "0 12 * * *" },
     { "path": "/api/market/cron/analyze-1", "schedule": "50 23 * * *" },
     { "path": "/api/market/cron/analyze-2", "schedule": "20 3 * * *" },
-    { "path": "/api/market/cron/analyze-3", "schedule": "20 7 * * *" }
+    { "path": "/api/market/cron/analyze-3", "schedule": "20 7 * * *" },
+    { "path": "/api/improve/cron", "schedule": "30 20 * * *" }
   ]
 }

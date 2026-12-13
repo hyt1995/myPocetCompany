@@ -45,6 +45,11 @@ export default function DepartmentOverview({ dept }) {
           국내 주식 매매 (토스증권) →
         </Link>
       )}
+      {dept.trading && (
+        <Link href="/improve" className="enter">
+          매일 개선 제안 (손실 원인·전략 수정 카드) →
+        </Link>
+      )}
 
       <section className="panel">
         <div className="section-head">

@@ -46,6 +46,7 @@ export function resolveUniverse(rules, { stock, brief }, nowMs) {
   // 현황판 숫자로 전일 종가를 거꾸로 구하는 건 오늘 장중에 모은 자료일 때만 (장 전 자료는 어제 등락률이라 기준이 틀린다)
   const snapNow = stock?.at ? kst(stock.at) : null;
   const snapToday = Boolean(snapNow && snapNow.date === kst(nowMs).date && snapNow.minutes >= 9 * 60);
+  const candRank = new Map((stock?.candidates || []).map((c, i) => [c.symbol, i + 1]));
   let list;
   if (rules.universe.source === 'market_candidates') list = (stock?.candidates || []).map((c) => c.symbol);
   else if (rules.universe.source === 'market_watch') list = [...watch.keys()];
@@ -59,6 +60,7 @@ export function resolveUniverse(rules, { stock, brief }, nowMs) {
       warnings: m.warnings || [],
       inWatch: watch.has(symbol),
       inAvoid: avoid.has(symbol),
+      candRank: candRank.get(symbol) || null, // 현황판 후보 순위 (뉴스는 위에서부터 moverNews 개만 찾아본다)
     };
   });
 }
@@ -181,11 +183,31 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) 
       skip('모의 현금 부족');
       continue;
     }
-    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, reason: `${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
+    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, reason: `${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
     cash -= fill * qty + tradeCosts('buy', fill, qty).fee;
     slots -= 1;
     left -= 1;
   }
+  return out;
+}
+
+// 산 그때의 판단 재료 (체결 context 에 붙인다 → 개선 루프 improve/ 가 손실 원인을 나눌 때 쓴다)
+export function entryContext(ctx, buy, source) {
+  return { ...ctx, why: buy.reason, changePct: buy.changePct ?? null, inWatch: Boolean(buy.inWatch), candRank: buy.candRank ?? null, source: source || null };
+}
+
+// 하루 동안 '못 산 이유'·'안 산 이유' 횟수 (장부에 붙인다. 쓰기가 늘지 않는다 — 장부는 어차피 판단마다 저장)
+// 숫자는 지워서 같은 이유끼리 모은다: '등락률 3.2% (범위 3~15% 밖)' → '등락률 #% (범위 #~#% 밖)'
+export const reasonKey = (s) => String(s || '').replace(/[-+]?\d[\d,.]*/g, '#').slice(0, 60);
+export function tallyDay(prev, decision, date) {
+  const base = prev?.day === date ? prev : { day: date, ticks: 0, notes: {}, skipped: {} };
+  const out = { day: date, ticks: base.ticks + 1, notes: { ...base.notes }, skipped: { ...base.skipped } };
+  const bump = (obj, k) => {
+    if (!(k in obj) && Object.keys(obj).length >= 30) return; // 종류가 너무 많아지지 않게
+    obj[k] = (obj[k] || 0) + 1;
+  };
+  for (const n of decision.notes || []) bump(out.notes, reasonKey(n));
+  for (const s of decision.skipped || []) bump(out.skipped, reasonKey(s.why));
   return out;
 }
 
