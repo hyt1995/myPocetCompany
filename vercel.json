@@ -5,6 +5,9 @@
     { "path": "/api/marketing/cron/weekly-3", "schedule": "0 23 * * 0" },
     { "path": "/api/marketing/cron/trends-1", "schedule": "0 0 * * *" },
     { "path": "/api/marketing/cron/trends-2", "schedule": "0 6 * * *" },
-    { "path": "/api/marketing/cron/trends-3", "schedule": "0 12 * * *" }
+    { "path": "/api/marketing/cron/trends-3", "schedule": "0 12 * * *" },
+    { "path": "/api/market/cron/analyze-1", "schedule": "50 23 * * *" },
+    { "path": "/api/market/cron/analyze-2", "schedule": "20 3 * * *" },
+    { "path": "/api/market/cron/analyze-3", "schedule": "20 7 * * *" }
   ]
 }

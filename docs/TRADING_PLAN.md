@@ -1,0 +1,78 @@
+# 투자운영사업부 개발 계획 — 시장조사 기반 코인·주식 매매
+
+> 매일 06:00 (한국 시간) 예약 개발 세션이 이 문서를 읽고 **다음 단계 하나**를 이어서 만든다.
+> 세션은 이 대화를 기억하지 못한다. 필요한 것은 전부 이 문서·`CLAUDE.md`·`docs/TRADING_LOG.md` 에 있다.
+
+## 목표 (사장님 말)
+"시장 정보를 가지고 수익을 내는 주식·코인 매매 프로그램." 시장조사팀이 시장을 파악하고, 매매팀 직원들(전략마다 1명, 많이)이
+그 결과로 매매한다. 어떤 직원은 시장조사를 쓰고, 어떤 직원은 사장님이 알려 준 차트 전략만 쓴다.
+사장님이 하나하나 지시하지 않아도 Claude 가 결과를 보고 **스스로 더 나은 방법을 찾아 고치되**, 아래 결정권은 사장님에게 있다.
+
+## 바꾸면 안 되는 원칙
+1. **코드 머지는 사장님.** 세션은 기능 브랜치에 push 만 한다. `main` 에 직접 push·머지하지 않는다.
+2. **전략 수정·시장조사 설정 수정의 최종 결정은 사장님.** 프로그램은 '제안 카드'를 만들고, 사장님이 [승인]을 눌러야 적용된다.
+   카드는 버튼이 위, 그 밑에 "문제 → 바꿀 내용 → 예상 효과(숫자는 프로그램 계산)" 설명.
+3. **실제 돈은 사장님 버튼 + 서명된 명령으로만.** 자동 실행은 모의매매만. 실전 관련 기본값(테스트넷·실전 꺼짐)은 바꾸지 않는다.
+4. 숫자는 프로그램이 계산하고 AI 는 설명만. AI 비용은 `callClaude()`/`chargeExternal()` 로 회사 하루 한도 안에서.
+5. 다른 모듈(`marketing/`, `secretary/`, `research/`, `board/`)은 건드리지 않는다. 모듈 규칙은 `CLAUDE.md`.
+6. DB 무료 한도: 주기적으로 읽는 코드 금지 (리스너·타이머). 노트북 프로그램은 Firestore 로만 사이트와 주고받는다.
+7. 노트북은 Ubuntu 20.04: 파이썬은 3.8 문법만, 표준 라이브러리만. Node 22.
+8. 손실을 0 으로 만들 수는 없다. 목표는 **같은 이유로 같은 손실을 반복하지 않는 것**과 **모의 수익률이 꾸준히 좋아지는 것**.
+
+## 세션 작업 방법 (매일 06:00)
+1. 저장소 `hyt1995/myPocetCompany` 를 준비한다 (없으면 push 권한으로 붙여서 clone). `git fetch origin`.
+2. **기준 브랜치 고르기:** `docs/TRADING_LOG.md` 마지막 기록의 브랜치가 아직 `main` 에 머지되지 않았으면 그 브랜치 위에서 이어서,
+   머지됐으면 최신 `main` 에서 새 브랜치 `feat/trading-<단계 이름>` 을 만든다. (사장님이 아직 머지 안 한 것 위에 쌓아서 충돌을 피한다)
+3. 아래 "단계" 중 아직 안 끝난 첫 단계를 한다. 하루에 다 못 하면 된 데까지 하고 로그에 남은 일을 적는다.
+4. 확인: `node scripts/check-module-boundaries.mjs`, 관련 테스트 (`npm run test:marketwatch`, `cd worker && npm test`, 새 모듈 테스트),
+   JSX 는 `esbuild` 로 번들 확인 (`/opt/npm-tools/node_modules/esbuild/bin/esbuild ... --bundle --external:...`). 이 작업 공간은 npm 설치가 안 될 수 있다.
+5. `docs/TRADING_LOG.md` 맨 위에 오늘 기록 추가 (날짜, 브랜치, 한 일, 사장님이 할 일, 다음 할 일, 확인 못 한 위험).
+6. 커밋 → 기능 브랜치 push. **머지하지 않는다.** 마지막 답에 사장님이 폰으로 읽을 요약(무엇을, 왜, 사장님이 할 일)을 쓴다.
+7. 결과 요약(디지스트) 주소가 생기면(단계 3) 먼저 읽고, 승인된 "개발 필요" 카드와 반복되는 손실 원인을 그날 단계보다 먼저 처리한다.
+
+## 지금까지 된 것
+- 코인 매매 프로그램 `worker/` (바이낸스 현물, 규칙표 전략, 모의/실전, 확인 카드, 직원별 스케줄)
+- 전략 실행 가능 판단 (`lib/capabilities.js` = `worker/src/capabilities.js`)
+- 노트북 관리 `ops/` (업데이트·재시작 버튼)
+- **시장 현황판 `marketwatch/` (브랜치 feat/marketwatch, 2026-12-13)**: 노트북 수집기 `mpc-market` + `/market` 화면 + AI 분석(퍼플렉시티+Sonnet) 하루 3번.
+  결과: `mpc_mw_latest/coin` (mood.score, candidates[].pair, movers), `mpc_mw_latest/stock` (mood, candidates[].symbol 6자리, dart),
+  `mpc_mw_latest/brief` (coin.watch/avoid[].symbol 'SOL/USDT', stock.watch/avoid[].symbol, themes). 기록은 `mpc_mw_snapshots`.
+
+## 단계
+### 단계 1 — 코인 매매 직원 ↔ 시장조사 연결 (capabilities v2)
+- 규칙표에 시장 조건 추가 (두 capabilities 파일 같이, `WORKER_PROTOCOL.md`, 전략 AI 설명, 검사, describeRules):
+  - `market.coinMoodMin` / `coinMoodMax` (0~100): 코인 분위기 점수가 범위 밖이면 **새 매수 안 함** (보유 정리는 계속).
+  - `universe`: `{ source: 'fixed' }`(지금처럼 symbols) | `{ source: 'market_candidates', max }`(현황판 후보 `candidates[].pair`) |
+    `{ source: 'market_watch', max }`(AI 분석 `brief.coin.watch`). `excludeAvoid: true` 면 `brief.coin.avoid` 제외.
+  - 자료가 3시간보다 오래됐으면 "모름" → 시장 조건이 있는 전략은 새 매수 안 함 (이유를 기록).
+- 노트북: `mpc_mw_latest/coin`, `mpc_mw_latest/brief` 두 문서만 리스너로 받아 메모리에 둔다 (읽기 하루 30번 정도).
+- 모의 체결 기록에 `marketContext` {coinMood, stale, inCandidates, inWatch, briefId} 를 남긴다 → 손실 원인 분석 재료.
+- 직원 화면 "프로그램이 실제로 하는 일"에 시장 조건이 보이게. 테스트 추가.
+
+### 단계 2 — 국내 주식 모의매매 프로그램 `stockworker/` (pm2 `mpc-stock`)
+- 시세: 토스증권 Open API (`marketwatch/collector/vendor/day_trader_kr/krcommon/toss.py` 재사용, 파이썬 브리지). 주문 API 는 부르지 않는다.
+- 자체 모의 장부 (Firestore `mpc_stk_` 접두사, 별도 모듈 규칙): 장 시간(평일 09:00~15:20 접속매매, 토스 장 운영일), 호가 단위,
+  수수료 0.015% + 매도세 0.20% (`krx.py` 의 trade_costs), 주 단위, 유의 종목·거래정지 차단, 하루 최대 손실.
+- 투자운영사업부 직원에 `market: 'kr-stock'` 직원 추가 (코인 직원과 같은 화면 구조, 규칙표는 주식용 capabilities 별도 파일 한 곳).
+- 종목 고르기: 현황판 `stock.candidates` / `brief.stock.watch` / 고정 종목. 시장 조건: `stockMoodMin`.
+- 첫 확인은 장중(평일)에. 실전 주문은 만들지 않는다 (모의만).
+
+### 단계 3 — 매일 개선 루프 `improve/` 모듈 (`mpc_imp_` 접두사)
+- 06:00 한국 시간 Vercel 크론(UTC 21:00): 직원별 어제 모의 거래 집계 + 거래 시점 `marketContext`·`mpc_mw_snapshots` 비교 → 손실 원인 분류
+  (시장 분위기 나쁠 때 매수 / 후보 아닌 종목 / 뉴스 못 잡음 / 손절 늦음 / 과열 추격 등).
+- 제안 카드 3종 (`mpc_imp_cards`), 하루 최대 3장, 거래 20번 미만 직원은 전략 제안 안 함:
+  - 전략 수정: 새 규칙표(capabilities 검사 통과 필수) + 지난 N일 백테스트 전/후 숫자. 승인 → 새 승인 버전(모의에만).
+  - 시장조사 수정: 설정 차이(`diffSettings`) + 근거(놓친 뉴스 등). 승인 → `saveSettings` 새 버전.
+  - 개발 필요: 프로그램이 못 하는 일. 승인 → 디지스트에 올라가 다음 06:00 세션이 만든다.
+- 화면: `/improve` (카드 목록, [승인] [거절] 위, 설명 아래). 투자운영사업부 화면에서 링크.
+- **읽기 전용 디지스트** `GET /api/improve/digest?token=<DIGEST_TOKEN>`: 직원별 7일 성과, 반복 손실 원인, 승인된 개발 카드,
+  수집기 오류, AI 분석의 research_gaps. 개인정보·키 없음. 예약 세션이 WebFetch 로 읽는다 (사장님이 DIGEST_TOKEN 을 Vercel 에 넣고
+  예약 작업 설명에 주소를 적어 준다).
+
+### 단계 4 — 백테스트
+- 노트북에서 승인·제안 전략을 지난 N일 봉으로 돌려 결과를 Firestore 에 (명령 `backtest`). 시장 조건은 `mpc_mw_snapshots` 가 있는 기간만.
+- 제안 카드의 "예상 효과"가 이 숫자를 쓴다.
+
+### 그 다음 (매일)
+- 디지스트를 읽고: 승인된 개발 카드 → 반복 손실 원인 → 수집기 오류 → research_gaps 순으로 고친다.
+- 전략을 많이 만들기: 사장님이 알려 준 차트 전략·시장조사 전략을 직원으로 추가하는 일은 사이트에서 사장님이 하고, 세션은 프로그램이 못 하는 조건을 채운다.

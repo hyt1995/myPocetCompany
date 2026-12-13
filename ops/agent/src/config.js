@@ -22,7 +22,7 @@ export const config = {
   },
   bins: { git: env.GIT_BIN || 'git', npm: env.NPM_BIN || 'npm', pm2: env.PM2_BIN || 'pm2', node: process.execPath },
   // 로그에서 가릴 비밀 값을 읽어 올 .env 파일들 (저장소 기준)
-  secretFiles: (env.SECRET_FILES || 'worker/.env,ops/agent/.env').split(',').map((s) => s.trim()).filter(Boolean),
+  secretFiles: (env.SECRET_FILES || 'worker/.env,ops/agent/.env,marketwatch/collector/.env').split(',').map((s) => s.trim()).filter(Boolean),
   heartbeatMs: 5 * 60 * 1000,
   statePath: resolve(AGENT_DIR, '.state.json'),
 };

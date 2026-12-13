@@ -27,6 +27,10 @@ export default function Home() {
 
       <OrgChart departments={departments} />
 
+      <Link href="/market" className="enter">
+        시장 현황판 (코인·주식 분위기, 오늘의 테마) →
+      </Link>
+
       <Link href="/board" className="enter">
         회사 게시판 (부서 보고서) →
       </Link>

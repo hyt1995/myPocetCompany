@@ -35,6 +35,11 @@ export default function DepartmentOverview({ dept }) {
     <>
       {error && <p className="msg error">{error}</p>}
       {dept.trading && <WorkerStatus worker={data.worker} />}
+      {dept.trading && (
+        <Link href="/market" className="enter">
+          시장 현황판 (시장조사 결과) →
+        </Link>
+      )}
 
       <section className="panel">
         <div className="section-head">

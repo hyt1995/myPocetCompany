@@ -14,3 +14,8 @@ stocklab/.env
 stocklab/data/
 stocklab/themes.json
 __pycache__/
+
+# 시장 현황판 수집기 (노트북)
+marketwatch/collector/.env
+marketwatch/collector/data/
+marketwatch/collector/node_modules/

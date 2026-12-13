@@ -1,0 +1,17 @@
+{
+  "name": "mpc-market",
+  "version": "1.0.0",
+  "private": true,
+  "description": "내 손안의 회사 - 시장 현황판 수집기 (코인·주식 시세, 공시, 뉴스 → Firestore)",
+  "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "start": "node --env-file=.env src/index.js",
+    "once": "node --env-file=.env src/index.js --once"
+  },
+  "dependencies": {
+    "firebase": "^11.0.0"
+  }
+}
