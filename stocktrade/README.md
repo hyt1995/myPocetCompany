@@ -1,0 +1,42 @@
+# stocktrade/ — 국내 주식 매매 (투자운영사업부)
+
+시장조사팀(시장 현황판 `marketwatch/`)의 결과로 직원(전략)들이 **모의매매**하고, 사장님은 이 화면에서 **실제 주문**을 낸다.
+직원 1명 = 전략(규칙표) 1개. 실제 돈은 사장님 버튼 + 서명된 명령으로만 움직인다.
+
+```
+시장 현황판 mpc_mw_latest/stock·brief ──(리스너)──┐
+                                                  ▼
+노트북 mpc-stock (stocktrade/worker) ── 5분마다 직원별 판단 (engine.mjs) ── 토스 현재가 ── 모의 장부 (mpc_stk_ledger·positions·trades)
+        ▲  서명 확인·5분 만료·TOSS_LIVE_ENABLED·금액 한도
+        └── mpc_stk_commands ← /stocks 화면 [실제 주문] (확인창 → COMMAND_SIGNING_SECRET 서명)
+```
+
+## 파일
+| 파일 | 내용 |
+| --- | --- |
+| `protocol.mjs` | 컬렉션, 규칙표 칸 정의·엄격 검사(`validateRules`)·사람 말 설명(`describeRules`), 기본 직원 3명, 호가 단위·수수료(0.015%)·매도세(0.20%), 실제 주문 검사 |
+| `engine.mjs` | 종목 고르기(현황판 후보 / AI 지켜볼 종목 / 고정), 거르기, 살지·팔지 판단, 모의 체결 (순수 함수) |
+| `signing.mjs` | 실제 주문 명령 HMAC 서명 (`COMMAND_SIGNING_SECRET`) |
+| `server/data.js` | 화면 데이터, 직원 추가·규칙표 저장(새 버전)·켜기/끄기, 노트북 명령 만들기 |
+| `api/handlers.js` | `/api/stocks` |
+| `ui/` | `/stocks` 화면 |
+| `worker/` | 노트북 프로그램 `mpc-stock`. `src/toss.js` = day-trader-skill-kr(MIT) toss.py 를 Node 로 옮긴 것 + 주문·계좌 |
+| `test/` | `npm run test:stocktrade` |
+
+## 기본 직원 (처음 열 때 생성, 모의 자금 각 1,000만 원)
+1. **테마 대장주 단타** — 현황판 후보 중 +3~15%, 분위기 45 이상, 09:10~13:30 매수, +4% / -2.5% / 15:10 정리
+2. **AI 관심종목 스윙** — AI "지켜볼 종목", -3~+10%, 분위기 50 이상, +8% / -4% / 최고가 대비 -3% / 최대 3일
+3. **강세장 초기 진입** — 분위기 55 이상일 때만, 후보 중 +1~6%, 09:05~11:00, +5% / -2% / 트레일링 2% / 최대 1일
+
+## 노트북 설치 (처음 한 번)
+```bash
+cd ~/myPocetCompany && git pull
+cd stocktrade/worker
+npm install
+cp .env.example .env && chmod 600 .env   # Firebase(ops/agent/.env 와 같은 값), 토스 키(marketwatch/collector/.env 와 같은 값)
+npm run check                             # 토스 연결·현재가·장 운영 확인
+pm2 start npm --name mpc-stock -- start
+pm2 save
+```
+실제 주문은 `.env` 에서 `COMMAND_SIGNING_SECRET`(worker/.env 와 같은 값)을 넣고 `TOSS_LIVE_ENABLED=true`, 한도 `TOSS_LIVE_MAX_ORDER_KRW` 를 정한 뒤 `pm2 restart mpc-stock`.
+토스증권 Open API 키에 **주문 권한**이 있어야 한다 (토스증권 설정 > Open API).

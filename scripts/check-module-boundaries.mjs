@@ -2,7 +2,7 @@
 // 규칙을 어기면 빌드가 실패해서 Vercel 에 배포되지 않는다.
 //
 // 모듈: marketing/ (마케팅사업부), research/ (시장조사 프로그램), board/ (회사 게시판), ops/ (노트북 관리), secretary/ (비서),
-//       marketwatch/ (시장 현황판)
+//       marketwatch/ (시장 현황판), stocktrade/ (국내 주식 매매)
 //
 // 규칙
 // 1. 모듈 안의 파일은 자기 모듈 안의 파일만 가져온다. (npm 패키지·node 내장은 괜찮다)
@@ -57,6 +57,12 @@ const MODULES = [
     label: '시장 현황판',
     wires: ['app/market', 'app/api/market'],
     entries: ['marketwatch/client.js'],
+  },
+  {
+    dir: 'stocktrade',
+    label: '국내 주식 매매',
+    wires: ['app/stocks', 'app/api/stocks'],
+    entries: ['stocktrade/client.js'],
   },
 ];
 const ALLOWED_SHARED_IMPORTS = [

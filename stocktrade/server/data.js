@@ -1,0 +1,172 @@
+// 국내 주식 매매 (사이트): 화면 데이터, 직원(전략) 관리, 노트북 명령 만들기.
+// 실제 주문 명령은 COMMAND_SIGNING_SECRET 으로 서명한다. 노트북은 서명·만료·실전 스위치·금액 한도를 다시 확인한다.
+
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, writeBatch } from 'firebase/firestore';
+import { equityOf, newLedger } from '../engine.mjs';
+import {
+  CAPABILITIES,
+  COLLECTIONS,
+  COMMAND_TTL_MS,
+  DEFAULT_PAPER_CASH,
+  PRESETS,
+  WORKER_ONLINE_MS,
+  checkLiveOrder,
+  describeRules,
+  validateRules,
+} from '../protocol.mjs';
+import { sign, signingSecret } from '../signing.mjs';
+import { httpError, requireDb } from '../core/server';
+
+const all = async (col) => (await getDocs(collection(requireDb(), col))).docs.map((d) => ({ id: d.id, ...d.data() }));
+const one = async (col, id) => {
+  const s = await getDoc(doc(requireDb(), col, id));
+  return s.exists() ? { id: s.id, ...s.data() } : null;
+};
+
+// 처음 열 때 기본 직원 3명을 만든다
+async function ensureMembers() {
+  const list = await all(COLLECTIONS.members);
+  if (list.length) return list;
+  const db = requireDb();
+  const batch = writeBatch(db);
+  const now = Date.now();
+  const made = PRESETS.map((p) => ({ id: p.id, name: p.name, desc: p.desc, presetId: p.id, rules: p.rules, rulesVersion: 1, active: true, paperCash: DEFAULT_PAPER_CASH, createdAt: now }));
+  for (const m of made) {
+    const { id, ...data } = m;
+    batch.set(doc(db, COLLECTIONS.members, id), data);
+    batch.set(doc(db, COLLECTIONS.members, id, 'versions', 'v1'), { version: 1, rules: m.rules, reason: '기본 전략', savedAt: now });
+  }
+  await batch.commit();
+  return made;
+}
+
+export async function getOverview() {
+  const db = requireDb();
+  const [members, ledgers, positions, tradesSnap, status, account, cmdSnap] = await Promise.all([
+    ensureMembers(),
+    all(COLLECTIONS.ledger),
+    all(COLLECTIONS.positions),
+    getDocs(query(collection(db, COLLECTIONS.trades), orderBy('at', 'desc'), limit(80))),
+    one(COLLECTIONS.status, 'worker'),
+    one(COLLECTIONS.account, 'live'),
+    getDocs(query(collection(db, COLLECTIONS.commands), orderBy('createdAt', 'desc'), limit(12))),
+  ]);
+  const trades = tradesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const L = new Map(ledgers.map((l) => [l.id, l]));
+  const out = members.map((m) => {
+    const v = validateRules(m.rules);
+    const held = positions.filter((p) => p.memberId === m.id);
+    const ledger = L.get(m.id) || newLedger(m.paperCash || DEFAULT_PAPER_CASH);
+    return {
+      ...m,
+      rulesOk: v.ok,
+      rulesProblems: v.problems,
+      describe: v.ok ? describeRules(v.rules) : [],
+      ledger: { ...ledger, ...equityOf(ledger, held) },
+      positions: held,
+      trades: trades.filter((t) => t.memberId === m.id && t.mode === 'paper').slice(0, 15),
+    };
+  });
+  out.sort((a, b) => (b.ledger.returnPct ?? 0) - (a.ledger.returnPct ?? 0));
+  const online = Boolean(status?.lastSeenAt && Date.now() - status.lastSeenAt < WORKER_ONLINE_MS);
+  return {
+    members: out,
+    worker: status ? { ...status, online } : { online: false },
+    account,
+    liveTrades: trades.filter((t) => t.mode === 'live').slice(0, 15),
+    commands: cmdSnap.docs.map((d) => {
+      const c = d.data();
+      return { id: d.id, type: c.type, status: c.status, symbol: c.symbol, name: c.name, side: c.side, quantity: c.quantity, orderType: c.orderType, price: c.price, createdAt: c.createdAt, result: c.result || null, error: c.error || null };
+    }),
+    canSign: Boolean(signingSecret()),
+    presets: PRESETS.map((p) => ({ id: p.id, name: p.name, desc: p.desc })),
+    capabilities: CAPABILITIES,
+  };
+}
+
+// ---------------------------------------------------------------- 직원
+
+export async function saveRules(memberId, rules, reason = '') {
+  const m = await one(COLLECTIONS.members, memberId);
+  if (!m) throw httpError(404, '직원을 찾지 못했어요.');
+  const v = validateRules(rules);
+  if (!v.ok) throw httpError(400, `규칙표 검사 실패: ${v.problems.join(' ')}`);
+  if (JSON.stringify(v.rules) === JSON.stringify(validateRules(m.rules).rules)) throw httpError(400, '바뀐 내용이 없어요.');
+  const version = (m.rulesVersion || 1) + 1;
+  const db = requireDb();
+  const now = Date.now();
+  await setDoc(doc(db, COLLECTIONS.members, memberId, 'versions', `v${version}`), { version, rules: v.rules, reason: String(reason).slice(0, 500), savedAt: now, by: 'owner' });
+  await setDoc(doc(db, COLLECTIONS.members, memberId), { rules: v.rules, rulesVersion: version, updatedAt: now }, { merge: true });
+  return { version, describe: describeRules(v.rules) };
+}
+
+export async function setActive(memberId, active) {
+  const m = await one(COLLECTIONS.members, memberId);
+  if (!m) throw httpError(404, '직원을 찾지 못했어요.');
+  await setDoc(doc(requireDb(), COLLECTIONS.members, memberId), { active: Boolean(active), updatedAt: Date.now() }, { merge: true });
+  return { active: Boolean(active) };
+}
+
+export async function addMember({ presetId, name }) {
+  const p = PRESETS.find((x) => x.id === presetId);
+  if (!p) throw httpError(400, '기본 전략을 골라 주세요.');
+  const nm = String(name || '').trim().slice(0, 30) || `${p.name} 2`;
+  const id = `stk-${Date.now().toString(36)}`;
+  const now = Date.now();
+  const db = requireDb();
+  await setDoc(doc(db, COLLECTIONS.members, id), { name: nm, desc: p.desc, presetId, rules: p.rules, rulesVersion: 1, active: false, paperCash: DEFAULT_PAPER_CASH, createdAt: now });
+  await setDoc(doc(db, COLLECTIONS.members, id, 'versions', 'v1'), { version: 1, rules: p.rules, reason: `${p.name} 복사`, savedAt: now });
+  return { id };
+}
+
+// ---------------------------------------------------------------- 노트북 명령
+
+async function createCommand(fields, { signed = false } = {}) {
+  const db = requireDb();
+  const ref = doc(collection(db, COLLECTIONS.commands));
+  const now = Date.now();
+  const c = { ...fields, status: 'pending', createdAt: now, expiresAt: now + COMMAND_TTL_MS };
+  if (signed) {
+    const secret = signingSecret();
+    if (!secret) throw httpError(400, '실제 주문 서명키(COMMAND_SIGNING_SECRET)가 Vercel 에 없어서 실제 주문을 보낼 수 없어요.');
+    c.signature = sign(c, ref.id, secret);
+  }
+  await setDoc(ref, c);
+  return { commandId: ref.id };
+}
+
+export async function liveOrder(body) {
+  const order = {
+    type: 'live_order',
+    symbol: String(body.symbol || '').trim(),
+    name: String(body.name || '').slice(0, 40),
+    side: body.side,
+    quantity: Number(body.quantity),
+    orderType: body.orderType,
+    price: body.orderType === 'LIMIT' ? Number(body.price) : null,
+  };
+  const problems = checkLiveOrder(order);
+  if (problems.length) throw httpError(400, problems.join(' '));
+  if (body.confirmed !== true) throw httpError(400, '확인창에서 [확인]을 눌러야 보낼 수 있어요.');
+  return createCommand(order, { signed: true });
+}
+
+export async function cancelOrder(orderId) {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(orderId || ''))) throw httpError(400, '주문번호가 이상해요.');
+  return createCommand({ type: 'cancel_order', orderId: String(orderId) }, { signed: true });
+}
+
+export const refreshAccount = () => createCommand({ type: 'refresh_account' });
+export const tickNow = () => createCommand({ type: 'tick_now' });
+
+export async function resetPaper(memberId) {
+  const m = await one(COLLECTIONS.members, memberId);
+  if (!m) throw httpError(404, '직원을 찾지 못했어요.');
+  return createCommand({ type: 'reset_paper', memberId });
+}
+
+export async function getCommand(id) {
+  const c = await one(COLLECTIONS.commands, id);
+  if (!c) throw httpError(404, '명령을 찾지 못했어요.');
+  return { id: c.id, type: c.type, status: c.status, result: c.result || null, error: c.error || null };
+}

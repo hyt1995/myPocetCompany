@@ -13,7 +13,8 @@
     "test:board": "node --test board/test/*.test.mjs",
     "test:ops": "node --test ops/test/*.test.mjs",
     "test:secretary": "node --test secretary/test/*.test.mjs",
-    "test:marketwatch": "node --test marketwatch/test/*.test.mjs && python3 -m unittest marketwatch/collector/py/test_kr_snapshot.py"
+    "test:marketwatch": "node --test marketwatch/test/*.test.mjs && python3 -m unittest marketwatch/collector/py/test_kr_snapshot.py",
+    "test:stocktrade": "node --test stocktrade/test/*.test.mjs"
   },
   "dependencies": {
     "firebase": "^11.0.0",

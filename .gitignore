@@ -19,3 +19,8 @@ __pycache__/
 marketwatch/collector/.env
 marketwatch/collector/data/
 marketwatch/collector/node_modules/
+
+# 국내 주식 매매 프로그램 (노트북)
+stocktrade/worker/.env
+stocktrade/worker/data/
+stocktrade/worker/node_modules/

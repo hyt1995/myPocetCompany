@@ -40,6 +40,11 @@ export default function DepartmentOverview({ dept }) {
           시장 현황판 (시장조사 결과) →
         </Link>
       )}
+      {dept.trading && (
+        <Link href="/stocks" className="enter">
+          국내 주식 매매 (토스증권) →
+        </Link>
+      )}
 
       <section className="panel">
         <div className="section-head">

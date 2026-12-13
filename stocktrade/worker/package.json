@@ -1,0 +1,17 @@
+{
+  "name": "mpc-stock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "내 손안의 회사 - 국내 주식 매매 프로그램 (토스증권 시세로 모의매매, 사장님 버튼으로만 실제 주문)",
+  "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "start": "node --env-file=.env src/index.js",
+    "check": "node --env-file=.env src/index.js --check"
+  },
+  "dependencies": {
+    "firebase": "^11.0.0"
+  }
+}

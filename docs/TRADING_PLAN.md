@@ -38,7 +38,18 @@
   결과: `mpc_mw_latest/coin` (mood.score, candidates[].pair, movers), `mpc_mw_latest/stock` (mood, candidates[].symbol 6자리, dart),
   `mpc_mw_latest/brief` (coin.watch/avoid[].symbol 'SOL/USDT', stock.watch/avoid[].symbol, themes). 기록은 `mpc_mw_snapshots`.
 
-## 단계
+## 단계 (2026-12-13 사장님 결정: 주식 먼저. 토스증권으로 5일 동안 시장조사 기반 모의 주식매매, 그 사이 언제든 실제 주문 가능)
+
+### 단계 0 — (완료, 브랜치 feat/stocktrade) 국내 주식 매매 `stocktrade/`
+- 노트북 `mpc-stock`: 5분마다 직원별 모의매매 (현황판 후보 / AI 지켜볼 종목 / 고정 종목), 토스 현재가, 수수료·매도세·호가.
+- `/stocks`: 직원 수익률·보유·거래, 규칙표 수정(새 버전), 직원 추가, 실제 주문(확인창 + 서명 + 노트북 실전 스위치·한도), 계좌 조회.
+- 첫 5일(12/14~12/18): 매일 06:00 세션은 아래 단계 A 를 먼저 하고, 노트북 오류가 보고되면 그것부터 고친다.
+
+### 단계 A — 주식 매일 개선 루프 (단계 3 을 주식 먼저)
+- 모의 거래 기록(`mpc_stk_trades`, 매수 context·매도 entryContext = 그때 분위기 점수·자료 나이·AI 분석 id)으로 손실 원인 분류.
+- 제안 카드(전략 수정 = 주식 규칙표 새 버전 / 시장조사 수정 / 개발 필요), 버튼 위·설명 아래, 사장님 승인.
+- 읽기 전용 디지스트에 주식 직원 성과 포함.
+
 ### 단계 1 — 코인 매매 직원 ↔ 시장조사 연결 (capabilities v2)
 - 규칙표에 시장 조건 추가 (두 capabilities 파일 같이, `WORKER_PROTOCOL.md`, 전략 AI 설명, 검사, describeRules):
   - `market.coinMoodMin` / `coinMoodMax` (0~100): 코인 분위기 점수가 범위 밖이면 **새 매수 안 함** (보유 정리는 계속).
@@ -49,7 +60,7 @@
 - 모의 체결 기록에 `marketContext` {coinMood, stale, inCandidates, inWatch, briefId} 를 남긴다 → 손실 원인 분석 재료.
 - 직원 화면 "프로그램이 실제로 하는 일"에 시장 조건이 보이게. 테스트 추가.
 
-### 단계 2 — 국내 주식 모의매매 프로그램 `stockworker/` (pm2 `mpc-stock`)
+### 단계 2 — (단계 0 으로 끝남. 아래는 처음 계획) 국내 주식 모의매매 프로그램 (pm2 `mpc-stock`)
 - 시세: 토스증권 Open API (`marketwatch/collector/vendor/day_trader_kr/krcommon/toss.py` 재사용, 파이썬 브리지). 주문 API 는 부르지 않는다.
 - 자체 모의 장부 (Firestore `mpc_stk_` 접두사, 별도 모듈 규칙): 장 시간(평일 09:00~15:20 접속매매, 토스 장 운영일), 호가 단위,
   수수료 0.015% + 매도세 0.20% (`krx.py` 의 trade_costs), 주 단위, 유의 종목·거래정지 차단, 하루 최대 손실.

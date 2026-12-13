@@ -31,6 +31,10 @@ export default function Home() {
         시장 현황판 (코인·주식 분위기, 오늘의 테마) →
       </Link>
 
+      <Link href="/stocks" className="enter">
+        국내 주식 매매 (모의매매·실제 주문) →
+      </Link>
+
       <Link href="/board" className="enter">
         회사 게시판 (부서 보고서) →
       </Link>

@@ -1,0 +1,357 @@
+// 국내 주식 매매 프로그램 (노트북, pm2 이름 mpc-stock). 코인 매매(mpc-worker)·시장 현황판(mpc-market)과 따로 돈다.
+//
+// - 모의매매: 장 운영일 09:05~15:15, 5분마다 직원(전략)별로 판단 → 모의 장부에 기록. 시세는 토스증권 현재가.
+//   종목 고르기·거르기는 시장 현황판(mpc_mw_latest/stock)과 AI 분석(mpc_mw_latest/brief)을 리스너로 받아 쓴다.
+// - 실제 주문: 사장님이 /stocks 화면에서 누른 서명된 명령만. .env 의 TOSS_LIVE_ENABLED=true 이고 한 번 금액 한도 안일 때만.
+//   직원(전략)은 실제 주문을 내지 않는다.
+// 실행: npm start (계속), npm run check (토스 연결만 확인하고 끝)
+
+import { resolve } from 'node:path';
+import { COMMAND_TTL_MS, TICK_MINUTES, checkLiveOrder, kst, validateRules } from '../../protocol.mjs';
+import { applyBuy, applySell, decideTick, equityOf, marketContext, newLedger, resolveUniverse } from '../../engine.mjs';
+import { verify } from '../../signing.mjs';
+import { checkConfig, config } from './config.js';
+import {
+  addTrade,
+  claimCommand,
+  finishCommand,
+  initDb,
+  loadState,
+  onMarket,
+  onMembers,
+  onPendingCommands,
+  removePosition,
+  saveAccount,
+  saveLedger,
+  savePosition,
+  saveStatus,
+} from './store.js';
+import { createToss } from './toss.js';
+
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+const toss = createToss({ ...config.toss, tokenPath: resolve(config.dataDir, 'token.json') });
+
+const members = new Map();
+const market = { stock: null, brief: null };
+let ledgers = new Map();
+let positions = new Map();
+let session = { date: null, open: null };
+let ticking = false;
+let baseCache = { date: null, map: new Map() };
+let lastTick = null;
+const recentErrors = [];
+
+function noteError(where, err) {
+  const e = { at: Date.now(), where, message: String(err?.message || err).slice(0, 300) };
+  recentErrors.unshift(e);
+  recentErrors.length = Math.min(recentErrors.length, 10);
+  log(`[오류] ${where}:`, e.message);
+}
+
+const liveStatus = () => ({ enabled: config.live.enabled, maxOrderKrw: config.live.maxOrderKrw, hasSecret: Boolean(config.live.secret) });
+
+// ---------------------------------------------------------------- 모의매매 한 번
+
+async function sessionToday(nowMs) {
+  const { date } = kst(nowMs);
+  if (session.date === date && session.open !== null) return session;
+  try {
+    session = await toss.today(date);
+  } catch (err) {
+    noteError('장 운영 정보', err);
+    session = { date, open: null };
+  }
+  if (session.open === null) {
+    const wd = kst(nowMs).weekday;
+    session = { date, open: wd !== 0 && wd !== 6, startMin: 540, endMin: 930, guessed: true };
+  }
+  log(`오늘(${date}) ${session.open ? '개장' : '휴장'}${session.guessed ? ' (평일 기본값)' : ''}`);
+  return session;
+}
+
+async function runTick(why = 'timer') {
+  if (ticking) return;
+  ticking = true;
+  const nowMs = Date.now();
+  const t = kst(nowMs);
+  try {
+    const s = await sessionToday(nowMs);
+    if (!s.open) return;
+    if (t.minutes < 9 * 60 + 5 || t.minutes > 15 * 60 + 15) return;
+
+    const list = [...members.values()].filter((m) => m.rulesOk);
+    const want = new Set();
+    for (const m of list) {
+      for (const p of positions.get(m.id) || []) want.add(p.symbol);
+      if (m.active) for (const u of resolveUniverse(m.rules, market, nowMs)) want.add(u.symbol);
+    }
+    if (!want.size) {
+      lastTick = { at: nowMs, why, note: '살펴볼 종목이 없어요 (시장 현황판 후보가 비었거나 켜진 직원이 없음)' };
+      return;
+    }
+    const quotes = await toss.prices([...want]);
+    // 전일 종가가 없는 종목은 일봉에서 (하루 한 번만 묻고 기억)
+    if (baseCache.date !== t.date) baseCache = { date: t.date, map: new Map() };
+    for (const [sym, q] of quotes) {
+      if (q.base) continue;
+      if (!baseCache.map.has(sym)) {
+        try {
+          baseCache.map.set(sym, await toss.prevClose(sym, t.date));
+        } catch (err) {
+          noteError(`전일 종가 ${sym}`, err);
+          baseCache.map.set(sym, null);
+        }
+      }
+      q.base = baseCache.map.get(sym);
+    }
+    const ctx = marketContext(market, nowMs);
+    let buys = 0;
+    let sells = 0;
+
+    for (const m of list) {
+      let ledger = ledgers.get(m.id) || newLedger(m.paperCash);
+      let held = positions.get(m.id) || [];
+      if (!m.active && !held.length) continue;
+      const d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs });
+      if (!m.active) d.buys = [];
+
+      for (const s of d.sells) {
+        const pos = held.find((p) => p.symbol === s.symbol);
+        const r = applySell(ledger, pos, s.price, nowMs, s.reason, ctx);
+        ledger = r.ledger;
+        held = held.filter((p) => p.symbol !== s.symbol);
+        await addTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', rulesVersion: m.rulesVersion || 1 });
+        await removePosition(m.id, s.symbol);
+        sells += 1;
+        log(`[${m.name}] 모의 매도 ${pos.name} ${pos.qty}주 @${r.trade.price} 손익 ${r.trade.pnl}원 (${s.reason})`);
+      }
+      for (const b of d.buys) {
+        const r = applyBuy(ledger, b, nowMs, { ...ctx, why: b.reason });
+        ledger = r.ledger;
+        held = [...held, r.position];
+        await addTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', reason: b.reason, rulesVersion: m.rulesVersion || 1 });
+        buys += 1;
+        log(`[${m.name}] 모의 매수 ${b.name} ${b.qty}주 @${r.trade.price} (${b.reason})`);
+      }
+      for (const p of held) {
+        const q = quotes.get(p.symbol);
+        if (q?.price) {
+          p.lastPrice = q.price;
+          p.peak = Math.max(p.peak || p.avgPrice, q.price);
+        }
+        await savePosition(m.id, p);
+      }
+      const eq = equityOf(ledger, held);
+      ledger = { ...ledger, ...eq, lastTick: { at: nowMs, notes: d.notes.slice(0, 5), skipped: d.skipped.slice(0, 8), buys: d.buys.length, sells: d.sells.length } };
+      ledgers.set(m.id, ledger);
+      positions.set(m.id, held);
+      await saveLedger(m.id, ledger);
+    }
+    lastTick = { at: nowMs, why, symbols: want.size, quotes: quotes.size, buys, sells };
+  } catch (err) {
+    noteError('모의매매 판단', err);
+    lastTick = { at: nowMs, why, error: String(err.message).slice(0, 200) };
+  } finally {
+    ticking = false;
+    saveStatus({ lastTick, session, live: liveStatus(), errors: recentErrors }).catch(() => {});
+  }
+}
+
+function scheduleTicks() {
+  const step = TICK_MINUTES * 60_000;
+  const next = Math.ceil((Date.now() + 1000) / step) * step + 20_000; // 5분 단위 + 20초 (현황판 갱신 뒤)
+  setTimeout(async () => {
+    await runTick();
+    scheduleTicks();
+  }, next - Date.now());
+}
+
+// ---------------------------------------------------------------- 명령
+
+async function runLiveOrder(id, c) {
+  if (!config.live.enabled) throw new Error('노트북 .env 의 TOSS_LIVE_ENABLED 가 false 라서 실제 주문을 막았어요.');
+  if (!verify(c, id, config.live.secret)) throw new Error('서명이 맞지 않아요 (Vercel 과 노트북의 COMMAND_SIGNING_SECRET 이 같은지 확인).');
+  if (Date.now() > c.expiresAt || Date.now() - c.createdAt > COMMAND_TTL_MS) throw new Error('명령이 만료됐어요 (5분). 다시 눌러 주세요.');
+  const problems = checkLiveOrder(c);
+  if (problems.length) throw new Error(problems.join(' '));
+
+  let refPrice = c.orderType === 'LIMIT' ? c.price : null;
+  if (!refPrice) refPrice = (await toss.prices([c.symbol])).get(c.symbol)?.price;
+  if (!refPrice) throw new Error('현재가를 몰라서 금액 한도를 확인하지 못했어요.');
+  const amount = refPrice * c.quantity;
+  if (amount > config.live.maxOrderKrw) throw new Error(`주문 금액 약 ${amount.toLocaleString('ko-KR')}원이 한도 ${config.live.maxOrderKrw.toLocaleString('ko-KR')}원을 넘어요 (노트북 .env TOSS_LIVE_MAX_ORDER_KRW).`);
+
+  const placed = await toss.placeOrder({ clientOrderId: id.slice(0, 36), symbol: c.symbol, side: c.side, orderType: c.orderType, quantity: c.quantity, price: c.price });
+  const orderId = placed?.orderId;
+  log(`[실제 주문] ${c.side} ${c.symbol} ${c.quantity}주 ${c.orderType}${c.price ? ` @${c.price}` : ''} → 주문번호 ${orderId}`);
+  let order = null;
+  for (let i = 0; i < 6 && orderId; i += 1) {
+    await new Promise((r) => setTimeout(r, 4000));
+    try {
+      order = await toss.getOrder(orderId);
+      if (['FILLED', 'CANCELED', 'REJECTED'].includes(order?.status)) break;
+    } catch (err) {
+      noteError('주문 확인', err);
+    }
+  }
+  const ex = order?.execution || {};
+  const filledQty = Number(ex.filledQuantity || 0);
+  if (filledQty > 0) {
+    await addTrade({
+      mode: 'live',
+      side: c.side,
+      symbol: c.symbol,
+      name: c.name || c.symbol,
+      qty: filledQty,
+      price: Number(ex.averageFilledPrice || 0),
+      amount: Number(ex.filledAmount || 0),
+      fee: Number(ex.commission || 0),
+      tax: Number(ex.tax || 0),
+      orderId,
+      commandId: id,
+      at: Date.now(),
+    });
+  }
+  refreshAccount().catch((err) => noteError('계좌 새로고침', err));
+  return {
+    orderId,
+    status: order?.status || 'PENDING',
+    filledQuantity: filledQty,
+    averageFilledPrice: ex.averageFilledPrice ?? null,
+    message: order?.status === 'FILLED' ? '체결됐어요.' : order?.status ? `주문 상태: ${order.status}` : '주문을 넣었어요. 체결은 계좌에서 확인하세요.',
+  };
+}
+
+async function runCancel(id, c) {
+  if (!config.live.enabled) throw new Error('실제 주문이 꺼져 있어요 (TOSS_LIVE_ENABLED=false).');
+  if (!verify(c, id, config.live.secret)) throw new Error('서명이 맞지 않아요.');
+  if (Date.now() > c.expiresAt) throw new Error('명령이 만료됐어요.');
+  const r = await toss.cancelOrder(c.orderId);
+  refreshAccount().catch(() => {});
+  return { orderId: r?.orderId || c.orderId, message: '취소를 요청했어요.' };
+}
+
+async function refreshAccount() {
+  const [holdings, power, open] = await Promise.all([
+    toss.holdings(),
+    toss.buyingPower().catch((err) => ({ error: err.message })),
+    toss.openOrders().catch(() => null),
+  ]);
+  const items = (holdings?.items || []).map((h) => ({
+    symbol: h.symbol,
+    name: h.name,
+    quantity: Number(h.quantity),
+    averagePurchasePrice: Number(h.averagePurchasePrice),
+    lastPrice: Number(h.lastPrice),
+    marketValue: Number(h.marketValue),
+    profitLoss: Number(h.profitLoss),
+    marketCountry: h.marketCountry,
+  }));
+  const data = {
+    holdings: items,
+    totals: { purchase: Number(holdings?.totalPurchaseAmount || 0), marketValue: Number(holdings?.marketValue || 0), profitLoss: Number(holdings?.profitLoss || 0) },
+    cashBuyingPower: power?.cashBuyingPower != null ? Number(power.cashBuyingPower) : null,
+    openOrders: Array.isArray(open) ? open.slice(0, 20) : Array.isArray(open?.orders) ? open.orders.slice(0, 20) : null,
+    error: power?.error || null,
+  };
+  await saveAccount(data);
+  return { message: `계좌를 새로 읽었어요 (보유 ${items.length}종목).` };
+}
+
+async function resetPaper(c) {
+  const m = members.get(c.memberId);
+  if (!m) throw new Error('직원을 찾지 못했어요.');
+  for (const p of positions.get(m.id) || []) await removePosition(m.id, p.symbol);
+  positions.set(m.id, []);
+  const ledger = { ...newLedger(m.paperCash), resetAt: Date.now() };
+  ledgers.set(m.id, ledger);
+  await saveLedger(m.id, { ...ledger, ...equityOf(ledger, []) });
+  return { message: `${m.name} 모의 장부를 ${m.paperCash.toLocaleString('ko-KR')}원으로 새로 시작했어요.` };
+}
+
+async function handleCommand(id) {
+  let c;
+  try {
+    c = await claimCommand(id);
+  } catch (err) {
+    return noteError('명령 가져오기', err);
+  }
+  if (!c) return;
+  try {
+    let result;
+    if (c.type === 'live_order') result = await runLiveOrder(id, c);
+    else if (c.type === 'cancel_order') result = await runCancel(id, c);
+    else if (c.type === 'refresh_account') result = await refreshAccount();
+    else if (c.type === 'reset_paper') result = await resetPaper(c);
+    else if (c.type === 'tick_now') {
+      await runTick('button');
+      result = { message: lastTick?.error ? `판단 실패: ${lastTick.error}` : lastTick?.note || `판단 끝 (매수 ${lastTick?.buys ?? 0} · 매도 ${lastTick?.sells ?? 0})` };
+    } else throw new Error(`모르는 명령: ${c.type}`);
+    await finishCommand(id, { status: 'done', result });
+  } catch (err) {
+    log(`[명령 ${c.type}] 실패:`, err.message);
+    await finishCommand(id, { status: 'failed', error: String(err.message).slice(0, 400) }).catch(() => {});
+  }
+}
+
+// ---------------------------------------------------------------- 시작
+
+async function check() {
+  const today = kst().date;
+  log('토스 연결 확인…');
+  const s = await toss.today(today);
+  log('장 운영:', JSON.stringify(s));
+  const q = await toss.prices(['005930']);
+  log('삼성전자 현재가:', JSON.stringify(q.get('005930') || null));
+  try {
+    const h = await toss.holdings();
+    log(`계좌 보유 ${h?.items?.length ?? 0}종목 (읽기만)`);
+  } catch (err) {
+    log('계좌 읽기 실패 (모의매매에는 필요 없어요):', err.message);
+  }
+  log(`실제 주문: ${config.live.enabled ? `켜짐 (1번 최대 ${config.live.maxOrderKrw.toLocaleString('ko-KR')}원)` : '꺼짐'}`);
+}
+
+async function main() {
+  const problems = checkConfig();
+  if (problems.length) {
+    console.error('설정 문제:', problems.join(' '));
+    console.error('stocktrade/worker/.env.example 을 .env 로 복사하고 값을 채우세요.');
+    process.exit(1);
+  }
+  if (process.argv.includes('--check')) {
+    await check().catch((err) => console.error('확인 실패:', err.message));
+    process.exit(0);
+  }
+  initDb();
+  ({ ledgers, positions } = await loadState());
+
+  onMembers(
+    (list) => {
+      members.clear();
+      for (const m of list) {
+        const v = validateRules(m.rules);
+        if (!v.ok) log(`[${m.name}] 규칙표 검사 실패 → 실행 안 함: ${v.problems.join(' ')}`);
+        members.set(m.id, { ...m, rules: v.rules, rulesOk: v.ok, paperCash: Number(m.paperCash) || 10_000_000 });
+      }
+      log(`직원 ${list.length}명 (자동 모의매매 켜짐 ${list.filter((m) => m.active).length}명)`);
+    },
+    (err) => noteError('직원 리스너', err),
+  );
+  onMarket(
+    (k, d) => {
+      market[k] = d;
+    },
+    (err) => noteError('시장 현황판 리스너', err),
+  );
+  onPendingCommands((id) => handleCommand(id), (err) => noteError('명령 리스너', err));
+
+  await saveStatus({ startedAt: Date.now(), live: liveStatus(), errors: [] });
+  setInterval(() => saveStatus({ live: liveStatus(), lastTick, session, errors: recentErrors }).catch((e) => log('신호 실패:', e.message)), config.heartbeatMs);
+  scheduleTicks();
+  log(`주식 매매 프로그램 시작. 실제 주문 ${config.live.enabled ? '켜짐' : '꺼짐'}.`);
+}
+
+process.on('unhandledRejection', (err) => noteError('처리 안 된 오류', err));
+main();
+
