@@ -1,7 +1,7 @@
 // 국내 주식 매매 (사이트): 화면 데이터, 직원(전략) 관리, 노트북 명령 만들기.
 // 실제 주문 명령은 COMMAND_SIGNING_SECRET 으로 서명한다. 노트북은 서명·만료·실전 스위치·금액 한도를 다시 확인한다.
 
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, where, writeBatch } from 'firebase/firestore';
 import { equityOf, newLedger } from '../engine.mjs';
 import {
   CAPABILITIES,
@@ -86,16 +86,18 @@ export async function getOverview() {
 
 // ---------------------------------------------------------------- 직원
 
-export async function saveRules(memberId, rules, reason = '') {
+// by: 'owner'(화면에서 직접) | 'improve-card'(개선 제안 카드 승인). expectVersion 이 있으면 그 버전일 때만 저장 (카드를 만든 뒤 전략이 바뀌었으면 거절)
+export async function saveRules(memberId, rules, reason = '', { by = 'owner', expectVersion = null } = {}) {
   const m = await one(COLLECTIONS.members, memberId);
   if (!m) throw httpError(404, '직원을 찾지 못했어요.');
+  if (expectVersion != null && (m.rulesVersion || 1) !== expectVersion) throw httpError(409, `전략이 그 사이 v${m.rulesVersion || 1} 로 바뀌어서 이 제안(v${expectVersion} 기준)은 적용하지 않았어요.`);
   const v = validateRules(rules);
   if (!v.ok) throw httpError(400, `규칙표 검사 실패: ${v.problems.join(' ')}`);
   if (JSON.stringify(v.rules) === JSON.stringify(validateRules(m.rules).rules)) throw httpError(400, '바뀐 내용이 없어요.');
   const version = (m.rulesVersion || 1) + 1;
   const db = requireDb();
   const now = Date.now();
-  await setDoc(doc(db, COLLECTIONS.members, memberId, 'versions', `v${version}`), { version, rules: v.rules, reason: String(reason).slice(0, 500), savedAt: now, by: 'owner' });
+  await setDoc(doc(db, COLLECTIONS.members, memberId, 'versions', `v${version}`), { version, rules: v.rules, reason: String(reason).slice(0, 500), savedAt: now, by });
   await setDoc(doc(db, COLLECTIONS.members, memberId), { rules: v.rules, rulesVersion: version, updatedAt: now }, { merge: true });
   return { version, describe: describeRules(v.rules) };
 }
@@ -169,4 +171,40 @@ export async function getCommand(id) {
   const c = await one(COLLECTIONS.commands, id);
   if (!c) throw httpError(404, '명령을 찾지 못했어요.');
   return { id: c.id, type: c.type, status: c.status, result: c.result || null, error: c.error || null };
+}
+
+// ---------------------------------------------------------------- 개선 루프(improve/)가 읽는 자료 (공개 입구 index.js 로만 나간다)
+
+// 노트북 연결 상태만 (디지스트용, 문서 1개)
+export async function getWorkerStatus() {
+  const s = await one(COLLECTIONS.status, 'worker');
+  if (!s) return { online: false };
+  return { online: Boolean(s.lastSeenAt && Date.now() - s.lastSeenAt < WORKER_ONLINE_MS), lastSeenAt: s.lastSeenAt || null, lastTick: s.lastTick || null, session: s.session || null, errors: (s.errors || []).slice(0, 8) };
+}
+
+// 직원 + 장부 + 지난 sinceMs 이후 모의 체결. 하루 한 번 개선 분석 때만 읽는다 (문서 수십~수백 개).
+export async function getReviewData(sinceMs) {
+  const db = requireDb();
+  const [members, ledgers, tradesSnap] = await Promise.all([
+    all(COLLECTIONS.members),
+    all(COLLECTIONS.ledger),
+    getDocs(query(collection(db, COLLECTIONS.trades), where('at', '>=', sinceMs), orderBy('at', 'desc'), limit(1000))),
+  ]);
+  const L = new Map(ledgers.map((l) => [l.id, l]));
+  return {
+    members: members.map((m) => {
+      const v = validateRules(m.rules);
+      const l = L.get(m.id) || null;
+      return {
+        id: m.id,
+        name: m.name,
+        active: Boolean(m.active),
+        rules: v.ok ? v.rules : m.rules,
+        rulesOk: v.ok,
+        rulesVersion: m.rulesVersion || 1,
+        ledger: l && { returnPct: l.returnPct ?? null, equity: l.equity ?? null, realizedPnl: l.realizedPnl ?? 0, wins: l.wins || 0, losses: l.losses || 0, initialCash: l.initialCash, dayStats: l.dayStats || null },
+      };
+    }),
+    trades: tradesSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => t.mode === 'paper'),
+  };
 }

@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyBuy, applySell, decideExits, decideTick, equityOf, exitReason, isIntradayToday, newLedger, resolveUniverse, riskToday, weekdaysBetween } from '../engine.mjs';
+import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, exitReason, isIntradayToday, marketContext, newLedger, reasonKey, resolveUniverse, riskToday, tallyDay, weekdaysBetween } from '../engine.mjs';
 import { PRESETS, checkLiveOrder, describeRules, floorTick, isOnTick, tickSize, tradeCosts, validateRules } from '../protocol.mjs';
 import { sign, verify } from '../signing.mjs';
 
@@ -197,4 +197,31 @@ test('실제 주문 검사·서명', () => {
   assert.ok(!verify({ ...signed, quantity: 30 }, 'cmd1', 's3cret'));
   assert.ok(!verify(signed, 'cmd2', 's3cret'));
   assert.ok(!verify(signed, 'cmd1', ''));
+});
+
+test('산 그때의 판단 재료: 등락률·AI 지켜볼 종목·후보 순위가 체결 context 에 남는다 (개선 루프 재료)', () => {
+  const r = rules({ universe: { max: 4 } });
+  const m = market();
+  const d = decideTick({ rules: r, ledger: newLedger(1e7), positions: [], quotes, market: m, nowMs: at(MON, '10:05') });
+  const b = d.buys[0];
+  assert.equal(b.inWatch, true);
+  assert.equal(b.candRank, 4);
+  const ctx = entryContext(marketContext(m, at(MON, '10:05')), b, r.universe.source);
+  assert.deepEqual(ctx, { stockMood: 60, stockAgeMin: 5, briefId: 'b1', why: b.reason, changePct: 8.12, inWatch: true, candRank: 4, source: 'market_candidates' });
+  const { position } = applyBuy(newLedger(1e7), b, at(MON, '10:05'), ctx);
+  const sold = applySell(newLedger(1e7), position, 8000, at(MON, '10:30'), '손절 2.5%');
+  assert.equal(sold.trade.entryContext.changePct, 8.12);
+});
+
+test('하루 못 산 이유 횟수: 숫자를 지워 같은 이유끼리 모으고, 날이 바뀌면 새로 센다', () => {
+  assert.equal(reasonKey('등락률 3.2% (범위 3~15% 밖)'), '등락률 #% (범위 #~#% 밖)');
+  const dec = { notes: ['주식 분위기 40 < 45 이라 새로 사지 않음'], skipped: [{ why: '등락률 20% (범위 3~15% 밖)' }, { why: '현재가 없음' }] };
+  let s = tallyDay(null, dec, MON);
+  s = tallyDay(s, { notes: ['주식 분위기 41 < 45 이라 새로 사지 않음'], skipped: [{ why: '등락률 18.5% (범위 3~15% 밖)' }] }, MON);
+  assert.equal(s.ticks, 2);
+  assert.equal(s.notes['주식 분위기 # < # 이라 새로 사지 않음'], 2);
+  assert.equal(s.skipped['등락률 #% (범위 #~#% 밖)'], 2);
+  assert.equal(s.skipped['현재가 없음'], 1);
+  const next = tallyDay(s, { notes: [], skipped: [] }, '2026-12-15');
+  assert.deepEqual(next, { day: '2026-12-15', ticks: 1, notes: {}, skipped: {} });
 });

@@ -21,12 +21,17 @@
 | `api/handlers.js` | `/api/stocks` |
 | `ui/` | `/stocks` 화면 |
 | `worker/` | 노트북 프로그램 `mpc-stock`. `src/toss.js` = day-trader-skill-kr(MIT) toss.py 를 Node 로 옮긴 것 + 주문·계좌 |
+| `index.js` | 공개 입구 (서버). 개선 루프 `improve/` 가 모의 거래·직원을 읽고, 승인된 카드로 규칙표 새 버전을 저장 (`saveRules(..., { by, expectVersion })`) |
 | `test/` | `npm run test:stocktrade` |
 
 ## 항상 지키는 것 (규칙표와 상관없이, 2026-12-17)
 - 보유 종목의 팔기(목표·손절·트레일링·시각)는 5분 판단 사이에도 **1분마다** 확인 (`decideExits`, 매분 40초). 보유가 없으면 토스를 부르지 않고, 팔 때만 Firestore 에 쓴다.
 - 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않는다 (`isIntradayToday`) — 장 전 08:30·어제 자료로 사던 문제.
 - 그날 손해 보고 판 종목은 그날 다시 사지 않는다 (장부 `risk.stopped`, 날이 바뀌면 새로).
+
+## 개선 루프 재료 (improve/ 가 읽는다)
+- 모의 매수 체결 `context` (= 매도 체결 `entryContext`): `stockMood`, `stockAgeMin`, `briefId`, `why`, `changePct`, `inWatch`, `candRank`(현황판 후보 순위), `source`.
+- 장부 `dayStats`: 그날 판단 횟수와 못 산·안 산 이유별 횟수 (숫자는 #으로 지워 같은 이유끼리). 장부는 원래 판단마다 저장해서 쓰기가 늘지 않는다.
 
 ## 기본 직원 (처음 열 때 생성, 모의 자금 각 1,000만 원)
 1. **테마 대장주 단타** — 현황판 후보 중 +3~15%, 분위기 45 이상, 09:10~13:30 매수, +4% / -2.5% / 15:10 정리

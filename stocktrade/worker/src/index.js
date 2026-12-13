@@ -9,7 +9,7 @@
 
 import { resolve } from 'node:path';
 import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, kst, validateRules } from '../../protocol.mjs';
-import { applyBuy, applySell, decideExits, decideTick, equityOf, marketContext, newLedger, resolveUniverse } from '../../engine.mjs';
+import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, resolveUniverse, tallyDay } from '../../engine.mjs';
 import { verify } from '../../signing.mjs';
 import { checkConfig, config } from './config.js';
 import {
@@ -129,7 +129,7 @@ async function runTick(why = 'timer') {
         log(`[${m.name}] 모의 매도 ${pos.name} ${pos.qty}주 @${r.trade.price} 손익 ${r.trade.pnl}원 (${s.reason})`);
       }
       for (const b of d.buys) {
-        const r = applyBuy(ledger, b, nowMs, { ...ctx, why: b.reason });
+        const r = applyBuy(ledger, b, nowMs, entryContext(ctx, b, m.rules.universe.source));
         ledger = r.ledger;
         held = [...held, r.position];
         await addTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', reason: b.reason, rulesVersion: m.rulesVersion || 1 });
@@ -145,7 +145,7 @@ async function runTick(why = 'timer') {
         await savePosition(m.id, p);
       }
       const eq = equityOf(ledger, held);
-      ledger = { ...ledger, ...eq, lastTick: { at: nowMs, notes: d.notes.slice(0, 5), skipped: d.skipped.slice(0, 8), buys: d.buys.length, sells: d.sells.length } };
+      ledger = { ...ledger, ...eq, dayStats: tallyDay(ledger.dayStats, d, t.date), lastTick: { at: nowMs, notes: d.notes.slice(0, 5), skipped: d.skipped.slice(0, 8), buys: d.buys.length, sells: d.sells.length } };
       ledgers.set(m.id, ledger);
       positions.set(m.id, held);
       await saveLedger(m.id, ledger);

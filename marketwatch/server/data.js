@@ -107,3 +107,10 @@ export async function listSnapshots(count = 48) {
   const snap = await getDocs(query(collection(requireDb(), COLLECTIONS.snapshots), orderBy('at', 'desc'), limit(count)));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
+
+// 수집기 상태 (개선 루프 디지스트용: 연결·최근 오류만, 키 값은 없음)
+export async function getCollectorStatus() {
+  const s = await read(COLLECTIONS.status, 'collector');
+  if (!s) return { online: false };
+  return { online: Boolean(s.lastSeenAt && Date.now() - s.lastSeenAt < COLLECTOR_ONLINE_MS), lastSeenAt: s.lastSeenAt || null, lastRuns: s.lastRuns || {} };
+}

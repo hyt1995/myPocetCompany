@@ -52,3 +52,6 @@ pm2 save
 - 노트북 `marketwatch/collector/.env`: `TOSS_CLIENT_ID`·`TOSS_CLIENT_SECRET` (허용 IP = 노트북 공인 IP), `DART_API_KEY`, `KRX_API_KEY`, (선택) `NAVER_CLIENT_ID`·`NAVER_CLIENT_SECRET`
 - Vercel: `PERPLEXITY_API_KEY`
 - 키가 없으면 그 부분만 null 로 두고 화면에 "키 없음"으로 보인다 (오류 아님).
+
+## 공개 입구
+- `client.js` (화면 링크), `index.js` (서버: 조사 설정 읽기·새 버전, 최신 문서, 수집기 상태 — 개선 루프 `improve/` 가 쓴다).
