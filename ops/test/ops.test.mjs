@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createRunner } from '../agent/src/actions.js';
 import { run } from '../agent/src/exec.js';
-import { changedApps, needsInstall, parseApps, secretValues, selfChanged, summarizePm2 } from '../agent/src/plan.js';
+import { changedApps, managedApps, needsInstall, parseApps, secretValues, selfChanged, summarizePm2 } from '../agent/src/plan.js';
 import { ACTIONS, canonicalString, checkRequest, clip, maskSecrets } from '../protocol.mjs';
 import { sign, signingSecret, verify } from '../signing.mjs';
 
@@ -56,6 +56,14 @@ test('무엇을 재시작·설치할지', () => {
   assert.ok(needsInstall(files, 'worker'));
   assert.ok(!needsInstall(files, 'stockbot'));
   assert.ok(selfChanged(files));
+  // 모듈 안 프로그램은 모듈 맨 위 공용 파일이 바뀌어도 재시작
+  const mods = managedApps('extra:tools/x, mpc-worker:other');
+  assert.deepEqual(mods.map((a) => a.name), ['mpc-worker', 'mpc-market', 'mpc-stock', 'extra']);
+  assert.equal(mods[0].dir, 'worker');
+  assert.deepEqual(changedApps(['marketwatch/compute.mjs'], mods).map((a) => a.name), ['mpc-market']);
+  assert.deepEqual(changedApps(['stocktrade/engine.mjs', 'stocktrade/ui/StocksConsole.jsx'], mods).map((a) => a.name), ['mpc-stock']);
+  assert.deepEqual(changedApps(['marketwatch/ui/MarketConsole.jsx', 'marketwatch/server/data.js'], mods), []);
+  assert.deepEqual(changedApps(['marketwatch/collector/py/kr_snapshot.py'], mods).map((a) => a.name), ['mpc-market']);
   assert.ok(!selfChanged(['worker/src/a.js', 'ops/ui/OpsPanel.jsx']));
   const s = summarizePm2([{ name: 'mpc-worker', pm2_env: { status: 'online', restart_time: 3 }, monit: { memory: 50 * 1024 * 1024 } }], ['mpc-worker', 'x']);
   assert.deepEqual(s, [
@@ -70,7 +78,7 @@ function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 }
 
-function setup() {
+function setup(opts = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ops-test-'));
   const origin = join(root, 'origin.git');
   const seed = join(root, 'seed');
@@ -109,7 +117,7 @@ function setup() {
   const config = {
     repoDir: laptop,
     agentDir: join(laptop, 'ops/agent'),
-    apps: parseApps('mpc-worker:worker'),
+    apps: parseApps(opts.apps || 'mpc-worker:worker'),
     selfName: 'mpc-ops',
     bins: { git: 'git', npm: join(bin, 'npm'), pm2: join(bin, 'pm2'), node: process.execPath },
     statePath: join(root, 'state.json'),
@@ -224,4 +232,21 @@ test('켜기·끄기·재시작·에러 보기는 관리 대상만, 로그의 �
   assert.match(r.output, /\[mpc-worker\] online/);
   r = await t.runner.run('nope');
   assert.equal(r.ok, false);
+});
+
+test('pm2 에 없는 프로그램: .env 가 있으면 처음 켜고 pm2 save, 없으면 안내만', async () => {
+  const t = setup({ apps: 'mpc-worker:worker,mpc-market:marketwatch/collector' });
+  t.push({ 'marketwatch/collector/src/index.js': 'console.log(1)\n', 'marketwatch/compute.mjs': 'export const a = 1;\n' }, 'market v1');
+  let r = await t.runner.run('update');
+  assert.equal(r.ok, true, r.output);
+  assert.match(r.output, /설정 파일이 없어서 켜지 않았어요/);
+  assert.ok(!t.readCalls().includes('--name mpc-market'));
+
+  writeFileSync(join(t.laptop, 'marketwatch/collector/.env'), 'X=1\n');
+  t.clearCalls();
+  r = await t.runner.run('start', { app: 'mpc-market' });
+  assert.match(t.readCalls(), /npm install --omit=dev .* @ .*marketwatch\/collector/);
+  assert.match(t.readCalls(), /pm2 start npm --name mpc-market --cwd .*marketwatch\/collector -- start/);
+  assert.match(t.readCalls(), /pm2 save/);
+  assert.match(r.output, /처음 등록/);
 });

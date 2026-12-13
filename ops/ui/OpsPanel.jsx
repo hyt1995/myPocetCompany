@@ -9,7 +9,9 @@ import { formatTime, useApi } from '../core/client';
 const POLL_MS = 3000;
 const LONG_ACTIONS = ['update', 'rollback', 'switch_main']; // npm install 이 들 수 있어 오래 기다린다
 const FINAL = ['done', 'failed', 'rejected'];
-const APP_STATUS = { online: '켜짐', stopped: '꺼짐', errored: '오류', launching: '켜는 중', not_found: 'pm2에 없음' };
+const APP_NAMES = { 'mpc-worker': '코인 매매', 'mpc-market': '시장 현황판 수집', 'mpc-stock': '주식 매매' };
+
+const APP_STATUS = { online: '켜짐', stopped: '꺼짐', errored: '오류', launching: '켜는 중', not_found: '아직 안 켬 ([켜기]로 처음 켜기)' };
 
 export default function OpsPanel() {
   const api = useApi();
@@ -129,7 +131,7 @@ export default function OpsPanel() {
           {apps.map((a) => (
             <div key={a.name} style={{ marginTop: 12 }}>
               <p>
-                <b>{a.name}</b>{' '}
+                <b>{APP_NAMES[a.name] || a.name}</b> <small className="hint">{a.name}</small>{' '}
                 <span className={`chip ${a.status === 'online' ? 'chip-on' : a.status === 'stopped' ? '' : 'chip-bad'}`}>
                   {APP_STATUS[a.status] || a.status}
                 </span>{' '}

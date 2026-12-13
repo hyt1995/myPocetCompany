@@ -10,6 +10,34 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
   const managed = config.apps.map((a) => a.name);
 
   const fail = (summary, output = '') => ({ ok: false, summary, output });
+  const appOf = (name) => config.apps.find((a) => a.name === name);
+
+  // pm2 에 아직 없는 프로그램을 처음 켠다 (노트북에 그 폴더 .env 가 있어야). 'started' | 'registered' | 'no-env' | 'failed'
+  async function firstStart(app, lines) {
+    const names = (await pm2List()).map((p) => p.name);
+    if (names.includes(app.name)) return 'registered';
+    const dir = `${repo}/${app.dir}`;
+    if (!fs.existsSync(`${dir}/.env`)) {
+      lines.push(`[${app.name}] 아직 노트북에 설정 파일이 없어서 켜지 않았어요 (${app.dir}/.env 를 만든 뒤 [켜기]).`);
+      return 'no-env';
+    }
+    if (!fs.existsSync(`${dir}/node_modules`)) {
+      lines.push(`[${app.name}] 처음이라 npm install …`);
+      const r = await sh(npm, ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: dir, timeoutMs: 300_000 });
+      if (r.code !== 0) {
+        lines.push(`[${app.name}] npm install 실패:\n${tailLines(r.stdout + r.stderr, 15)}`);
+        return 'failed';
+      }
+    }
+    const r = await sh(pm2, ['start', 'npm', '--name', app.name, '--cwd', dir, '--', 'start']);
+    if (r.code !== 0) {
+      lines.push(`[${app.name}] 처음 켜기 실패: ${(r.stderr || r.stdout).trim()}`);
+      return 'failed';
+    }
+    await sh(pm2, ['save']);
+    lines.push(`[${app.name}] pm2 에 처음 등록하고 켰어요 (pm2 save 까지).`);
+    return 'started';
+  }
 
   async function sh(cmd, args, opts = {}) {
     const r = await exec(cmd, args, { cwd: repo, ...opts });
@@ -67,7 +95,16 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
 
     const apps = changedApps(files, config.apps);
     if (!apps.length) lines.push('매매 프로그램 쪽은 바뀐 게 없어서 재시작하지 않았어요.');
+    const touched = [];
     for (const app of apps) {
+      const reg = await firstStart(app, lines);
+      if (reg === 'no-env') continue;
+      if (reg === 'failed') {
+        ok = false;
+        continue;
+      }
+      touched.push(app.name);
+      if (reg === 'started') continue;
       if (needsInstall(files, app.dir)) {
         lines.push(`[${app.name}] 패키지가 바뀌어 npm install …`);
         const r = await sh(npm, ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: `${repo}/${app.dir}`, timeoutMs: 300_000 });
@@ -84,10 +121,10 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
       if (r.code !== 0) ok = false;
     }
 
-    if (apps.length) {
+    if (touched.length) {
       await sleep(5000);
       const summary = await appsSummary();
-      for (const s of summary.filter((x) => apps.some((a) => a.name === x.name))) {
+      for (const s of summary.filter((x) => touched.includes(x.name))) {
         lines.push(`[${s.name}] 5초 뒤 상태: ${s.status}${s.restarts != null ? `, 재시작 ${s.restarts}회` : ''}`);
         if (s.status !== 'online') ok = false;
       }
@@ -219,6 +256,16 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
 
   async function pm2Simple(verb, app) {
     if (!managed.includes(app)) return fail(`관리 대상이 아닌 프로그램이에요: ${app}`);
+    if (verb !== 'stop') {
+      const lines = [];
+      const reg = await firstStart(appOf(app), lines);
+      if (reg === 'no-env' || reg === 'failed') return fail(lines.join('\n'), lines.join('\n'));
+      if (reg === 'started') {
+        await sleep(3000);
+        const s = (await appsSummary()).find((x) => x.name === app);
+        return { ok: s?.status === 'online', summary: `${app}: ${s?.status || '알 수 없음'} (처음 켬)`, output: lines.join('\n') };
+      }
+    }
     const r = await sh(pm2, [verb, app]);
     if (r.code !== 0) return fail(`${app} ${verb} 실패`, r.stderr || r.stdout);
     if (verb !== 'stop') await sleep(3000);

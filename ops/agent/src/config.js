@@ -3,7 +3,7 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { signingSecret } from '../../signing.mjs';
-import { parseApps } from './plan.js';
+import { managedApps } from './plan.js';
 
 const AGENT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -11,8 +11,8 @@ const env = process.env;
 export const config = {
   agentDir: AGENT_DIR,
   repoDir: resolve(env.REPO_DIR || resolve(AGENT_DIR, '../..')),
-  // 관리할 프로그램: "pm2이름:저장소안폴더" 를 쉼표로. 기본은 매매 프로그램 하나.
-  apps: parseApps(env.MANAGED_APPS || 'mpc-worker:worker'),
+  // 관리할 프로그램: 코인 매매·시장 현황판·주식 매매는 항상. .env MANAGED_APPS("pm2이름:저장소안폴더", 쉼표)로 더할 수 있다.
+  apps: managedApps(env.MANAGED_APPS),
   selfName: env.OPS_APP_NAME || 'mpc-ops',
   secret: signingSecret(env),
   firebase: {

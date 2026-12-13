@@ -114,6 +114,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `board/` = 회사 게시판 (글 저장·목록·화면, 마크다운 표시기). 구조는 `board/README.md`.
 - `ops/` = 노트북 관리 (첫 화면 [노트북 관리] 칸: 업데이트=git pull→바뀐 프로그램만 재시작, 켜기·끄기·재시작·에러 보기·되돌리기). 구조는 `ops/README.md`.
   노트북 쪽은 `ops/agent/` (pm2 `mpc-ops`, 매매 프로그램과 따로). 정해진 버튼만, 서명 확인, 업데이트는 `main` 만.
+  관리 대상은 항상 `mpc-worker`·`mpc-market`·`mpc-stock` (`ops/agent/src/plan.js` 의 `KNOWN_APPS`). pm2 에 없으면 그 폴더 `.env` 가 있을 때 [켜기]로 처음 등록.
   첫 화면(`app/page.jsx`)은 `ops/client.js` 만 가져오고(경계 검사 예외 목록에 있음), 칸 전체가 오류 경계라 여기서 오류가 나도 첫 화면은 정상.
 - `secretary/` = 비서 (명령 전달·명령·결과표·일정·지침). 구조는 `secretary/README.md`.
 - 모듈끼리는 공개 입구만: 마케팅 → `research/index.js`·`research/client.js`·`board/index.js`·`board/client.js`,

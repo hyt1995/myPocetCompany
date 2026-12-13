@@ -12,11 +12,29 @@ export function parseApps(text) {
     .filter((a) => /^[a-zA-Z0-9_.-]{1,40}$/.test(a.name) && a.dir && !a.dir.includes('..'));
 }
 
+// 노트북에서 도는 프로그램 (항상 관리). .env 의 MANAGED_APPS 는 여기에 더한다.
+export const KNOWN_APPS = 'mpc-worker:worker,mpc-market:marketwatch/collector,mpc-stock:stocktrade/worker';
+
+export function managedApps(envValue) {
+  const out = [];
+  for (const a of [...parseApps(KNOWN_APPS), ...parseApps(envValue)]) if (!out.some((x) => x.name === a.name)) out.push(a);
+  return out;
+}
+
 const inside = (file, dir) => file === dir || file.startsWith(`${dir}/`);
+
+// 모듈 안 프로그램(예: marketwatch/collector)은 모듈 맨 위의 공용 파일(marketwatch/compute.mjs 등)도 가져다 쓴다
+function sharedTop(file, dir) {
+  const cut = dir.lastIndexOf('/');
+  if (cut < 0) return false;
+  const parent = dir.slice(0, cut);
+  const rest = file.startsWith(`${parent}/`) ? file.slice(parent.length + 1) : null;
+  return Boolean(rest && !rest.includes('/') && /\.(m?js|json)$/.test(rest));
+}
 
 // 바뀐 파일이 있는 프로그램
 export function changedApps(files, apps) {
-  return apps.filter((a) => files.some((f) => inside(f, a.dir)));
+  return apps.filter((a) => files.some((f) => inside(f, a.dir) || sharedTop(f, a.dir)));
 }
 
 // 패키지 목록이 바뀌어서 npm install 이 필요한지

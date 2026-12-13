@@ -66,3 +66,9 @@ Vercel 환경변수에도 `OPS_SIGNING_SECRET` 을 같은 값으로 넣고 Redep
 
 ### 관리 프로그램이 죽었을 때
 버튼이 안 되면 노트북에서 직접: `pm2 logs mpc-ops` 로 오류 확인 → `cd ~/myPocetCompany && git pull && pm2 restart mpc-ops`.
+
+## 관리하는 프로그램 (2026-12-13~)
+코인 매매 `mpc-worker`(worker/), 시장 현황판 수집 `mpc-market`(marketwatch/collector/), 주식 매매 `mpc-stock`(stocktrade/worker/) 는 `.env` 에 안 적어도 항상 관리한다
+(`plan.js` 의 `KNOWN_APPS`, `.env` `MANAGED_APPS` 는 더하기만).
+- [업데이트]: 바뀐 프로그램만 재시작. 모듈 맨 위 공용 파일(예: `marketwatch/compute.mjs`, `stocktrade/engine.mjs`)이 바뀌어도 그 모듈 프로그램을 재시작한다.
+- pm2 에 아직 없는 프로그램: 그 폴더에 `.env` 가 있으면 [켜기]·[재시작]·[업데이트] 때 처음 켠다 (`npm install` → `pm2 start npm --name … --cwd … -- start` → `pm2 save`). `.env` 가 없으면 안내만 한다.
