@@ -29,9 +29,12 @@
 ## Firestore (`mpc_mw_`)
 `latest/{coin|stock|brief}`, `snapshots/*` (갱신 기록), `briefs/*` (AI 분석 기록), `status/{collector|request}`, `settings/{current|v1..}`.
 
+## 퍼플렉시티 크레딧
+`mpc_mw_status/perplexity`: 충전 기록(`credits`, 첫 기록 2026-12-13 $10) + 쓴 돈(`spentUsd`, 요청마다 +$0.005)·요청 수. `/market` AI 분석 칸에 남은 돈이 보이고, 새로 충전하면 화면에서 기록한다.
+
 ## 비용
 - 수집기: 무료 (공개 API·본인 키). Firestore 쓰기 하루 약 100번.
-- AI 분석 1번: 퍼플렉시티 2요청($0.01) + Sonnet 약 $0.05~0.1. 하루 3번 ≈ $0.2~0.3. 회사 AI 하루 한도(킬 스위치)에 같이 들어간다.
+- AI 분석 1번: 퍼플렉시티 2요청($0.01) + Sonnet 약 $0.06~0.14 (재료가 많을 때 입력 3~5만 토큰). 하루 3번(주말 포함) ≈ $0.2~0.45. 회사 AI 하루 한도(킬 스위치)에 같이 들어간다.
 
 ## 노트북 설치 (처음 한 번)
 ```bash

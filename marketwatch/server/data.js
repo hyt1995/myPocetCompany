@@ -3,7 +3,41 @@
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc } from 'firebase/firestore';
 import { COLLECTIONS, COLLECTOR_ONLINE_MS, DEFAULT_SETTINGS, cleanSettings, diffSettings } from '../protocol.mjs';
 import { httpError, requireDb } from '../core/server';
-import { hasPerplexity } from './perplexity';
+import { hasPerplexity, PPLX_DOC } from './perplexity';
+
+// 사장님이 2026-12-13 19:19 에 퍼플렉시티 크레딧 $10 을 샀다 (기록이 없으면 이것으로 시작)
+const FIRST_CREDIT = { amountUsd: 10, at: Date.parse('2026-12-13T19:19:00+09:00'), note: '첫 충전' };
+
+async function getPerplexityLedger() {
+  const ref = doc(requireDb(), COLLECTIONS.status, PPLX_DOC);
+  const snap = await getDoc(ref);
+  let d = snap.exists() ? snap.data() : {};
+  if (!Array.isArray(d.credits)) {
+    d = { ...d, credits: [FIRST_CREDIT] };
+    await setDoc(ref, { credits: d.credits }, { merge: true });
+  }
+  const credited = d.credits.reduce((s, c) => s + (Number(c.amountUsd) || 0), 0);
+  const spent = Number(d.spentUsd || 0);
+  return {
+    credits: d.credits,
+    creditedUsd: Math.round(credited * 1000) / 1000,
+    spentUsd: Math.round(spent * 1000) / 1000,
+    remainingUsd: Math.round((credited - spent) * 1000) / 1000,
+    requests: d.requests || 0,
+    queries: d.queries || 0,
+    lastAt: d.lastAt || null,
+  };
+}
+
+// 퍼플렉시티 충전 기록 추가 (사장님이 콘솔에서 크레딧을 산 뒤)
+export async function addPerplexityCredit({ amountUsd, note = '' }) {
+  const amount = Number(amountUsd);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1000) throw httpError(400, '충전 금액은 0보다 크고 1,000달러 이하여야 해요.');
+  const cur = await getPerplexityLedger();
+  const credits = [...cur.credits, { amountUsd: Math.round(amount * 100) / 100, at: Date.now(), note: String(note).slice(0, 100) }];
+  await setDoc(doc(requireDb(), COLLECTIONS.status, PPLX_DOC), { credits }, { merge: true });
+  return getPerplexityLedger();
+}
 
 const read = async (col, id) => {
   const snap = await getDoc(doc(requireDb(), col, id));
@@ -22,13 +56,14 @@ export async function getLatest(kind) {
 }
 
 export async function getOverview() {
-  const [coin, stock, brief, status, request, settings] = await Promise.all([
+  const [coin, stock, brief, status, request, settings, perplexity] = await Promise.all([
     read(COLLECTIONS.latest, 'coin'),
     read(COLLECTIONS.latest, 'stock'),
     read(COLLECTIONS.latest, 'brief'),
     read(COLLECTIONS.status, 'collector'),
     read(COLLECTIONS.status, 'request'),
     getSettingsDoc(),
+    getPerplexityLedger(),
   ]);
   const online = Boolean(status?.lastSeenAt && Date.now() - status.lastSeenAt < COLLECTOR_ONLINE_MS);
   return {
@@ -39,6 +74,7 @@ export async function getOverview() {
     collector: status ? { ...status, online } : { online: false },
     request,
     siteKeys: { perplexity: hasPerplexity(), anthropic: Boolean(process.env.ANTHROPIC_API_KEY) },
+    perplexity,
   };
 }
 

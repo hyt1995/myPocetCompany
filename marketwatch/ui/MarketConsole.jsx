@@ -334,6 +334,38 @@ function SettingsEditor({ doc, onSave, busy }) {
   );
 }
 
+
+function PerplexityCredit({ p, onAdd, busy }) {
+  const [amount, setAmount] = useState('');
+  if (!p) return null;
+  const low = p.remainingUsd != null && p.remainingUsd < 2;
+  return (
+    <div style={{ marginTop: 10 }}>
+      <p className="hint" style={{ marginBottom: 4 }}>
+        퍼플렉시티 크레딧: 충전 <b>${p.creditedUsd}</b> · 쓴 돈 <b>${p.spentUsd}</b> · 남은 돈{' '}
+        <b style={{ color: low ? '#c0392b' : undefined }}>${p.remainingUsd}</b> · 요청 {p.requests}번(검색어 {p.queries}개) · 마지막 {ago(p.lastAt)}
+      </p>
+      <p className="hint" style={{ marginTop: 0 }}>쓴 돈은 요청 1번 $0.005 로 우리가 센 값이에요. 정확한 잔액은 퍼플렉시티 콘솔에서 확인하세요.</p>
+      <details>
+        <summary className="hint">충전 기록 {p.credits?.length || 0}건 · 새로 충전했으면 여기 기록</summary>
+        <ul style={{ paddingLeft: 18 }}>
+          {(p.credits || []).map((c, i) => (
+            <li key={i} className="hint">
+              {formatTime(c.at)} ${c.amountUsd} {c.note}
+            </li>
+          ))}
+        </ul>
+        <div className="row">
+          <input placeholder="충전 금액 ($)" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <button type="button" className="secondary" disabled={busy || !Number(amount)} onClick={() => onAdd(Number(amount)).then(() => setAmount(''))}>
+            충전 기록
+          </button>
+        </div>
+      </details>
+    </div>
+  );
+}
+
 export default function MarketConsole() {
   const api = useApi();
   const [data, setData] = useState(null);
@@ -404,6 +436,19 @@ export default function MarketConsole() {
     }
   }
 
+  async function addCredit(amountUsd) {
+    setError('');
+    setBusy('credit');
+    try {
+      await api('/api/market', { method: 'POST', body: JSON.stringify({ action: 'addCredit', amountUsd, note: '사장님 기록' }) });
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
   if (!data) return <p className="hint">{error || '불러오는 중…'}</p>;
   const c = data.collector || {};
   const keys = { ...(c.keys || {}), ...(c.stockKeys || {}) };
@@ -460,6 +505,7 @@ export default function MarketConsole() {
 
       <section className="panel">
         <h2>AI 분석</h2>
+        <PerplexityCredit p={data.perplexity} onAdd={addCredit} busy={Boolean(busy)} />
         <Brief brief={data.brief} />
       </section>
 

@@ -2,7 +2,7 @@
 
 import { guarded, httpError, readJson } from '../core/server';
 import { analyzeMarket } from '../server/analyze';
-import { getOverview, listSnapshots, requestRefresh, saveSettings } from '../server/data';
+import { addPerplexityCredit, getOverview, listSnapshots, requestRefresh, saveSettings } from '../server/data';
 
 export const overviewHandler = guarded(async (request) => {
   const url = new URL(request.url);
@@ -19,6 +19,8 @@ export const actionHandler = guarded(async (request) => {
       return Response.json(await analyzeMarket({ trigger: 'button' }));
     case 'saveSettings':
       return Response.json({ settings: await saveSettings(body.settings, { reason: body.reason || '사장님이 직접 수정', by: 'owner' }) });
+    case 'addCredit':
+      return Response.json({ perplexity: await addPerplexityCredit(body) });
     default:
       throw httpError(400, '모르는 요청이에요.');
   }

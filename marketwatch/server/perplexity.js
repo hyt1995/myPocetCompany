@@ -1,7 +1,24 @@
 // 퍼플렉시티 Search API (검색 결과 + 페이지 본문 일부). 요청 1번에 검색어 5개까지 = $0.005.
 // 비용은 회사 AI 장부·하루 한도에 같이 들어간다. 키: Vercel 환경변수 PERPLEXITY_API_KEY
 
-import { chargeExternal, checkAiBudget, PERPLEXITY_SEARCH_USD } from '../core/server';
+import { doc, increment, setDoc } from 'firebase/firestore';
+import { COLLECTIONS } from '../protocol.mjs';
+import { chargeExternal, checkAiBudget, PERPLEXITY_SEARCH_USD, requireDb } from '../core/server';
+
+// 퍼플렉시티 크레딧 장부 (충전 기록·쓴 돈 합계): mpc_mw_status/perplexity
+export const PPLX_DOC = 'perplexity';
+
+async function countSpend(units) {
+  try {
+    await setDoc(
+      doc(requireDb(), COLLECTIONS.status, PPLX_DOC),
+      { spentUsd: increment(PERPLEXITY_SEARCH_USD), requests: increment(1), queries: increment(units), lastAt: Date.now() },
+      { merge: true },
+    );
+  } catch (err) {
+    console.error('[perplexity] 쓴 돈 기록 실패:', err.message);
+  }
+}
 
 const URL = 'https://api.perplexity.ai/search';
 const PER_REQUEST = 5;
@@ -38,6 +55,7 @@ export async function searchPerplexity(queries, { maxResults = 4, maxTokensPerPa
       if (!res.ok) throw new Error(data?.error?.message || data?.detail || `HTTP ${res.status}`);
       requests += 1;
       await chargeExternal({ department: 'investment', purpose, provider: 'perplexity-search', costUsd: PERPLEXITY_SEARCH_USD, units: batch.length });
+      await countSpend(batch.length);
       // 검색어가 여러 개면 results 가 검색어별 배열로 온다
       const raw = data?.results || [];
       const perQuery = batch.length === 1 ? [raw] : Array.isArray(raw[0]) ? raw : batch.map(() => raw);
