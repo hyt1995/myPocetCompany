@@ -58,6 +58,38 @@ function CardBody({ c }) {
   );
 }
 
+const hm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+
+// 장중 기록으로 다시 돌려 보기 + 놓친 기회 (안 산 후보가 목표 이익만큼 오른 것)
+function ReplayLine({ x }) {
+  const ms = x.missed;
+  return (
+    <div className="hint" style={{ margin: '2px 0' }}>
+      다시 돌려 보기 ({x.days}일): 거래 {x.trades} · <span className={cls(x.pnl)}>{won(x.pnl)}</span>
+      {x.fidelity ? ` · 실제와 ${x.fidelity.pct}% 일치` : ''}
+      {ms?.looked ? (
+        <details>
+          <summary>
+            놓친 기회 {ms.missed}개 (안 산 {ms.looked}개 중 +{ms.target}% 이상 오른 것)
+          </summary>
+          <ul style={{ paddingLeft: 18, margin: '2px 0' }}>
+            {ms.byReason.map((b) => (
+              <li key={b.reason}>
+                {b.reason}: {b.missed}/{b.looked}
+              </li>
+            ))}
+            {ms.top.map((t) => (
+              <li key={`${t.day}${t.symbol}`}>
+                {t.day.slice(5)} {hm(t.firstAt)} {t.name} — 최고 <span className="up">+{t.maxUpPct}%</span>, 마감 <span className={cls(t.closePct)}>{pct(t.closePct)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 export default function ImproveConsole() {
   const api = useApi();
   const [data, setData] = useState(null);
@@ -102,7 +134,7 @@ export default function ImproveConsole() {
         <div className="section-head">
           <h2>결정 기다리는 카드 {data.open.length}장</h2>
         </div>
-        {!data.open.length ? <p className="hint">지금은 없어요. 거래가 쌓이면 (직원당 20번 이상) 전략 수정 제안이 나와요.</p> : null}
+        {!data.open.length ? <p className="hint">지금은 없어요. 거래가 쌓이거나(직원당 20번 이상) 장중 기록이 5일 모이면 전략 수정 제안이 나와요.</p> : null}
         {data.open.map((c) => (
           <div key={c.id} className="panel" style={{ padding: 12, margin: '10px 0' }}>
             <div className="row">
@@ -159,6 +191,7 @@ export default function ImproveConsole() {
             <p className="hint" style={{ margin: '2px 0' }}>
               거래 {m.trades} · 승률 {m.winRate == null ? '-' : `${m.winRate}%`} · 손익 <span className={cls(m.pnl)}>{won(m.pnl)}</span> · 전체 수익률 <span className={cls(m.returnPct)}>{pct(m.returnPct)}</span>
             </p>
+            {m.replay ? <ReplayLine x={m.replay} /> : null}
             {m.causes.length ? (
               <ul style={{ paddingLeft: 18, margin: '2px 0' }}>
                 {m.causes.map((c) => (
@@ -211,7 +244,8 @@ export default function ImproveConsole() {
         <summary className="hint">어떻게 동작하나요</summary>
         <ul style={{ paddingLeft: 18 }} className="hint">
           <li>매일 05:30 (한국 시간) 지난 모의 거래를 보고 손실 원인을 나눠요: {Object.values(CAUSES).map((c) => c.label).join(', ')}.</li>
-          <li>전략 수정 카드: "그 조건이었다면 안 샀을 거래"를 지난 기록에서 빼 본 숫자예요. 직원당 거래 20번 이상일 때만, 직원당 한 장.</li>
+          <li>전략 수정 카드: "그 조건이었다면 안 샀을 거래"를 지난 기록에서 빼 본 숫자(직원당 거래 20번 이상), 또는 장중 기록(5분 가격)으로 규칙표를 바꿔 다시 돌려 본 숫자(기록 5일 이상 — 사기·팔기 조건 둘 다). 더 많이 좋아지는 한 장만.</li>
+          <li>놓친 기회: 직원이 살펴보고 안 산 종목 중 그날 목표 이익만큼 오른 것. 어떤 이유로 안 샀는지 같이 세요.</li>
           <li>시장조사 수정 카드: 조사 설정 새 버전 (시장 현황판). 개발 필요 카드: 승인하면 다음 06:00 개발 세션이 만들어요.</li>
           <li>하루 최대 3장. 3일 지나면 만료, 거절한 것과 같은 제안은 7일 동안 다시 안 내요. 실제 주문에는 아무 영향이 없어요.</li>
           <li>디지스트(개발 세션용 읽기 전용 요약): {data.digestOn ? '켜짐' : '꺼짐 — Vercel 에 DIGEST_TOKEN(16자 이상)을 넣으면 켜져요'}.</li>

@@ -1,11 +1,25 @@
 // 매일 개선 분석 (05:30 한국 시간 크론 + 화면 [지금 분석]) 과 카드 결정.
-// 읽기: 주식 직원·장부(몇 개) + 지난 14일 모의 체결(많아야 수백 개) + 최근 카드 + 조사 설정. 하루 한 번만 (잠금).
+// 읽기: 주식 직원·장부(몇 개) + 지난 14일 모의 체결(많아야 수백 개) + 장중 하루 기록(많아야 14개) + 최근 카드 + 조사 설정. 하루 한 번만 (잠금).
 // 쓰기: 카드 최대 3장 + 하루 기록 1개 + 잠금 1개.
 
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, where } from 'firebase/firestore';
-import { devProposals, planCards, researchProposals, setPath, strategyProposals, summarize, tripsOf } from '../analyze.mjs';
+import { devProposals, planCards, replayProposals, researchProposals, setPath, strategyProposals, summarize, tripsOf } from '../analyze.mjs';
 import { CARD_OPEN_DAYS, COLLECTIONS, LOOKBACK_DAYS, STRATEGY_LOOKBACK_DAYS, kstDate } from '../protocol.mjs';
-import { cleanSettings, describeRules, getReviewData, getSettingsDoc, httpError, requireDb, saveRules, saveSettings, validateRules } from '../core/server';
+import {
+  MIN_REPLAY_DAYS,
+  cleanSettings,
+  describeRules,
+  getReviewData,
+  getSettingsDoc,
+  httpError,
+  missedReport,
+  replayFidelity,
+  replayRules,
+  requireDb,
+  saveRules,
+  saveSettings,
+  validateRules,
+} from '../core/server';
 
 const DAY = 86400_000;
 const clean = (v) => JSON.parse(JSON.stringify(v ?? null));
@@ -38,16 +52,36 @@ export async function runDaily({ trigger = 'cron' } = {}) {
   const weekTrips = allTrips.filter((t) => t.at >= now - LOOKBACK_DAYS * DAY);
 
   const summaries = review.members.map((m) => summarize(weekTrips.filter((t) => t.memberId === m.id), m));
+  const records = (review.days || []).filter((r) => r?.tk?.length);
+  const tools = { replay: replayRules, validate: validateRules, fidelity: replayFidelity, minDays: MIN_REPLAY_DAYS };
   const proposals = [];
+  const replayInfo = [];
   for (const m of review.members) {
-    for (const p of strategyProposals(allTrips.filter((t) => t.memberId === m.id), m, { days: STRATEGY_LOOKBACK_DAYS })) {
-      const full = withRules(p, m);
-      if (full) proposals.push(full);
+    // 전략 수정: 실제 거래에서 빼 보기(거래 20번 이상) / 장중 기록으로 다시 돌려 보기(기록 5일 이상) 중 더 많이 좋아지는 한 장
+    const mine = [
+      ...strategyProposals(allTrips.filter((t) => t.memberId === m.id), m, { days: STRATEGY_LOOKBACK_DAYS }),
+      ...(m.active ? replayProposals(records, m, tools) : []),
+    ]
+      .map((p) => withRules(p, m))
+      .filter(Boolean)
+      .sort((a, b) => (b.numbers?.gain || 0) - (a.numbers?.gain || 0));
+    if (mine[0]) proposals.push(mine[0]);
+    if (m.rulesOk && records.length) {
+      const base = replayRules(m.rules, records);
+      replayInfo.push({
+        memberId: m.id,
+        days: base.days.length,
+        trades: base.trades,
+        pnl: base.pnl,
+        winRate: base.winRate,
+        fidelity: replayFidelity(m.id, m.rulesVersion, m.rules, records),
+        missed: missedReport(m.id, m.rules, records),
+      });
     }
   }
   proposals.push(...researchProposals(allTrips, settingsDoc.settings, { days: STRATEGY_LOOKBACK_DAYS }));
   const dayStats = review.members.map((m) => m.ledger?.dayStats).filter(Boolean);
-  proposals.push(...devProposals(summaries, dayStats));
+  proposals.push(...devProposals(summaries, dayStats, { replayDays: records.length, minDays: MIN_REPLAY_DAYS }));
 
   const { cards, expire } = planCards(proposals, existing, now);
   for (const id of expire) await setDoc(doc(db, COLLECTIONS.cards, id), { status: 'expired', decidedAt: now }, { merge: true });
@@ -73,9 +107,11 @@ export async function runDaily({ trigger = 'cron' } = {}) {
     trigger,
     tradesWeek: weekTrips.length,
     tradesStrategyWindow: allTrips.length,
+    replayDays: records.map((r) => r.day).sort(),
     members: summaries.map((s) => {
       const m = review.members.find((x) => x.id === s.memberId);
-      return { ...s, returnPct: m?.ledger?.returnPct ?? null, equity: m?.ledger?.equity ?? null };
+      const rp = replayInfo.find((x) => x.memberId === s.memberId) || null;
+      return { ...s, returnPct: m?.ledger?.returnPct ?? null, equity: m?.ledger?.equity ?? null, replay: rp };
     }),
     blockers,
     cards: made,

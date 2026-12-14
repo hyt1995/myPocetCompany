@@ -15,6 +15,7 @@
 //   mpc_stk_commands/*              사이트 → 노트북 명령 (실제 주문은 서명 필수)
 //   mpc_stk_account/live            실제 계좌 (보유·매수 가능 금액) — 노트북이 씀
 //   mpc_stk_status/worker           노트북 연결 신호 (5분마다)
+//   mpc_stk_days/{YYYY-MM-DD}       장중 하루 기록 (5분 가격·후보·분위기·직원별 매수/안 산 이유) — 노트북이 씀, 개선 루프가 다시 돌려 볼 때 읽음 (replay.mjs)
 // 시장조사 결과는 시장 현황판 문서를 읽기만 한다: mpc_mw_latest/stock, mpc_mw_latest/brief
 
 export const COLLECTIONS = {
@@ -25,6 +26,7 @@ export const COLLECTIONS = {
   commands: 'mpc_stk_commands',
   account: 'mpc_stk_account',
   status: 'mpc_stk_status',
+  days: 'mpc_stk_days',
 };
 export const MARKET_DOCS = { col: 'mpc_mw_latest', stock: 'stock', brief: 'brief' };
 

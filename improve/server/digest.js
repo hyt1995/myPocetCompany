@@ -75,6 +75,19 @@ export function digestMarkdown(d) {
       L.push('', `- ${m.name} 손실 원인: ${m.causes.map((c) => `${c.label} ${c.count}번(${won(c.pnl)})`).join(' · ')}`);
       if (m.worst) L.push(`  - 가장 큰 손실: ${m.worst.name} ${won(m.worst.pnl)} (${m.worst.pnlPct}%, ${m.worst.reason})`);
     }
+    const rp = r.members.filter((m) => m.replay);
+    L.push('', `### 장중 기록으로 다시 돌려 보기·놓친 기회 (기록 ${r.replayDays?.length || 0}일${r.replayDays?.length ? `: ${r.replayDays[0]}~${r.replayDays.at(-1)}` : ''})`);
+    if (!rp.length) L.push('- 아직 장중 기록이 없어요 (노트북 mpc-stock 업데이트 뒤 장 운영일부터 쌓임).');
+    for (const m of rp) {
+      const x = m.replay;
+      const f = x.fidelity ? ` · 실제와 산 종목 ${x.fidelity.pct}% 일치(${x.fidelity.days}일)` : '';
+      L.push(`- ${m.name}: 지금 규칙표로 다시 돌리면 거래 ${x.trades}번 ${won(x.pnl)} (승률 ${x.winRate ?? '-'}%)${f}`);
+      const ms = x.missed;
+      if (ms?.looked) {
+        L.push(`  - 놓친 기회: 살펴보고 안 산 ${ms.looked}개 중 +${ms.target}% 이상 오른 것 ${ms.missed}개${ms.byReason.length ? ` — 이유: ${ms.byReason.map((b) => `${b.reason} ${b.missed}/${b.looked}`).join(' · ')}` : ''}`);
+        for (const t of ms.top.slice(0, 3)) L.push(`    - ${t.day} ${t.name}(${t.symbol}) 최고 +${t.maxUpPct}% · 마감 ${pct(t.closePct)} · ${t.reason}`);
+      }
+    }
     if (r.blockers?.length) {
       L.push('', '### 마지막 장 운영일에 못 산·안 산 이유 (판단 횟수)');
       for (const b of r.blockers) {

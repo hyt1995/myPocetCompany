@@ -12,6 +12,7 @@ import {
   WORKER_ONLINE_MS,
   checkLiveOrder,
   describeRules,
+  kst,
   validateRules,
 } from '../protocol.mjs';
 import { sign, signingSecret } from '../signing.mjs';
@@ -182,13 +183,15 @@ export async function getWorkerStatus() {
   return { online: Boolean(s.lastSeenAt && Date.now() - s.lastSeenAt < WORKER_ONLINE_MS), lastSeenAt: s.lastSeenAt || null, lastTick: s.lastTick || null, session: s.session || null, errors: (s.errors || []).slice(0, 8) };
 }
 
-// 직원 + 장부 + 지난 sinceMs 이후 모의 체결. 하루 한 번 개선 분석 때만 읽는다 (문서 수십~수백 개).
+// 직원 + 장부 + 지난 sinceMs 이후 모의 체결 + 장중 하루 기록. 하루 한 번 개선 분석 때만 읽는다 (문서 수십~수백 개).
 export async function getReviewData(sinceMs) {
   const db = requireDb();
-  const [members, ledgers, tradesSnap] = await Promise.all([
+  const [members, ledgers, tradesSnap, daysSnap] = await Promise.all([
     all(COLLECTIONS.members),
     all(COLLECTIONS.ledger),
     getDocs(query(collection(db, COLLECTIONS.trades), where('at', '>=', sinceMs), orderBy('at', 'desc'), limit(1000))),
+    // 장중 하루 기록 (다시 돌려 보기·놓친 기회). 하루 1개 문서라 14일이면 많아야 14개
+    getDocs(query(collection(db, COLLECTIONS.days), where('day', '>=', kst(sinceMs).date), orderBy('day', 'desc'), limit(20))),
   ]);
   const L = new Map(ledgers.map((l) => [l.id, l]));
   return {
@@ -206,5 +209,6 @@ export async function getReviewData(sinceMs) {
       };
     }),
     trades: tradesSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => t.mode === 'paper'),
+    days: daysSnap.docs.map((d) => d.data()),
   };
 }

@@ -34,7 +34,7 @@
 - 코인 매매 프로그램 `worker/` (바이낸스 현물, 규칙표 전략, 모의/실전, 확인 카드, 직원별 스케줄)
 - 전략 실행 가능 판단 (`lib/capabilities.js` = `worker/src/capabilities.js`)
 - 노트북 관리 `ops/` (업데이트·재시작 버튼)
-- 국내 주식 매매 `stocktrade/` (main 머지됨), 매일 개선 루프 `improve/` (주식, 2026-12-14 브랜치 feat/trading-improve-stock)
+- 국내 주식 매매 `stocktrade/` (main 머지됨), 매일 개선 루프 `improve/` (주식, 2026-12-14~15 브랜치 feat/trading-improve-stock, 장중 기록·다시 돌려 보기 포함)
 - **시장 현황판 `marketwatch/` (2026-12-13, main 머지됨)**: 노트북 수집기 `mpc-market` + `/market` 화면 + AI 분석(퍼플렉시티+Sonnet) 하루 3번.
   결과: `mpc_mw_latest/coin` (mood.score, candidates[].pair, movers), `mpc_mw_latest/stock` (mood, candidates[].symbol 6자리, dart),
   `mpc_mw_latest/brief` (coin.watch/avoid[].symbol 'SOL/USDT', stock.watch/avoid[].symbol, themes). 기록은 `mpc_mw_snapshots`.
@@ -50,8 +50,10 @@
 - (1차 완료, 2026-12-14 브랜치 feat/trading-improve-stock) `improve/` 모듈 (`mpc_imp_`, `/improve`, 05:30 크론, 디지스트) — 구조는 `improve/README.md`.
   손실 원인 분류, 제안 카드 3종(전략 수정 = 주식 규칙표 새 버전 / 시장조사 수정 = 조사 설정 새 버전 / 개발 필요), 버튼 위·설명 아래, 사장님 승인.
   체결 entryContext 에 등락률·AI 지켜볼 종목·후보 순위·종목 출처, 장부에 하루 못 산 이유(dayStats) 추가.
-- 남은 일 (2차): 첫 주 실제 거래로 기준값(분위기 50, 자료 60분, 추격 1/3, 30분 손절) 맞추기 · 놓친 기회(안 산 후보가 오른 것) 분석 ·
-  AI 가 카드 설명만 다듬기(선택, Haiku) · 코인 직원 붙이기(단계 1 뒤).
+- (2차 완료, 2026-12-15 같은 브랜치) 장중 하루 기록 `mpc_stk_days` + 다시 돌려 보기 `stocktrade/replay.mjs` + 놓친 기회.
+  기록이 5일 모이면 사기·팔기 조건 양쪽을 같은 엔진으로 다시 돌려 본 숫자로 카드가 나온다 (단계 4 백테스트의 주식판).
+- 남은 일 (3차): 첫 주 기록으로 손실 원인 기준값(분위기 50, 자료 60분, 추격 1/3, 30분 손절)을 다시 돌려 보기 숫자로 맞추기 ·
+  두 칸 동시에 바꾸기(지금은 한 칸) · 기간 나눠 확인(앞 절반으로 고르고 뒤 절반으로 검증, 우연 걸러내기) · AI 가 카드 설명만 다듬기(선택, Haiku) · 코인 직원 붙이기(단계 1 뒤).
 - **디지스트 주소**: 사장님이 Vercel 에 `DIGEST_TOKEN` 을 넣은 뒤 예약 작업 설명에 `https://<사이트>/api/improve/digest?token=<값>` 을 적어 준다.
   주소가 있으면 세션은 WebFetch 로 먼저 읽고 "1. 승인된 개발 필요 카드" → "2. 반복 원인" → "4. 노트북 오류" → "5. research_gaps" 순으로 처리한다.
   개발 카드를 만들면 로그에 카드 key 를 적는다 (사장님이 머지 후 /improve 에서 [완료 처리]).

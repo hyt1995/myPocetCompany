@@ -5,6 +5,8 @@
 //   summarize()        직원별 성과·반복 손실 원인
 //   strategyProposals() "그 조건이었다면 안 샀을 거래"를 지난 기록에서 빼 보는 계산 → 규칙표 한 칸 바꾸기 제안
 //   researchProposals() 뉴스를 안 찾아본 후보에서 손실이 몰리면 → 조사 설정 바꾸기 제안
+//   replayProposals()  장중 하루 기록(stocktrade mpc_stk_days)으로 규칙표를 바꿔 '다시 돌려 본' 숫자 → 사기·팔기 조건 한 칸 바꾸기 제안
+//                      (다시 돌리는 함수는 run.js 가 stocktrade 공개 입구에서 받아 넘겨 준다 — 이 파일은 다른 모듈을 가져오지 않는다)
 //   devProposals()     규칙표로는 못 고치는 반복 문제 → 개발 필요 제안
 //   planCards()        위 제안을 중복·거절 기록과 비교해 오늘 낼 카드 (최대 3장)
 
@@ -256,6 +258,92 @@ export function strategyProposals(trips, member, { minTrades = MIN_TRADES_FOR_ST
   ];
 }
 
+// ---------------------------------------------------------------- 다시 돌려 보기 제안 (장중 하루 기록)
+
+const half = (x) => Math.round(x * 2) / 2;
+const uniq = (xs) => [...new Set(xs.map((x) => JSON.stringify(x)))].map((x) => JSON.parse(x));
+// 사기 조건은 양쪽(좁히기·넓히기), 팔 조건(목표·손절·트레일링)도 바꿔 본다 — 놓친 기회는 넓히는 쪽에서 잡힌다
+const REPLAY_TWEAKS = [
+  {
+    path: 'filters.stockMoodMin',
+    label: '주식 분위기 점수 최소',
+    tries: (c) => (c == null ? [45, 50, 55] : [c - 10, c - 5, c + 5, c + 10].filter((t) => t >= 0 && t <= 100)),
+    show: (v) => (v == null ? '안 봄' : `${v}점`),
+  },
+  { path: 'filters.minChangePct', label: '등락률 최소', tries: (c, r) => [c - 2, c - 1, c + 1, c + 2].filter((t) => t >= -30 && t < r.filters.maxChangePct), show: (v) => `${v}%` },
+  { path: 'filters.maxChangePct', label: '등락률 최대', tries: (c, r) => [c - 5, c - 2, c + 2, c + 5].filter((t) => t <= 30 && t > r.filters.minChangePct), show: (v) => `${v}%` },
+  {
+    path: 'entry.windowEnd',
+    label: '새로 사기 끝 시각',
+    tries: (c, r) => [-60, 60].map((d) => toMin(c) + d).filter((t) => t >= toMin(r.entry.windowStart) + 30 && t <= 15 * 60 + 10).map(hhmm),
+    show: (v) => v,
+  },
+  { path: 'entry.maxNewPerDay', label: '하루 새로 사는 최대 횟수', tries: (c) => [c - 1, c + 1].filter((t) => t >= 1 && t <= 20), show: (v) => `${v}번` },
+  { path: 'exit.takeProfitPct', label: '목표 이익', tries: (c) => [0.75, 1.25, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 50 && t !== c), show: (v) => `${v}%` },
+  { path: 'exit.stopLossPct', label: '손절', tries: (c) => [0.75, 1.25, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 30 && t !== c), show: (v) => `${v}%` },
+  {
+    path: 'exit.trailingStopPct',
+    label: '최고가 대비 하락 정리',
+    tries: (c) => (c > 0 ? [0, c - 1, c + 1] : [1.5, 3]).filter((t) => t >= 0 && t <= 30),
+    show: (v) => (v ? `${v}%` : '안 씀'),
+  },
+];
+export const REPLAY_MIN_GAIN = 20_000; // 이보다 적게 좋아지면 카드를 내지 않는다 (우연)
+
+// records: 장중 하루 기록들, tools: { replay(rules, records), validate(rules) → {ok, rules}, fidelity?(memberId, version, rules, records), minDays }
+export function replayProposals(records, member, tools) {
+  const { replay, validate, fidelity, minDays = 5 } = tools || {};
+  const recs = (records || []).filter((r) => r?.tk?.length);
+  if (!replay || !validate || !member.rulesOk || recs.length < minDays) return [];
+  const r0 = member.rules;
+  const base = replay(r0, recs);
+  const daysList = base.days;
+  let best = null;
+  for (const tw of REPLAY_TWEAKS) {
+    const cur = getPath(r0, tw.path);
+    for (const t of uniq(tw.tries(cur, r0))) {
+      const v = validate(setPath(r0, tw.path, t));
+      if (!v.ok) continue;
+      const r = replay(v.rules, recs);
+      const gain = r.pnl - base.pnl;
+      let better = 0;
+      let worse = 0;
+      for (const d of daysList) {
+        const diff = (r.dayPnl[d] || 0) - (base.dayPnl[d] || 0);
+        if (diff > 0) better += 1;
+        else if (diff < 0) worse += 1;
+      }
+      if (gain < REPLAY_MIN_GAIN || better < 2 || better <= worse) continue;
+      if (r.trades < Math.max(3, base.trades * 0.4)) continue; // 거래를 거의 없애서 좋아지는 건 안 낸다
+      if (!best || gain > best.gain) best = { tw, cur, t, r, gain, better, worse };
+    }
+  }
+  if (!best) return [];
+  const { tw, cur, t, r, gain, better, worse } = best;
+  const fid = fidelity ? fidelity(member.id, member.rulesVersion, r0, recs) : null;
+  const n = daysList.length;
+  return [
+    {
+      kind: 'strategy',
+      key: `strategy:${member.id}:${tw.path}`,
+      value: t,
+      memberId: member.id,
+      memberName: member.name,
+      baseVersion: member.rulesVersion,
+      title: `${member.name}: ${tw.label} ${tw.show(cur)} → ${tw.show(t)}`,
+      problem: `장중 기록이 있는 ${n}일을 지금 규칙표로 다시 돌려 보면 거래 ${base.trades}번, ${won(base.pnl)} (승률 ${base.winRate ?? '-'}%). ${tw.label}만 ${tw.show(t)} 로 바꾸면 거래 ${r.trades}번, ${won(r.pnl)} (승률 ${r.winRate ?? '-'}%).`,
+      change: [{ path: tw.path, label: tw.label, from: tw.show(cur), to: tw.show(t) }],
+      patch: [{ path: tw.path, value: t }],
+      effect: [
+        `다시 돌려 보기: 손익 ${won(gain)} · ${n}일 중 좋아진 날 ${better}일, 나빠진 날 ${worse}일.`,
+        fid ? `다시 돌려 보기가 실제 모의매매와 맞은 정도: 산 종목 ${fid.pct}% 일치 (같은 버전이던 ${fid.days}일).` : '실제 모의매매와 맞춰 볼 같은 버전 기록이 아직 없어요.',
+        '5분 간격 가격으로 계산해서 그 사이 움직임은 몰라요. 짧은 기간에 맞춘 숫자라 앞으로도 같다는 보장은 없어요. 모의매매에만 적용돼요.',
+      ],
+      numbers: { gain, days: n, better, worse, base: { trades: base.trades, pnl: base.pnl, winRate: base.winRate }, after: { trades: r.trades, pnl: r.pnl, winRate: r.winRate }, fidelity: fid, source: 'replay' },
+    },
+  ];
+}
+
 // ---------------------------------------------------------------- 시장조사 수정 제안
 
 // 시장 현황판은 후보 위에서부터 stock.moverNews 개만 뉴스를 찾아본다. 그보다 아래 순위 후보를 사서 잃는 일이 몰리면 늘리자고 한다.
@@ -291,7 +379,8 @@ export function researchProposals(trips, settings, { days = 14 } = {}) {
 
 const QUOTE_GAP = /전일 종가를 몰라|현재가 없음/;
 
-export function devProposals(summaries, dayStatsList = []) {
+// opts.replayDays: 장중 기록이 있는 날 수. 다시 돌려 보기가 되면(≥ minDays) 팔 조건도 계산할 수 있어 '팔 조건 비교' 개발 카드는 내지 않는다.
+export function devProposals(summaries, dayStatsList = [], { replayDays = 0, minDays = 5 } = {}) {
   const out = [];
   const repeatedIn = (key) => summaries.filter((s) => s.repeated.includes(key));
   const causeTotal = (key) => summaries.reduce((a, s) => {
@@ -327,14 +416,14 @@ export function devProposals(summaries, dayStatsList = []) {
   const exits = ['time_exit', 'stop', 'trailing'].map(causeTotal);
   const exitCount = exits.reduce((s, c) => s + c.count, 0);
   const losses = summaries.reduce((s, x) => s + x.losses, 0);
-  if (exitCount >= 6 && losses && exitCount / losses >= 0.6) {
+  if (exitCount >= 6 && losses && exitCount / losses >= 0.6 && replayDays < minDays) {
     out.push({
       kind: 'dev',
       key: 'dev:exit-backtest',
       title: '개발: 팔 조건 비교 (분봉 기록 + 백테스트)',
-      problem: `손실 ${losses}번 중 ${exitCount}번이 팔 조건(손절·시간 정리·최고가 대비)에서 났어요. 목표·손절·보유일을 바꾸면 어떻게 될지는 지금 계산할 수 없어요 (산 뒤 가격 흐름을 저장하지 않음).`,
-      change: [{ label: '만들 것', to: '보유 종목의 5분 가격 기록 저장 → 팔 조건을 바꿔 다시 계산 (TRADING_PLAN 단계 4 를 주식 먼저)' }],
-      effect: ['승인하면 다음 06:00 개발 세션이 만들어요. 그 뒤에는 팔 조건 제안 카드도 숫자와 함께 나와요.'],
+      problem: `손실 ${losses}번 중 ${exitCount}번이 팔 조건(손절·시간 정리·최고가 대비)에서 났어요. 목표·손절·보유일을 바꾸면 어떻게 될지는 아직 계산할 수 없어요 (장중 기록이 ${replayDays}일뿐, ${minDays}일 필요).`,
+      change: [{ label: '만들 것', to: '장중 하루 기록(5분 가격)은 이미 쌓는 중 — 기록이 5일 모이면 팔 조건 카드가 자동으로 나와요. 그 전에 더 필요한 것(분봉 해상도 등)' }],
+      effect: ['장중 기록이 5일 모이면 이 카드 대신 팔 조건(목표·손절·트레일링) 바꾸기 카드가 숫자와 함께 나와요.'],
       numbers: { exitCount, losses },
     });
   }

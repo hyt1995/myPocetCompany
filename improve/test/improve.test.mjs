@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { counterfactual, devProposals, lossCauses, planCards, researchProposals, roundTrip, setPath, strategyProposals, summarize, tripsOf } from '../analyze.mjs';
+import { counterfactual, devProposals, lossCauses, planCards, replayProposals, researchProposals, roundTrip, setPath, strategyProposals, summarize, tripsOf } from '../analyze.mjs';
 import { CARD_OPEN_DAYS } from '../protocol.mjs';
 
 // 주식 규칙표 = stocktrade 기본 직원 '테마 대장주 단타' (모듈 경계 때문에 복사. 새 규칙표 검사는 실제 코드 run.js 가 stocktrade 공개 입구로 한다)
@@ -184,4 +184,52 @@ test('카드 고르기: 하루 3장, 열린 카드·거절한 같은 제안·승
   const second = planCards(proposals, existing, NOW);
   assert.deepEqual(second.cards.map((c) => c.key), ['s:a', 'd2']);
   assert.deepEqual(second.expire, ['x4']);
+});
+
+// 다시 돌려 보기는 stocktrade/replay.mjs 가 한다 (모듈 경계 때문에 여기서는 가짜 함수로 규칙만 확인. 진짜 계산 테스트는 stocktrade/test/replay.test.mjs)
+const DAYS5 = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'];
+const recs = (n = 5) => DAYS5.slice(0, n).map((day) => ({ day, tk: [0, 1, 2] }));
+// 목표 이익 6% 면 3일 좋아지고 1일 나빠짐, 손절 3.5% 면 전부 조금 좋아지지만 합이 작음
+function fakeReplay(rules, records) {
+  const tp = rules.exit.takeProfitPct;
+  const sl = rules.exit.stopLossPct;
+  const dayPnl = {};
+  records.forEach((r, k) => {
+    let p = -10_000;
+    if (tp === 6) p += [30_000, 30_000, 30_000, -20_000, 0][k];
+    if (sl === 3.5) p += 1_000;
+    if (rules.filters.stockMoodMin === 55) p += 200_000; // 많이 좋아지지만 거래가 거의 없어짐
+    dayPnl[r.day] = p;
+  });
+  const trades = rules.filters.stockMoodMin === 55 ? 1 : 10;
+  const pnl = Object.values(dayPnl).reduce((a, b) => a + b, 0);
+  return { days: records.map((r) => r.day), dayPnl, trades, pnl, winRate: 50 };
+}
+const okValidate = (r) => ({ ok: true, rules: r });
+
+test('다시 돌려 보기 제안: 기록 5일 이상, 가장 많이 좋아지는 한 칸 (팔 조건 포함), 거래를 거의 없애는 조건은 제외', () => {
+  const m = member();
+  const tools = { replay: fakeReplay, validate: okValidate, fidelity: () => ({ pct: 90, days: 3 }), minDays: 5 };
+  assert.deepEqual(replayProposals(recs(4), m, tools), [], '기록 4일이면 안 냄');
+  assert.deepEqual(replayProposals(recs(5), { ...m, rulesOk: false }, tools), []);
+  const [p] = replayProposals(recs(5), m, tools);
+  assert.equal(p.kind, 'strategy');
+  assert.equal(p.key, 'strategy:stk-theme-leader:exit.takeProfitPct');
+  assert.equal(p.value, 6);
+  assert.deepEqual(p.patch, [{ path: 'exit.takeProfitPct', value: 6 }]);
+  assert.equal(p.numbers.gain, 70_000);
+  assert.equal(p.numbers.better, 3);
+  assert.equal(p.numbers.worse, 1);
+  assert.equal(p.numbers.source, 'replay');
+  assert.match(p.effect.join(' '), /90% 일치/);
+  assert.match(p.title, /목표 이익 4% → 6%/);
+  // 규칙표 검사를 통과 못 하는 값은 건너뛴다
+  const noSix = { ...tools, validate: (r) => ({ ok: r.exit.takeProfitPct !== 6, rules: r }) };
+  assert.deepEqual(replayProposals(recs(5), m, noSix), [], '손절 3.5% 는 합이 2만 원 미만이라 안 냄');
+});
+
+test('개발 필요 제안: 장중 기록이 5일 모이면 팔 조건 비교 개발 카드는 안 낸다 (다시 돌려 보기로 계산)', () => {
+  const s = [{ name: 'A', losses: 8, repeated: [], causes: [{ key: 'stop', count: 4, pnl: -40000 }, { key: 'time_exit', count: 3, pnl: -9000 }] }];
+  assert.ok(devProposals(s, [], { replayDays: 2 }).some((p) => p.key === 'dev:exit-backtest'));
+  assert.ok(!devProposals(s, [], { replayDays: 5 }).some((p) => p.key === 'dev:exit-backtest'));
 });
