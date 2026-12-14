@@ -6,6 +6,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   getFirestore,
   onSnapshot,
@@ -42,6 +43,12 @@ export const posId = (memberId, symbol) => `${memberId}_${symbol}`;
 export const saveLedger = (memberId, ledger) => setDoc(doc(db, COLLECTIONS.ledger, memberId), clean({ ...ledger, memberId, updatedAt: Date.now() }));
 export const savePosition = (memberId, p) => setDoc(doc(db, COLLECTIONS.positions, posId(memberId, p.symbol)), clean({ ...p, memberId, updatedAt: Date.now() }));
 export const removePosition = (memberId, symbol) => deleteDoc(doc(db, COLLECTIONS.positions, posId(memberId, symbol)));
+// 장중 하루 기록 (판단마다 덮어씀, 쓰기 1번/5분). 다시 켤 때 오늘 것을 한 번 읽어 이어서 쓴다.
+export const saveDay = (rec) => setDoc(doc(db, COLLECTIONS.days, rec.day), clean({ ...rec, updatedAt: Date.now() }));
+export async function loadDay(date) {
+  const s = await getDoc(doc(db, COLLECTIONS.days, date));
+  return s.exists() ? s.data() : null;
+}
 export const addTrade = (t) => addDoc(collection(db, COLLECTIONS.trades), clean(t));
 export const saveAccount = (data) => setDoc(doc(db, COLLECTIONS.account, 'live'), clean({ ...data, at: Date.now() }));
 export const saveStatus = (fields) =>

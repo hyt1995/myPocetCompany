@@ -90,7 +90,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - AI 비용: `mpc_ai_calls` (호출 기록), `mpc_ai_budget/{YYYY-MM-DD}` (하루 합계, 킬 스위치) — `lib/claude.js` 만 쓴다
 - 노트북 관리: `mpc_ops_commands` (버튼 명령·결과), `mpc_ops_status/agent` (관리 프로그램 연결 신호) — `ops/` 모듈만 쓴다
 - 시장조사 프로그램: `mpc_rsh_runs` (조사 1번 = 문서 1개: 키워드·결과 rows·진행 cursor) — `research/` 모듈만 쓴다
-- 국내 주식 매매: `mpc_stk_members` (+ `versions/v*`), `mpc_stk_ledger`, `mpc_stk_positions`, `mpc_stk_trades`, `mpc_stk_commands`, `mpc_stk_account/live`, `mpc_stk_status/worker` — `stocktrade/` 모듈만 쓴다
+- 국내 주식 매매: `mpc_stk_members` (+ `versions/v*`), `mpc_stk_ledger`, `mpc_stk_positions`, `mpc_stk_trades`, `mpc_stk_commands`, `mpc_stk_account/live`, `mpc_stk_status/worker`, `mpc_stk_days/{날짜}` (장중 하루 기록: 5분 가격·후보·분위기·직원별 매수/안 산 이유 → 다시 돌려 보기 `stocktrade/replay.mjs`) — `stocktrade/` 모듈만 쓴다
 - 시장 현황판: `mpc_mw_latest/{coin|stock|brief}`, `mpc_mw_snapshots`, `mpc_mw_briefs`, `mpc_mw_status/{collector|request}`, `mpc_mw_settings/{current|v*}` — `marketwatch/` 모듈만 쓴다 (매매 프로그램은 읽기만)
 - 매일 개선 루프: `mpc_imp_cards` (제안 카드), `mpc_imp_runs/{날짜}` (하루 분석 요약), `mpc_imp_status/run` (잠금) — `improve/` 모듈만 쓴다.
   주식·현황판 자료는 각 모듈의 공개 입구(`stocktrade/index.js`, `marketwatch/index.js`)로만 읽고 바꾼다

@@ -9,6 +9,7 @@
 import { resolve } from 'node:path';
 import { COMMAND_TTL_MS, TICK_MINUTES, checkLiveOrder, kst, validateRules } from '../../protocol.mjs';
 import { applyBuy, applySell, decideTick, entryContext, equityOf, marketContext, newLedger, resolveUniverse, tallyDay } from '../../engine.mjs';
+import { newDayRecord, recordTick, trackedSymbols } from '../../replay.mjs';
 import { verify } from '../../signing.mjs';
 import { checkConfig, config } from './config.js';
 import {
@@ -16,12 +17,14 @@ import {
   claimCommand,
   finishCommand,
   initDb,
+  loadDay,
   loadState,
   onMarket,
   onMembers,
   onPendingCommands,
   removePosition,
   saveAccount,
+  saveDay,
   saveLedger,
   savePosition,
   saveStatus,
@@ -39,6 +42,7 @@ let session = { date: null, open: null };
 let ticking = false;
 let baseCache = { date: null, map: new Map() };
 let lastTick = null;
+let dayRec = null; // 오늘 장중 기록 (mpc_stk_days/{날짜}) — 개선 루프가 '다시 돌려 보기'·'놓친 기회'에 쓴다
 const recentErrors = [];
 
 function noteError(where, err) {
@@ -69,6 +73,17 @@ async function sessionToday(nowMs) {
   return session;
 }
 
+// 오늘 기록: 재시작해도 이어서 쓰게 하루 한 번 읽는다 (읽기 1번/일)
+async function openDay(date) {
+  try {
+    const saved = await loadDay(date);
+    if (saved?.day === date && Array.isArray(saved.tk)) return { ...newDayRecord(date), ...saved };
+  } catch (err) {
+    noteError('하루 기록 읽기', err);
+  }
+  return newDayRecord(date);
+}
+
 async function runTick(why = 'timer') {
   if (ticking) return;
   ticking = true;
@@ -80,12 +95,26 @@ async function runTick(why = 'timer') {
     if (t.minutes < 9 * 60 + 5 || t.minutes > 15 * 60 + 15) return;
 
     const list = [...members.values()].filter((m) => m.rulesOk);
+    if (dayRec?.day !== t.date) dayRec = await openDay(t.date);
     const want = new Set();
+    const names = new Map();
+    const universes = new Map();
     for (const m of list) {
       for (const p of positions.get(m.id) || []) want.add(p.symbol);
-      if (m.active) for (const u of resolveUniverse(m.rules, market, nowMs)) want.add(u.symbol);
+      if (!m.active) continue;
+      const u = resolveUniverse(m.rules, market, nowMs);
+      universes.set(m.id, u);
+      for (const x of u) {
+        want.add(x.symbol);
+        names.set(x.symbol, x.name);
+      }
     }
-    if (!want.size) {
+    // 하루 기록용: 후보 위 10개·AI 지켜볼 종목·오늘 이미 기록 중인 종목도 같이 묻는다 (토스 현재가 한 번에, 판단에는 영향 없음)
+    const decisionWant = want.size;
+    const decisionSet = new Set(want);
+    for (const s of trackedSymbols(dayRec, market, nowMs)) want.add(s);
+    for (const c of market.stock?.candidates || []) if (c?.symbol && !names.has(c.symbol)) names.set(c.symbol, c.name);
+    if (!decisionWant) {
       lastTick = { at: nowMs, why, note: '살펴볼 종목이 없어요 (시장 현황판 후보가 비었거나 켜진 직원이 없음)' };
       return;
     }
@@ -93,7 +122,7 @@ async function runTick(why = 'timer') {
     // 전일 종가가 없는 종목은 일봉에서 (하루 한 번만 묻고 기억)
     if (baseCache.date !== t.date) baseCache = { date: t.date, map: new Map() };
     for (const [sym, q] of quotes) {
-      if (q.base) continue;
+      if (q.base || !decisionSet.has(sym)) continue; // 기록만 하는 종목은 일봉을 따로 묻지 않는다
       if (!baseCache.map.has(sym)) {
         try {
           baseCache.map.set(sym, await toss.prevClose(sym, t.date));
@@ -107,6 +136,7 @@ async function runTick(why = 'timer') {
     const ctx = marketContext(market, nowMs);
     let buys = 0;
     let sells = 0;
+    const recorded = [];
 
     for (const m of list) {
       let ledger = ledgers.get(m.id) || newLedger(m.paperCash);
@@ -114,6 +144,7 @@ async function runTick(why = 'timer') {
       if (!m.active && !held.length) continue;
       const d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs });
       if (!m.active) d.buys = [];
+      if (m.active) recorded.push({ id: m.id, v: m.rulesVersion || 1, rules: m.rules, universe: universes.get(m.id) || [], decision: d });
 
       for (const s of d.sells) {
         const pos = held.find((p) => p.symbol === s.symbol);
@@ -146,6 +177,12 @@ async function runTick(why = 'timer') {
       ledgers.set(m.id, ledger);
       positions.set(m.id, held);
       await saveLedger(m.id, ledger);
+    }
+    try {
+      recordTick(dayRec, { nowMs, market, quotes, names, members: recorded });
+      await saveDay(dayRec);
+    } catch (err) {
+      noteError('하루 기록 저장', err);
     }
     lastTick = { at: nowMs, why, symbols: want.size, quotes: quotes.size, buys, sells };
   } catch (err) {
