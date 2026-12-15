@@ -26,7 +26,9 @@ export async function analyzeMarket({ trigger = 'button' } = {}) {
     model: MODELS.smart,
     system: ANALYSIS_SYSTEM,
     messages: [{ role: 'user', content: `아래 재료로 오늘 시장을 분석해 JSON 으로 답해.\n\n${text}` }],
-    maxTokens: 8000,
+    maxTokens: 16000,
+    // 숫자는 프로그램이 이미 계산했고 AI 는 해석만 → 앞쪽 '생각'을 끈다. 켜 두면 생각이 토큰 한도를 다 써서 JSON 이 잘렸다 (12/15~16).
+    thinking: { type: 'between_tools' },
   });
   const brief = parseBrief(ai.reply, { coin, stock, sources });
   if (!brief) {
