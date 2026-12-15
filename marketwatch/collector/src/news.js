@@ -42,7 +42,9 @@ async function search(query, display) {
 }
 
 async function readBody(item) {
-  const url = [item.link, item.originalLink].find((u) => /^https:\/\/n\.news\.naver\.com\//.test(u || ''));
+  // 네이버 뉴스 주소가 있으면 그것(모양이 일정), 없으면 언론사 원문 주소 (무료 프록시 결과는 대부분 원문 주소만 준다)
+  const links = [item.link, item.originalLink].filter((u) => /^https:\/\//.test(u || ''));
+  const url = links.find((u) => /^https:\/\/n\.news\.naver\.com\//.test(u)) || links[0];
   if (!url) return null;
   const html = await getText(url, { timeoutMs: 10000 });
   const text = extractArticleText(html, 1500);

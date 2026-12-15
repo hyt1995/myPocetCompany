@@ -106,7 +106,8 @@ export const ANALYSIS_SYSTEM = `너는 '내 손안의 회사' 시장조사팀의
 - 매수 추천이나 목표가를 말하지 않는다. '무엇을 왜 지켜볼지, 무엇이 위험한지'를 쓴다.
 - 이미 많이 오른 종목은 추격 위험을 같이 적는다. 유의사항(투자주의 등)이 있으면 avoid 쪽에 둔다.
 - research_gaps 에는 이번 분석에서 자료가 부족했던 점과, 조사 설정(검색어 등)을 어떻게 바꾸면 좋을지 적는다.
-- 한국어, 짧고 분명하게. 반드시 아래 JSON 하나만 출력한다 (코드블록 없이).
+- 한국어, 짧고 분명하게. why·risk 는 각 1~2문장. 개수: themes 최대 4, 테마마다 followers 최대 3, 주식 watch·avoid 각 최대 5, 코인 watch·avoid 각 최대 4, risks·research_gaps 각 최대 4.
+- 반드시 아래 JSON 하나만 출력한다 (코드블록 없이).
 {"headline":"한 줄",
  "coin":{"view":"2~4문장","watch":[{"symbol":"","why":"","risk":"","refs":[]}],"avoid":[{"symbol":"","why":"","refs":[]}]},
  "stock":{"view":"2~4문장","themes":[{"name":"","why":"","leader":{"symbol":"","name":""},"followers":[{"symbol":"","name":""}],"refs":[]}],
@@ -114,16 +115,37 @@ export const ANALYSIS_SYSTEM = `너는 '내 손안의 회사' 시장조사팀의
  "risks":["오늘 조심할 것"],
  "research_gaps":["부족했던 자료와 바꿀 설정"]}`;
 
-function firstJson(text) {
-  const s = String(text || '');
+// AI 답에서 JSON 하나를 꺼낸다. 코드블록(```json)이 붙어도, JSON 뒤에 글이 더 있어도 읽는다.
+export function firstJson(text) {
+  const s = String(text || '').replace(/```(?:json)?/gi, '');
   const start = s.indexOf('{');
-  const end = s.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try {
-    return JSON.parse(s.slice(start, end + 1));
-  } catch {
-    return null;
+  if (start < 0) return null;
+  // 따옴표 안을 건너뛰며 괄호 짝이 맞는 곳까지
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        try {
+          return JSON.parse(s.slice(start, i + 1));
+        } catch {
+          return null;
+        }
+      }
+    }
   }
+  return null; // 괄호가 안 닫힘 = 답이 중간에 잘림
 }
 
 const str = (x, n = 400) => String(x ?? '').trim().slice(0, n);

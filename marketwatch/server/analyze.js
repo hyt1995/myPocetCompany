@@ -26,10 +26,19 @@ export async function analyzeMarket({ trigger = 'button' } = {}) {
     model: MODELS.smart,
     system: ANALYSIS_SYSTEM,
     messages: [{ role: 'user', content: `아래 재료로 오늘 시장을 분석해 JSON 으로 답해.\n\n${text}` }],
-    maxTokens: 3500,
+    maxTokens: 8000,
   });
   const brief = parseBrief(ai.reply, { coin, stock, sources });
-  if (!brief) throw httpError(502, 'AI 분석 결과를 읽지 못했어요. 다시 눌러 주세요.');
+  if (!brief) {
+    const cut = ai.stopReason === 'max_tokens';
+    console.error('[market] AI 분석 읽기 실패', { stopReason: ai.stopReason, length: String(ai.reply || '').length, head: String(ai.reply || '').slice(0, 200) });
+    throw httpError(
+      502,
+      cut
+        ? 'AI 분석 답이 너무 길어 중간에 잘렸어요 (글자 수 한도). 개발 담당에게 알려 주세요.'
+        : `AI 분석 결과를 읽지 못했어요 (JSON 형식 아님, 끝난 이유: ${ai.stopReason || '모름'}). 다시 눌러 주세요.`,
+    );
+  }
 
   const now = Date.now();
   const { date, hour, minute } = kstParts(now);
