@@ -5,11 +5,12 @@
 // 이 기록이 있으면 규칙표를 바꿔서 "그 규칙이었다면" 을 같은 엔진(decideTick·applyBuy·applySell)으로 다시 돌려 볼 수 있다.
 //   → 개선 루프(improve/)가 사기 조건뿐 아니라 팔 조건(목표·손절·트레일링)도 숫자로 비교하고, 안 산 후보가 오른 '놓친 기회'를 센다.
 //
-// 한계 (카드·화면에 그대로 적는다): 5분 간격 가격이라 그 사이 움직임은 모른다. 모의 현금 한도는 무시한다.
+// 한계 (카드·화면에 그대로 적는다): 5분 간격 가격이라 그 사이 움직임은 모른다 (실제 노트북은 2026-12-16 저녁 브랜치부터 보유 종목을 1분마다 확인 →
+// 실제 손절이 다시 돌려 본 것보다 덜 미끄러질 수 있다). 모의 현금 한도는 무시한다 (손실 차단기 % 는 capital 기준).
 // 기록이 빠진 판단(노트북 꺼짐)은 건너뛴다. 산 날 이후 기록이 없으면 마지막 가격으로 계산한다.
 
 import { applyBuy, applySell, briefForToday, decideTick, reasonKey } from './engine.mjs';
-import { TICK_MINUTES, kst, minutesOf } from './protocol.mjs';
+import { DEFAULT_PAPER_CASH, TICK_MINUTES, kst, minutesOf } from './protocol.mjs';
 
 export const DAY_T0 = 9 * 60 + 5; // 첫 판단 09:05
 export const DAY_T1 = 15 * 60 + 15; // 마지막 판단 15:15
@@ -137,9 +138,10 @@ function quotesAt(rec, i) {
 
 // rules 로 기록된 날들(records, 날짜 순서 상관없음)을 다시 돌린다.
 // 반환: { trips: [{ day, symbol, name, buyAt, sellAt, pnl, pnlPct, reason }], buys: [{day, symbol}], days: [날짜], dayPnl: {날짜: 손익}, trades, pnl, winRate }
-export function replayRules(rules, records) {
+// capital: 손실 차단기(risk.dailyLossStopPct)의 기준 모의 자금. 현금 한도는 여전히 무시한다.
+export function replayRules(rules, records, { capital = DEFAULT_PAPER_CASH } = {}) {
   const days = [...records].filter((r) => r?.day && r.tk?.length).sort((a, b) => (a.day < b.day ? -1 : 1));
-  let ledger = { initialCash: 1e12, cash: 1e12, day: null, newToday: 0 };
+  let ledger = { initialCash: capital, cash: 1e12, day: null, newToday: 0 };
   let positions = [];
   const trips = [];
   const buys = [];

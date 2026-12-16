@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { counterfactual, devProposals, lossCauses, planCards, replayProposals, researchProposals, roundTrip, setPath, strategyProposals, summarize, tripsOf } from '../analyze.mjs';
+import { DEFAULT_MOOD_STEPS, counterfactual, devProposals, lossCauses, moodCheck, moodProposals, planCards, replayProposals, researchProposals, roundTrip, setPath, strategyProposals, summarize, tripsOf } from '../analyze.mjs';
 import { CARD_OPEN_DAYS } from '../protocol.mjs';
 
 // 주식 규칙표 = stocktrade 기본 직원 '테마 대장주 단타' (모듈 경계 때문에 복사. 새 규칙표 검사는 실제 코드 run.js 가 stocktrade 공개 입구로 한다)
@@ -232,4 +232,42 @@ test('개발 필요 제안: 장중 기록이 5일 모이면 팔 조건 비교 �
   const s = [{ name: 'A', losses: 8, repeated: [], causes: [{ key: 'stop', count: 4, pnl: -40000 }, { key: 'time_exit', count: 3, pnl: -9000 }] }];
   assert.ok(devProposals(s, [], { replayDays: 2 }).some((p) => p.key === 'dev:exit-backtest'));
   assert.ok(!devProposals(s, [], { replayDays: 5 }).some((p) => p.key === 'dev:exit-backtest'));
+});
+
+// 단계 B: 분위기 기준 점검 — 기준(45점)이면 하루 -1만, 기준 없이(대조군)면 하루 -3만(나쁜 날 많이 잃음), 금액 조절이면 하루 +1만
+function fakeMoodReplay(rules, records) {
+  const steps = rules.sizing.moodSteps;
+  const per = rules.filters.stockMoodMin != null ? -10_000 : steps ? 10_000 : -30_000;
+  const dayPnl = Object.fromEntries(records.map((r) => [r.day, per]));
+  return { days: records.map((r) => r.day), dayPnl, trades: rules.filters.stockMoodMin != null ? 4 : 12, pnl: per * records.length, winRate: 50 };
+}
+
+test('분위기 기준 점검: 기준 없는 대조군·금액 조절과 같은 기록으로 비교, 금액 조절이 나으면 두 칸 같이 바꾸는 카드', () => {
+  const m = member();
+  const tools = { replay: fakeMoodReplay, validate: okValidate, minDays: 5 };
+  const mc = moodCheck(recs(5), m, tools);
+  assert.equal(mc.min, 45);
+  assert.equal(mc.saved, 100_000); // 기준이 10만 원을 지킴
+  assert.equal(mc.protectedDays, 5);
+  assert.match(mc.verdict, /지켰음/);
+  assert.deepEqual(mc.stepsRule, DEFAULT_MOOD_STEPS);
+  assert.equal(moodCheck(recs(5), { ...m, rules: setPath(m.rules, 'filters.stockMoodMin', null) }, tools), null, '기준이 없는 직원(대조군)은 점검 안 함');
+  assert.deepEqual(moodProposals(recs(4), m, tools), [], '기록 4일이면 카드 안 냄');
+  const [p] = moodProposals(recs(5), m, tools);
+  assert.equal(p.key, 'strategy:stk-theme-leader:sizing.moodSteps');
+  assert.deepEqual(p.patch, [
+    { path: 'filters.stockMoodMin', value: null },
+    { path: 'sizing.moodSteps', value: DEFAULT_MOOD_STEPS },
+  ]);
+  assert.equal(p.numbers.gain, 100_000);
+  assert.equal(p.numbers.control.pnl, -150_000);
+  // 금액 조절이 지금보다 못하면 카드 없음
+  const worse = { ...tools, replay: (r, recsx) => (r.sizing.moodSteps ? { ...fakeMoodReplay(r, recsx), pnl: -100_000 } : fakeMoodReplay(r, recsx)) };
+  assert.deepEqual(moodProposals(recs(5), m, worse), []);
+});
+
+test('setPath: 선택 묶음(risk)이 없어도 만들어서 넣는다 (다시 돌려 보기 손실 차단기 제안)', () => {
+  const r = setPath(member().rules, 'risk.maxConsecutiveLosses', 2);
+  assert.deepEqual(r.risk, { maxConsecutiveLosses: 2 });
+  assert.equal(member().rules.risk, undefined);
 });

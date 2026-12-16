@@ -7,6 +7,8 @@
 //   researchProposals() 뉴스를 안 찾아본 후보에서 손실이 몰리면 → 조사 설정 바꾸기 제안
 //   replayProposals()  장중 하루 기록(stocktrade mpc_stk_days)으로 규칙표를 바꿔 '다시 돌려 본' 숫자 → 사기·팔기 조건 한 칸 바꾸기 제안
 //                      (다시 돌리는 함수는 run.js 가 stocktrade 공개 입구에서 받아 넘겨 준다 — 이 파일은 다른 모듈을 가져오지 않는다)
+//   moodCheck()        분위기 기준(stockMoodMin)이 돈을 지켰는지·기회를 막았는지: 같은 기록을 기준 없이·금액 조절로 다시 돌려 비교 (단계 B)
+//   moodProposals()    금액 조절이 켜기/끄기보다 나으면 → 분위기 기준을 금액 조절로 바꾸는 제안 (두 칸 같이)
 //   devProposals()     규칙표로는 못 고치는 반복 문제 → 개발 필요 제안
 //   planCards()        위 제안을 중복·거절 기록과 비교해 오늘 낼 카드 (최대 3장)
 
@@ -193,7 +195,7 @@ export function setPath(obj, path, value) {
   const out = JSON.parse(JSON.stringify(obj));
   const keys = path.split('.');
   let o = out;
-  for (const k of keys.slice(0, -1)) o = o[k];
+  for (const k of keys.slice(0, -1)) o = o[k] && typeof o[k] === 'object' ? o[k] : (o[k] = {}); // 선택 묶음(risk)이 없으면 만든다
   o[keys.at(-1)] = value;
   return out;
 }
@@ -287,6 +289,20 @@ const REPLAY_TWEAKS = [
     tries: (c) => (c > 0 ? [0, c - 1, c + 1] : [1.5, 3]).filter((t) => t >= 0 && t <= 30),
     show: (v) => (v ? `${v}%` : '안 씀'),
   },
+  // 단계 B (2026-12-16) 선택 칸
+  { path: 'entry.noReentryAfterStop', label: '손해 보고 판 종목 그날 다시 사기', tries: (c) => [c === false], show: (v) => (v === false ? '허용' : '금지') },
+  {
+    path: 'risk.maxConsecutiveLosses',
+    label: '손실 차단기: 연속 손실',
+    tries: (c) => (c == null ? [2, 3] : [null, c - 1, c + 1].filter((t) => t == null || (t >= 1 && t <= 10))),
+    show: (v) => (v == null ? '안 씀' : `${v}번`),
+  },
+  {
+    path: 'risk.dailyLossStopPct',
+    label: '손실 차단기: 하루 손실',
+    tries: (c) => (c == null ? [1, 2] : [null, half(c / 2), half(c * 1.5)].filter((t) => t == null || (t >= 0.5 && t <= 20 && t !== c))),
+    show: (v) => (v == null ? '안 씀' : `모의 자금의 ${v}%`),
+  },
 ];
 export const REPLAY_MIN_GAIN = 20_000; // 이보다 적게 좋아지면 카드를 내지 않는다 (우연)
 
@@ -340,6 +356,79 @@ export function replayProposals(records, member, tools) {
         '5분 간격 가격으로 계산해서 그 사이 움직임은 몰라요. 짧은 기간에 맞춘 숫자라 앞으로도 같다는 보장은 없어요. 모의매매에만 적용돼요.',
       ],
       numbers: { gain, days: n, better, worse, base: { trades: base.trades, pnl: base.pnl, winRate: base.winRate }, after: { trades: r.trades, pnl: r.pnl, winRate: r.winRate }, fidelity: fid, source: 'replay' },
+    },
+  ];
+}
+
+// ---------------------------------------------------------------- 분위기 기준 점검 (단계 B)
+
+export const DEFAULT_MOOD_STEPS = [
+  { min: 30, pct: 50 },
+  { min: 45, pct: 100 },
+];
+const brief3 = (r) => ({ trades: r.trades, pnl: r.pnl, winRate: r.winRate });
+
+// 분위기 기준(filters.stockMoodMin)이 있는 직원: 같은 장중 기록을 ① 지금 ② 기준 없이(대조군) ③ 기준 대신 금액 조절로 다시 돌린다.
+// saved = ① − ② : + 면 기준이 손실을 막음(돈을 지킴), − 면 기준이 이익 기회를 막음.
+export function moodCheck(records, member, { replay, validate } = {}) {
+  const recs = (records || []).filter((r) => r?.tk?.length);
+  const r0 = member?.rules;
+  if (!replay || !validate || !member?.rulesOk || !recs.length || r0?.filters?.stockMoodMin == null) return null;
+  const noMood = validate(setPath(r0, 'filters.stockMoodMin', null));
+  const steps = validate(setPath(setPath(r0, 'filters.stockMoodMin', null), 'sizing.moodSteps', r0.sizing.moodSteps || DEFAULT_MOOD_STEPS));
+  if (!noMood.ok || !steps.ok) return null;
+  const a = replay(r0, recs);
+  const b = replay(noMood.rules, recs);
+  const c = replay(steps.rules, recs);
+  const saved = a.pnl - b.pnl;
+  const days = a.days.length;
+  let protectedDays = 0;
+  let blockedDays = 0;
+  for (const d of a.days) {
+    const diff = (a.dayPnl[d] || 0) - (b.dayPnl[d] || 0);
+    if (diff > 0) protectedDays += 1;
+    else if (diff < 0) blockedDays += 1;
+  }
+  const verdict =
+    Math.abs(saved) < REPLAY_MIN_GAIN / 2
+      ? '비슷함'
+      : saved > 0
+        ? `분위기 기준이 ${won(saved).replace('+', '')}을 지켰음 (기준이 없었으면 더 잃음)`
+        : `분위기 기준이 ${won(-saved).replace('+', '')}의 기회를 막았음 (기준이 없었으면 더 벌었음)`;
+  return { min: r0.filters.stockMoodMin, days, now: brief3(a), noMood: brief3(b), steps: brief3(c), stepsRule: steps.rules.sizing.moodSteps, saved, protectedDays, blockedDays, verdict };
+}
+
+// 금액 조절(기준 없이, 구간별 금액)이 지금 켜기/끄기보다 낫고 대조군(기준 없음)보다 덜 잃으면 → 카드
+export function moodProposals(records, member, tools) {
+  const { minDays = 5 } = tools || {};
+  const mc = moodCheck(records, member, tools);
+  if (!mc || mc.days < minDays) return [];
+  const gain = mc.steps.pnl - mc.now.pnl;
+  if (gain < REPLAY_MIN_GAIN || mc.steps.pnl < mc.noMood.pnl - REPLAY_MIN_GAIN) return [];
+  const stepsText = mc.stepsRule.map((x) => `${x.min}점↑ ${x.pct}%`).join(', ');
+  return [
+    {
+      kind: 'strategy',
+      key: `strategy:${member.id}:sizing.moodSteps`,
+      value: mc.stepsRule,
+      memberId: member.id,
+      memberName: member.name,
+      baseVersion: member.rulesVersion,
+      title: `${member.name}: 분위기 ${mc.min}점 미만 안 삼 → 분위기별 금액 조절 (${stepsText})`,
+      problem: `장중 기록 ${mc.days}일을 다시 돌려 보면 지금(분위기 ${mc.min}점 기준) 거래 ${mc.now.trades}번 ${won(mc.now.pnl)}, 기준 없이(대조군) ${mc.noMood.trades}번 ${won(mc.noMood.pnl)}. ${mc.verdict}.`,
+      change: [
+        { path: 'filters.stockMoodMin', label: '주식 분위기 점수 최소', from: `${mc.min}점`, to: '안 봄' },
+        { path: 'sizing.moodSteps', label: '분위기별 금액', from: '안 씀', to: `${mc.stepsRule[0].min}점 미만 안 삼, ${stepsText}` },
+      ],
+      patch: [
+        { path: 'filters.stockMoodMin', value: null },
+        { path: 'sizing.moodSteps', value: mc.stepsRule },
+      ],
+      effect: [
+        `다시 돌려 보기: 금액 조절이면 거래 ${mc.steps.trades}번 ${won(mc.steps.pnl)} (지금보다 ${won(gain)}).`,
+        '5분 간격 가격으로 계산해서 그 사이 움직임은 몰라요. 짧은 기간에 맞춘 숫자라 앞으로도 같다는 보장은 없어요. 모의매매에만 적용돼요.',
+      ],
+      numbers: { gain, days: mc.days, base: mc.now, after: mc.steps, control: mc.noMood, source: 'replay-mood' },
     },
   ];
 }

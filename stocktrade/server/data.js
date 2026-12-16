@@ -9,6 +9,7 @@ import {
   COMMAND_TTL_MS,
   DEFAULT_PAPER_CASH,
   PRESETS,
+  STARTER_PRESETS,
   WORKER_ONLINE_MS,
   checkLiveOrder,
   describeRules,
@@ -24,14 +25,14 @@ const one = async (col, id) => {
   return s.exists() ? { id: s.id, ...s.data() } : null;
 };
 
-// 처음 열 때 기본 직원 3명을 만든다
+// 처음 열 때 기본 직원 3명(starter)을 만든다. 나머지 기본 전략(대조군 등)은 [+ 직원 추가]로 꺼진 채 시작
 async function ensureMembers() {
   const list = await all(COLLECTIONS.members);
   if (list.length) return list;
   const db = requireDb();
   const batch = writeBatch(db);
   const now = Date.now();
-  const made = PRESETS.map((p) => ({ id: p.id, name: p.name, desc: p.desc, presetId: p.id, rules: p.rules, rulesVersion: 1, active: true, paperCash: DEFAULT_PAPER_CASH, createdAt: now }));
+  const made = STARTER_PRESETS.map((p) => ({ id: p.id, name: p.name, desc: p.desc, presetId: p.id, rules: p.rules, rulesVersion: 1, active: true, paperCash: DEFAULT_PAPER_CASH, createdAt: now }));
   for (const m of made) {
     const { id, ...data } = m;
     batch.set(doc(db, COLLECTIONS.members, id), data);

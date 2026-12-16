@@ -43,8 +43,14 @@ test('분위기 점수: 없는 부분은 빼고 다시 나눈다', () => {
   const only = coinMood({ fearGreed: 80, btcChangePct: null, breadthPct: null, mcapChangePct: null });
   assert.equal(only.score, 80);
   assert.equal(coinMood({}).score, null);
+  // 수급: 1조 = 10점 (mood v2). 2,000억 순매수 = +2점
   const s = stockMood({ indexChangePct: 1, breadthPct: 60, netBuyKrw: 2e11 });
-  assert.equal(s.score, Math.round((62 * 35 + 60 * 35 + 70 * 30) / 100));
+  assert.equal(s.score, Math.round((62 * 35 + 60 * 35 + 52 * 30) / 100));
+  assert.equal(s.version, 2);
+  // 12/15 같은 날: 코스피 −2.36%, 오른 종목 30%, 외국인+기관 −2.8조 → 수급 22점 (예전 기준이면 0점)
+  const bad = stockMood({ indexChangePct: -2.36, breadthPct: 30, netBuyKrw: -2.8e12 });
+  assert.equal(bad.parts.find((p) => p.key === 'flow').score, 22);
+  assert.equal(stockMood({ indexChangePct: 0, breadthPct: 50, netBuyKrw: -9e12 }).parts.find((p) => p.key === 'flow').score, 0);
   assert.equal(moodLabel(50), '보통');
 });
 

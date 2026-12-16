@@ -1,14 +1,15 @@
 // 국내 주식 매매 프로그램 (노트북, pm2 이름 mpc-stock). 코인 매매(mpc-worker)·시장 현황판(mpc-market)과 따로 돈다.
 //
 // - 모의매매: 장 운영일 09:05~15:15, 5분마다 직원(전략)별로 판단 → 모의 장부에 기록. 시세는 토스증권 현재가.
+//   보유 종목의 팔기(목표·손절·트레일링·시각)는 그 사이에도 1분마다 확인 (보유가 없으면 토스를 부르지 않음, 팔 때만 Firestore 에 씀).
 //   종목 고르기·거르기는 시장 현황판(mpc_mw_latest/stock)과 AI 분석(mpc_mw_latest/brief)을 리스너로 받아 쓴다.
 // - 실제 주문: 사장님이 /stocks 화면에서 누른 서명된 명령만. .env 의 TOSS_LIVE_ENABLED=true 이고 한 번 금액 한도 안일 때만.
 //   직원(전략)은 실제 주문을 내지 않는다.
 // 실행: npm start (계속), npm run check (토스 연결만 확인하고 끝)
 
 import { resolve } from 'node:path';
-import { COMMAND_TTL_MS, TICK_MINUTES, checkLiveOrder, kst, validateRules } from '../../protocol.mjs';
-import { applyBuy, applySell, decideTick, entryContext, equityOf, marketContext, newLedger, resolveUniverse, tallyDay } from '../../engine.mjs';
+import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, kst, validateRules } from '../../protocol.mjs';
+import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, resolveUniverse, tallyDay } from '../../engine.mjs';
 import { newDayRecord, recordTick, trackedSymbols } from '../../replay.mjs';
 import { verify } from '../../signing.mjs';
 import { checkConfig, config } from './config.js';
@@ -40,6 +41,7 @@ let ledgers = new Map();
 let positions = new Map();
 let session = { date: null, open: null };
 let ticking = false;
+let exiting = false; // 1분 팔기 확인 중 (5분 판단과 겹치지 않게)
 let baseCache = { date: null, map: new Map() };
 let lastTick = null;
 let dayRec = null; // 오늘 장중 기록 (mpc_stk_days/{날짜}) — 개선 루프가 '다시 돌려 보기'·'놓친 기회'에 쓴다
@@ -87,6 +89,7 @@ async function openDay(date) {
 async function runTick(why = 'timer') {
   if (ticking) return;
   ticking = true;
+  for (let i = 0; exiting && i < 100; i += 1) await new Promise((r) => setTimeout(r, 200)); // 1분 확인이 끝나길 잠깐 기다림
   const nowMs = Date.now();
   const t = kst(nowMs);
   try {
@@ -192,6 +195,66 @@ async function runTick(why = 'timer') {
     ticking = false;
     saveStatus({ lastTick, session, live: liveStatus(), errors: recentErrors }).catch(() => {});
   }
+}
+
+// 보유 종목만 1분마다 팔지 확인 (새로 사기는 5분 판단에서만). 12/16 손절 −2.5% 가 5분 간격 때문에 −4.2%·−3.3% 로 체결된 문제.
+// 보유가 없으면 아무것도 안 부른다. 팔 때만 체결·보유·장부를 쓴다 (최고가는 메모리에만 두고 5분 판단 때 저장).
+async function runExitCheck() {
+  if (ticking || exiting) return;
+  const nowMs = Date.now();
+  const t = kst(nowMs);
+  if (t.minutes < 9 * 60 + 5 || t.minutes > 15 * 60 + 15) return;
+  if (t.minutes % TICK_MINUTES === 0) return; // 이 분은 5분 판단이 한다
+  if (session.date !== t.date || !session.open) return; // 오늘 장 운영은 5분 판단이 먼저 확인
+  const list = [...members.values()].filter((m) => m.rulesOk && (positions.get(m.id) || []).length);
+  if (!list.length) return;
+  exiting = true;
+  try {
+    const syms = new Set();
+    for (const m of list) for (const p of positions.get(m.id)) syms.add(p.symbol);
+    const quotes = await toss.prices([...syms]);
+    const ctx = { ...marketContext(market, nowMs), check: `${EXIT_CHECK_MINUTES}m` };
+    for (const m of list) {
+      let ledger = ledgers.get(m.id) || newLedger(m.paperCash);
+      let held = positions.get(m.id) || [];
+      const d = decideExits({ rules: m.rules, positions: held, quotes, nowMs });
+      for (const s of d.sells) {
+        const pos = held.find((p) => p.symbol === s.symbol);
+        const r = applySell(ledger, pos, s.price, nowMs, s.reason, ctx);
+        ledger = r.ledger;
+        held = held.filter((p) => p.symbol !== s.symbol);
+        await addTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', rulesVersion: m.rulesVersion || 1 });
+        await removePosition(m.id, s.symbol);
+        log(`[${m.name}] 모의 매도(1분 확인) ${pos.name} ${pos.qty}주 @${r.trade.price} 손익 ${r.trade.pnl}원 (${s.reason})`);
+      }
+      for (const p of held) {
+        const q = quotes.get(p.symbol);
+        if (q?.price) {
+          p.lastPrice = q.price;
+          p.peak = Math.max(p.peak || p.avgPrice, q.price);
+        }
+      }
+      positions.set(m.id, held);
+      if (d.sells.length) {
+        ledger = { ...ledger, ...equityOf(ledger, held) };
+        ledgers.set(m.id, ledger);
+        await saveLedger(m.id, ledger);
+      }
+    }
+  } catch (err) {
+    noteError('1분 팔기 확인', err);
+  } finally {
+    exiting = false;
+  }
+}
+
+function scheduleExitChecks() {
+  const step = EXIT_CHECK_MINUTES * 60_000;
+  const next = Math.ceil((Date.now() + 1000) / step) * step + 40_000; // 매분 40초 (5분 판단 20초와 안 겹치게)
+  setTimeout(async () => {
+    await runExitCheck();
+    scheduleExitChecks();
+  }, next - Date.now());
 }
 
 function scheduleTicks() {
@@ -386,6 +449,7 @@ async function main() {
   await saveStatus({ startedAt: Date.now(), live: liveStatus(), errors: [] });
   setInterval(() => saveStatus({ live: liveStatus(), lastTick, session, errors: recentErrors }).catch((e) => log('신호 실패:', e.message)), config.heartbeatMs);
   scheduleTicks();
+  scheduleExitChecks();
   log(`주식 매매 프로그램 시작. 실제 주문 ${config.live.enabled ? '켜짐' : '꺼짐'}.`);
 }
 

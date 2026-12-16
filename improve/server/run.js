@@ -3,7 +3,7 @@
 // 쓰기: 카드 최대 3장 + 하루 기록 1개 + 잠금 1개.
 
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, where } from 'firebase/firestore';
-import { devProposals, planCards, replayProposals, researchProposals, setPath, strategyProposals, summarize, tripsOf } from '../analyze.mjs';
+import { devProposals, moodCheck, moodProposals, planCards, replayProposals, researchProposals, setPath, strategyProposals, summarize, tripsOf } from '../analyze.mjs';
 import { CARD_OPEN_DAYS, COLLECTIONS, LOOKBACK_DAYS, STRATEGY_LOOKBACK_DAYS, kstDate } from '../protocol.mjs';
 import {
   MIN_REPLAY_DAYS,
@@ -61,6 +61,7 @@ export async function runDaily({ trigger = 'cron' } = {}) {
     const mine = [
       ...strategyProposals(allTrips.filter((t) => t.memberId === m.id), m, { days: STRATEGY_LOOKBACK_DAYS }),
       ...(m.active ? replayProposals(records, m, tools) : []),
+      ...(m.active ? moodProposals(records, m, tools) : []),
     ]
       .map((p) => withRules(p, m))
       .filter(Boolean)
@@ -76,6 +77,7 @@ export async function runDaily({ trigger = 'cron' } = {}) {
         winRate: base.winRate,
         fidelity: replayFidelity(m.id, m.rulesVersion, m.rules, records),
         missed: missedReport(m.id, m.rules, records),
+        mood: moodCheck(records, m, tools), // 분위기 기준이 지켰는지·막았는지 (기준 없는 대조군·금액 조절과 같은 기록으로 비교)
       });
     }
   }

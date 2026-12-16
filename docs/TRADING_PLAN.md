@@ -36,7 +36,8 @@
   검증 통과 전략만 사장님 판단으로 실전. 단타 직원은 계속 단타. 장기투자는 아직 안 함 (day-trader-skill-kr 의 invest 실험실은 옮기지 않는다).
 - 12/15 문제: 분위기 점수가 하루 종일 45 미만이라 세 직원 모두 매수 0번. 수급 점수(1,000억 = 10점)가 외국인 조 단위 매도에 늘 0점이라 기준을 넘기 어렵다.
 
-### 단계 B — (먼저) 분위기 켜기/끄기 → 금액 조절 + 손실 차단기 (tradermonty exposure-coach·drawdown-circuit-breaker 개념)
+### 단계 B — (완료, 2026-12-16 저녁 브랜치 feat/trading-improve-stock, 머지 대기) 분위기 켜기/끄기 → 금액 조절 + 손실 차단기 (tradermonty exposure-coach·drawdown-circuit-breaker 개념)
+- 결과: 아래 항목 전부 코드·테스트 완료. 남은 확인: 노트북 업데이트 뒤 실제 장에서 1분 확인·장 전 자료 차단이 도는지 (로그 `모의 매도(1분 확인)`), 대조군·금액 조절 직원 [+ 직원 추가]는 사장님.
 - `marketwatch/compute.mjs` 수급 점수 기준 1조 = 10점으로 (칸 이름은 그대로, `mood.version: 2` 추가. 매매 모듈이 읽는 칸 이름은 바꾸지 않는다).
 - `stocktrade/protocol.mjs` 규칙표 새 칸 (선택, 없으면 지금처럼): `sizing.moodSteps` [{min, pct}] — 분위기가 가장 낮은 min 미만이면 새로 안 삼, 아니면 perTradeKrw × pct%.
   `risk.dailyLossStopPct` (그날 장부 손실이 이 % 넘으면 그날 새로 사기 중지), `risk.maxConsecutiveLosses` (연속 손절 N번이면 그날 새로 사기 중지).
@@ -72,6 +73,7 @@
 - 전략 실행 가능 판단 (`lib/capabilities.js` = `worker/src/capabilities.js`)
 - 노트북 관리 `ops/` (업데이트·재시작 버튼)
 - 국내 주식 매매 `stocktrade/` (main 머지됨), 매일 개선 루프 `improve/` (주식, 2026-12-14~15 브랜치 feat/trading-improve-stock, 장중 기록·다시 돌려 보기 포함)
+- 단계 B (2026-12-16 저녁, 같은 브랜치): 분위기 v2(수급 1조=10점), 금액 조절 `sizing.moodSteps`, 손실 차단기 `risk.*`, 손절 종목 재매수 금지, 장 전 자료 매수 금지, 보유 1분 확인, 대조군·금액 조절 기본 전략, 개선 루프 분위기 기준 점검
 - **시장 현황판 `marketwatch/` (2026-12-13, main 머지됨)**: 노트북 수집기 `mpc-market` + `/market` 화면 + AI 분석(퍼플렉시티+Sonnet) 하루 3번.
   결과: `mpc_mw_latest/coin` (mood.score, candidates[].pair, movers), `mpc_mw_latest/stock` (mood, candidates[].symbol 6자리, dart),
   `mpc_mw_latest/brief` (coin.watch/avoid[].symbol 'SOL/USDT', stock.watch/avoid[].symbol, themes). 기록은 `mpc_mw_snapshots`.

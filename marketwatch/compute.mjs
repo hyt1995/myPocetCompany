@@ -37,12 +37,19 @@ export function coinMood({ fearGreed, btcChangePct, breadthPct, mcapChangePct })
 }
 
 // 주식 분위기 0~100: 지수 변화 35%, 오른 종목 비율 35%, 외국인+기관 순매수 30%
-// indexChangePct = 코스피·코스닥 평균, netBuyKrw = 두 시장 외국인+기관 순매수 합 (1,000억 = +10점)
+// indexChangePct = 코스피·코스닥 평균, netBuyKrw = 두 시장 외국인+기관 순매수 합 (1조 = +10점)
+// version 2 (2026-12-16): 수급 기준 1,000억 = 10점 → 1조 = 10점. 외국인이 조 단위로 사고팔면 수급 점수가 늘 0·100 으로 붙어서
+//   하루 종일 분위기가 45 미만이던 문제 (12/15). 매매 모듈이 읽는 칸(mood.score)은 그대로.
+export const STOCK_MOOD_VERSION = 2;
+export const STOCK_FLOW_KRW_PER_10 = 1e12;
 export function stockMood({ indexChangePct, breadthPct, netBuyKrw }) {
+  return { ...stockMoodBlend({ indexChangePct, breadthPct, netBuyKrw }), version: STOCK_MOOD_VERSION };
+}
+function stockMoodBlend({ indexChangePct, breadthPct, netBuyKrw }) {
   return blend([
     { key: 'index', label: '지수 변화', weight: 35, value: indexChangePct, score: indexChangePct == null ? null : clamp(50 + indexChangePct * 12) },
     { key: 'breadth', label: '오른 종목 비율', weight: 35, value: breadthPct, score: breadthPct == null ? null : clamp(breadthPct) },
-    { key: 'flow', label: '외국인+기관 순매수', weight: 30, value: netBuyKrw, score: netBuyKrw == null ? null : clamp(50 + (netBuyKrw / 1e11) * 10) },
+    { key: 'flow', label: '외국인+기관 순매수', weight: 30, value: netBuyKrw, score: netBuyKrw == null ? null : clamp(50 + (netBuyKrw / STOCK_FLOW_KRW_PER_10) * 10) },
   ]);
 }
 

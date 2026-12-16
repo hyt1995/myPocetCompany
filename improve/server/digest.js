@@ -82,6 +82,10 @@ export function digestMarkdown(d) {
       const x = m.replay;
       const f = x.fidelity ? ` · 실제와 산 종목 ${x.fidelity.pct}% 일치(${x.fidelity.days}일)` : '';
       L.push(`- ${m.name}: 지금 규칙표로 다시 돌리면 거래 ${x.trades}번 ${won(x.pnl)} (승률 ${x.winRate ?? '-'}%)${f}`);
+      if (x.mood) {
+        const mc = x.mood;
+        L.push(`  - 분위기 기준(${mc.min}점) 점검: 지금 ${mc.now.trades}번 ${won(mc.now.pnl)} · 기준 없이 ${mc.noMood.trades}번 ${won(mc.noMood.pnl)} · 금액 조절 ${mc.steps.trades}번 ${won(mc.steps.pnl)} → ${mc.verdict} (지킨 날 ${mc.protectedDays} · 막은 날 ${mc.blockedDays})`);
+      }
       const ms = x.missed;
       if (ms?.looked) {
         L.push(`  - 놓친 기회: 살펴보고 안 산 ${ms.looked}개 중 +${ms.target}% 이상 오른 것 ${ms.missed}개${ms.byReason.length ? ` — 이유: ${ms.byReason.map((b) => `${b.reason} ${b.missed}/${b.looked}`).join(' · ')}` : ''}`);

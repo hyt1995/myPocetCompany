@@ -36,6 +36,10 @@
   좁히거나 넓혀서 같은 엔진으로 다시 돌린다 (`replayProposals`, 함수는 run.js 가 stocktrade 공개 입구에서 넘겨 줌). 2만 원 이상 좋아지고, 좋아진 날 > 나빠진 날(2일 이상),
   거래가 40% 이상 남을 때만. 실제 거래 빼 보기 제안과 비교해 더 많이 좋아지는 한 장만. 카드에 "실제 모의매매와 산 종목 몇 % 일치" 를 같이 적는다.
   기록 5일 전에는 팔 조건을 못 계산한다 → 개발 카드 `dev:exit-backtest` (5일 지나면 안 냄).
+  단계 B (2026-12-16~): 선택 칸도 바꿔 본다 — 손해 보고 판 종목 다시 사기(`entry.noReentryAfterStop`), 손실 차단기(`risk.maxConsecutiveLosses`·`risk.dailyLossStopPct`, 없으면 묶음을 만들어 넣음).
+- **분위기 기준 점검 (단계 B)**: 분위기 최소(`filters.stockMoodMin`)가 있는 직원은 같은 장중 기록을 ① 지금 ② 기준 없이(대조군) ③ 기준 대신 금액 조절(`sizing.moodSteps`, 기본 30점↑ 50%·45점↑ 100%)로
+  다시 돌려 "기준이 돈을 지켰는지·기회를 막았는지"를 화면·디지스트에 보여 준다 (`moodCheck`). 기록 5일 이상이고 ③이 ①보다 2만 원 이상 낫고 ②보다 크게 못하지 않으면
+  두 칸을 같이 바꾸는 전략 카드 (`moodProposals`, key `strategy:{직원}:sizing.moodSteps`).
 - **놓친 기회**: 살펴보고 안 산 종목 중 그날 목표 이익만큼 오른 것, 안 산 이유별 (`missedReport`). 화면·디지스트에 보여 준다 (카드는 다시 돌려 보기가 만든다).
 - **시장조사 수정**: 뉴스를 안 찾아본 후보(순위 > `stock.moverNews`)를 산 거래가 3번 이상·손실·승률이 더 낮으면 `moverNews` 를 늘린다.
 - **개발 필요**: 사자마자 손절 반복(`dev:intraday-entry`), 오래된 자료 반복(`dev:faster-stock-collect`), 팔 조건 손실이 대부분(`dev:exit-backtest`),

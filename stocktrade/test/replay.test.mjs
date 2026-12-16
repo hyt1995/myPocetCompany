@@ -143,3 +143,33 @@ test('기록 종목 수 한도와 그날 계속 가격을 받을 종목', () => 
   assert.equal(other.tk.length, 0);
   assert.ok(validateRules(THEME()).ok);
 });
+
+test('다시 돌려 보기도 단계 B 규칙(재매수 금지·손실 차단기·금액 조절)을 같은 엔진으로 따른다 (12/16 플리토 모양)', () => {
+  // 플리토 모양: +5% 에서 사고 → 손절 → 다시 +5% 로 → 다시 손절
+  const day = '2026-12-16';
+  const path = [10500, 10500, 10500, 10200, 10150, 10500, 10500, 10500, 10200, 10150];
+  const rec = newDayRecord(day);
+  for (let i = 0; i < path.length; i += 1) {
+    const nowMs = tickMs(day, i);
+    const market = { stock: { at: nowMs - 5 * 60_000, mood: { score: 32 }, candidates: [{ symbol: '300080', name: '플리토', warnings: [] }] }, brief: null };
+    const quotes = new Map([['300080', { price: path[i], base: 10000 }]]);
+    recordTick(rec, { nowMs, market, quotes, members: [] });
+  }
+  const r0 = with_(with_(THEME(), 'filters.stockMoodMin', null), 'entry.windowStart', '09:05');
+  const allow = replayRules(with_(r0, 'entry.noReentryAfterStop', false), [rec]);
+  assert.equal(allow.trades, 2);
+  assert.ok(allow.trips.every((t) => t.pnl < 0));
+  const deflt = replayRules(r0, [rec]);
+  assert.equal(deflt.trades, 1); // 손절한 종목은 그날 다시 안 삼
+  // 연속 손실 1번이면 멈춤 (재매수 허용이어도)
+  const streak = JSON.parse(JSON.stringify(with_(r0, 'entry.noReentryAfterStop', false)));
+  streak.risk = { maxConsecutiveLosses: 1 };
+  assert.ok(validateRules(streak).ok);
+  assert.equal(replayRules(streak, [rec]).trades, 1);
+  // 금액 조절: 분위기 32 → 50% 금액 → 손실도 대략 절반
+  const half = with_(r0, 'sizing.moodSteps', [{ min: 30, pct: 50 }, { min: 45, pct: 100 }]);
+  assert.ok(validateRules(half).ok);
+  const h = replayRules(half, [rec]);
+  assert.equal(h.trades, 1);
+  assert.ok(Math.abs(h.pnl) < Math.abs(deflt.pnl) * 0.6 && Math.abs(h.pnl) > Math.abs(deflt.pnl) * 0.4, `${h.pnl} vs ${deflt.pnl}`);
+});

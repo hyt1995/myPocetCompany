@@ -2,8 +2,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyBuy, applySell, decideTick, entryContext, equityOf, exitReason, marketContext, newLedger, reasonKey, resolveUniverse, tallyDay, weekdaysBetween } from '../engine.mjs';
-import { PRESETS, checkLiveOrder, describeRules, floorTick, isOnTick, tickSize, tradeCosts, validateRules } from '../protocol.mjs';
+import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, exitReason, isIntradayToday, marketContext, moodSizing, newLedger, reasonKey, resolveUniverse, riskBlock, riskToday, tallyDay, weekdaysBetween } from '../engine.mjs';
+import { PRESETS, STARTER_PRESETS, checkLiveOrder, describeRules, floorTick, isOnTick, tickSize, tradeCosts, validateRules } from '../protocol.mjs';
 import { sign, verify } from '../signing.mjs';
 
 const KST = 9 * 3600_000;
@@ -161,7 +161,7 @@ test('산 그때의 판단 재료: 등락률·AI 지켜볼 종목·후보 순위
   assert.equal(b.inWatch, true);
   assert.equal(b.candRank, 4);
   const ctx = entryContext(marketContext(m, at(MON, '10:05')), b, r.universe.source);
-  assert.deepEqual(ctx, { stockMood: 60, stockAgeMin: 5, briefId: 'b1', why: b.reason, changePct: 8.12, inWatch: true, candRank: 4, source: 'market_candidates' });
+  assert.deepEqual(ctx, { stockMood: 60, stockAgeMin: 5, briefId: 'b1', why: b.reason, changePct: 8.12, inWatch: true, candRank: 4, sizePct: 100, source: 'market_candidates' });
   const { position } = applyBuy(newLedger(1e7), b, at(MON, '10:05'), ctx);
   const sold = applySell(newLedger(1e7), position, 8000, at(MON, '10:30'), '손절 2.5%');
   assert.equal(sold.trade.entryContext.changePct, 8.12);
@@ -178,4 +178,128 @@ test('하루 못 산 이유 횟수: 숫자를 지워 같은 이유끼리 모으�
   assert.equal(s.skipped['현재가 없음'], 1);
   const next = tallyDay(s, { notes: [], skipped: [] }, '2026-12-15');
   assert.deepEqual(next, { day: '2026-12-15', ticks: 1, notes: {}, skipped: {} });
+});
+
+// ---------------------------------------------------------------- 단계 B (2026-12-16): 금액 조절·손실 차단기·재매수 금지·장 전 자료
+
+test('단계 B 선택 칸: 없으면 예전 규칙표 그대로 통과, 있으면 엄격 검사', () => {
+  const old = validateRules(rules());
+  assert.ok(old.ok);
+  assert.equal(old.rules.risk, undefined);
+  assert.equal(old.rules.entry.noReentryAfterStop, undefined);
+  const r = rules({ sizing: { moodSteps: [{ min: 30, pct: 50 }, { min: 45, pct: 100 }] }, entry: { noReentryAfterStop: false } });
+  r.risk = { dailyLossStopPct: 1, maxConsecutiveLosses: 2 };
+  const v = validateRules(r);
+  assert.ok(v.ok, v.problems.join());
+  assert.deepEqual(v.rules.sizing.moodSteps, [{ min: 30, pct: 50 }, { min: 45, pct: 100 }]);
+  assert.match(validateRules({ ...r, risk: { leverage: 1 } }).problems.join(), /모르는 칸: risk.leverage/);
+  assert.match(validateRules({ ...r, risk: { dailyLossStopPct: 50 } }).problems.join(), /dailyLossStopPct/);
+  assert.match(validateRules(rules({ sizing: { moodSteps: [{ min: 45, pct: 100 }, { min: 30, pct: 50 }] } })).problems.join(), /커지는 순서/);
+  assert.match(validateRules(rules({ sizing: { moodSteps: [{ min: 30, pct: 50, x: 1 }] } })).problems.join(), /\{min, pct\}/);
+  assert.match(validateRules(rules({ sizing: { moodSteps: [] } })).problems.join(), /moodSteps/);
+  assert.ok(validateRules(rules({ sizing: { moodSteps: null } })).ok);
+  assert.ok(validateRules({ ...rules(), risk: null }).ok);
+  const text = describeRules(v.rules).join(' ');
+  assert.match(text, /30점 미만이면 안 삼/);
+  assert.match(text, /45점 이상 100%/);
+  assert.match(text, /손실 차단기/);
+  assert.doesNotMatch(text, /다시 사지 않아요/);
+  assert.match(describeRules(old.rules).join(' '), /다시 사지 않아요/);
+});
+
+test('기본 직원: 처음 3명만 자동 생성, 대조군·금액 조절은 [+ 직원 추가]용', () => {
+  assert.deepEqual(STARTER_PRESETS.map((p) => p.id), ['stk-theme-leader', 'stk-ai-watch', 'stk-early-trend']);
+  const ctl = PRESETS.find((p) => p.id === 'stk-theme-control');
+  const theme = PRESETS[0].rules;
+  assert.equal(ctl.rules.filters.stockMoodMin, null);
+  assert.deepEqual({ ...ctl.rules.filters, stockMoodMin: 45 }, theme.filters);
+  assert.deepEqual(ctl.rules.exit, theme.exit);
+  const ms = PRESETS.find((p) => p.id === 'stk-theme-mood-size');
+  assert.deepEqual(ms.rules.sizing.moodSteps, [{ min: 30, pct: 50 }, { min: 45, pct: 100 }]);
+});
+
+test('분위기 금액 조절: 가장 낮은 칸 미만은 안 삼, 구간마다 금액 비율', () => {
+  const sz = { perTradeKrw: 2e6, maxPositions: 3, moodSteps: [{ min: 30, pct: 50 }, { min: 45, pct: 100 }] };
+  assert.match(moodSizing(sz, 29).block, /29 < 30/);
+  assert.equal(moodSizing(sz, 30).pct, 50);
+  assert.equal(moodSizing(sz, 44).pct, 50);
+  assert.equal(moodSizing(sz, 45).pct, 100);
+  assert.match(moodSizing(sz, null).block, /몰라/);
+  assert.equal(moodSizing({ perTradeKrw: 2e6 }, null).pct, 100);
+
+  const r = rules({ universe: { max: 4 }, filters: { stockMoodMin: null }, sizing: { moodSteps: sz.moodSteps } });
+  const m = market();
+  m.stock.mood.score = 32; // 12/16 같은 날
+  const d = decideTick({ rules: r, ledger: newLedger(1e7), positions: [], quotes, market: m, nowMs: at(MON, '10:05') });
+  assert.equal(d.buys[0].qty, 122); // 100만원 / 8,170원 = 122주 (원래 244주의 절반)
+  assert.equal(d.buys[0].sizePct, 50);
+  assert.match(d.buys[0].reason, /분위기 금액 50%/);
+  m.stock.mood.score = 25;
+  assert.match(decideTick({ rules: r, ledger: newLedger(1e7), positions: [], quotes, market: m, nowMs: at(MON, '10:05') }).notes.join(), /금액 조절/);
+});
+
+test('장 전 자료(08:30)로는 09:05 에 새로 사지 않는다 — 오늘 장중 자료가 오면 산다', () => {
+  const r = rules({ universe: { max: 4 }, entry: { windowStart: '09:05' } });
+  const m = market();
+  m.stock.at = at(MON, '08:30');
+  const d = decideTick({ rules: r, ledger: newLedger(1e7), positions: [], quotes, market: m, nowMs: at(MON, '09:05') });
+  assert.equal(d.buys.length, 0);
+  assert.match(d.notes.join(), /장 전 자료/);
+  assert.equal(isIntradayToday(m.stock, at(MON, '09:05')), false);
+  m.stock.at = at(MON, '09:10');
+  assert.equal(isIntradayToday(m.stock, at(MON, '09:15')), true);
+  assert.equal(decideTick({ rules: r, ledger: newLedger(1e7), positions: [], quotes, market: m, nowMs: at(MON, '09:15') }).buys.length, 1);
+});
+
+test('손절한 종목은 그날 다시 사지 않고, 다음 날은 산다 (12/16 플리토)', () => {
+  const r = rules({ universe: { max: 4 } });
+  const m = market();
+  let ledger = newLedger(1e7);
+  const b = applyBuy(ledger, { symbol: '444444', name: '라', price: 8160, qty: 100 }, at(MON, '09:30'));
+  const s = applySell(b.ledger, b.position, 7900, at(MON, '09:50'), '손절 2.5%');
+  ledger = s.ledger;
+  assert.deepEqual(riskToday(ledger, MON).stopped, ['444444']);
+  assert.equal(riskToday(ledger, MON).streak, 1);
+  const d = decideTick({ rules: r, ledger, positions: [], quotes, market: m, nowMs: at(MON, '10:05') });
+  assert.equal(d.buys.length, 0);
+  assert.match(d.skipped.find((x) => x.symbol === '444444').why, /오늘 손해 보고 판 종목/);
+  // 끄면 다시 산다
+  const off = rules({ universe: { max: 4 }, entry: { noReentryAfterStop: false } });
+  assert.equal(decideTick({ rules: off, ledger, positions: [], quotes, market: m, nowMs: at(MON, '10:05') }).buys.length, 1);
+  // 다음 날은 새로
+  assert.deepEqual(riskToday(ledger, '2026-12-15').stopped, []);
+});
+
+test('손실 차단기: 하루 손실 % · 연속 손실 횟수', () => {
+  const r = rules();
+  r.risk = { dailyLossStopPct: 1, maxConsecutiveLosses: 2 };
+  const L = (risk) => ({ ...newLedger(1e7), risk: { day: MON, stopped: [], ...risk } });
+  assert.equal(riskBlock(r, L({ pnl: -99_999, streak: 1 }), MON), null);
+  assert.match(riskBlock(r, L({ pnl: -100_000, streak: 1 }), MON), /한도\(모의 자금의 1%\)/);
+  assert.match(riskBlock(r, L({ pnl: -10_000, streak: 2 }), MON), /연속 2번/);
+  assert.equal(riskBlock(r, L({ pnl: -500_000, streak: 5 }), '2026-12-15'), null); // 다음 날은 새로
+  assert.equal(riskBlock(rules(), L({ pnl: -500_000, streak: 5 }), MON), null); // 칸이 없으면 안 봄
+  const d = decideTick({ rules: r, ledger: L({ pnl: -10_000, streak: 2 }), positions: [], quotes, market: market(), nowMs: at(MON, '10:05') });
+  assert.equal(d.buys.length, 0);
+  assert.match(d.notes.join(), /손실 차단기/);
+  // 이기면 연속 손실이 0 으로
+  let ledger = newLedger(1e7);
+  for (const px of [9700, 10600]) {
+    const b = applyBuy(ledger, { symbol: '444444', name: '라', price: 10000, qty: 10 }, at(MON, '10:00'));
+    ledger = applySell(b.ledger, b.position, px, at(MON, '10:30'), 'x').ledger;
+  }
+  assert.equal(riskToday(ledger, MON).streak, 0);
+  assert.ok(riskToday(ledger, MON).pnl < 0 || riskToday(ledger, MON).pnl > 0);
+});
+
+test('1분 확인: 보유 종목만 팔지 판단 (decideTick 과 같은 기준)', () => {
+  const pos = { symbol: '444444', name: '라', avgPrice: 10000, peak: 10000, entryDay: MON, entryAt: at(MON, '10:00') };
+  const r = rules();
+  const q = new Map([['444444', { price: 9740 }]]);
+  const ex = decideExits({ rules: r, positions: [pos], quotes: q, nowMs: at(MON, '10:07') });
+  assert.equal(ex.sells.length, 1);
+  assert.match(ex.sells[0].reason, /손절/);
+  const full = decideTick({ rules: r, ledger: newLedger(1e7), positions: [pos], quotes: q, market: market(), nowMs: at(MON, '10:05') });
+  assert.deepEqual(full.sells, decideExits({ rules: r, positions: [pos], quotes: q, nowMs: at(MON, '10:05') }).sells);
+  assert.match(decideExits({ rules: r, positions: [pos], quotes: new Map(), nowMs: at(MON, '10:07') }).notes.join(), /현재가를 못 받아/);
 });

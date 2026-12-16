@@ -67,6 +67,12 @@ function ReplayLine({ x }) {
     <div className="hint" style={{ margin: '2px 0' }}>
       다시 돌려 보기 ({x.days}일): 거래 {x.trades} · <span className={cls(x.pnl)}>{won(x.pnl)}</span>
       {x.fidelity ? ` · 실제와 ${x.fidelity.pct}% 일치` : ''}
+      {x.mood ? (
+        <div>
+          분위기 기준 {x.mood.min}점 점검: 지금 <span className={cls(x.mood.now.pnl)}>{won(x.mood.now.pnl)}</span> · 기준 없이{' '}
+          <span className={cls(x.mood.noMood.pnl)}>{won(x.mood.noMood.pnl)}</span> · 금액 조절 <span className={cls(x.mood.steps.pnl)}>{won(x.mood.steps.pnl)}</span> — {x.mood.verdict}
+        </div>
+      ) : null}
       {ms?.looked ? (
         <details>
           <summary>
