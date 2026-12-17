@@ -9,7 +9,7 @@ const env = process.env;
 const has = (k) => Boolean((env[k] || '').trim());
 
 export const config = {
-  version: '1.0.0',
+  version: '1.1.0',
   host: env.COLLECTOR_NAME || hostname(),
   root: ROOT,
   dataDir: resolve(ROOT, 'data'),

@@ -177,3 +177,147 @@ test('AI 결과 검사: 재료에 없는 종목·출처는 버린다', () => {
   assert.deepEqual(cited.map((c) => c.ref).sort(), ['d1', 'n1', 'r1']);
   assert.equal(parseBrief('JSON 아님', { coin, stock, sources }), null);
 });
+
+// ---------------------------------------------------------------- 2026-12-17 저녁: 장중 빠른 갱신·뉴스 본문 기록
+
+import { bodyStatsSummary, charsetOf, decodeHtml, fastSlotsOfDay, markFirstSeen, nextStockRun, newsHost, tallyBody } from '../compute.mjs';
+import { NewsBook } from '../collector/src/newsbook.js';
+
+test('장중 빠른 갱신 시간표: 10분마다, 전체 갱신 슬롯은 전체, 0 이면 예전과 같음', () => {
+  const slots = fastSlotsOfDay(10);
+  assert.equal(slots[0], 9 * 60 + 20);
+  assert.equal(slots.at(-1), 15 * 60 + 20);
+  assert.ok(!slots.includes(10 * 60 + 10)); // 매시 10분은 전체 갱신
+  assert.equal(slots.length, 31);
+  assert.deepEqual(fastSlotsOfDay(0), []);
+  assert.deepEqual(fastSlotsOfDay(3), []);
+  // 월요일 09:12 → 09:20 빠른, 09:55 → 10:00 빠른, 10:05 → 10:10 전체, 15:25 → 16:00 전체, 08:00 → 08:30 전체
+  assert.deepEqual(nextStockRun(kstMs(2026, 12, 14, 9, 12), 10), { at: kstMs(2026, 12, 14, 9, 20), mode: 'fast' });
+  assert.deepEqual(nextStockRun(kstMs(2026, 12, 14, 9, 55), 10), { at: kstMs(2026, 12, 14, 10, 0), mode: 'fast' });
+  assert.deepEqual(nextStockRun(kstMs(2026, 12, 14, 10, 5), 10), { at: kstMs(2026, 12, 14, 10, 10), mode: 'full' });
+  assert.deepEqual(nextStockRun(kstMs(2026, 12, 14, 15, 25), 10), { at: kstMs(2026, 12, 14, 16, 0), mode: 'full' });
+  assert.deepEqual(nextStockRun(kstMs(2026, 12, 14, 8, 0), 10), { at: kstMs(2026, 12, 14, 8, 30), mode: 'full' });
+  // 금요일 16:30 → 월요일 08:30 전체 (주말 건너뜀)
+  assert.deepEqual(nextStockRun(kstMs(2026, 12, 18, 16, 30), 10), { at: kstMs(2026, 12, 21, 8, 30), mode: 'full' });
+  assert.deepEqual(nextStockRun(kstMs(2026, 12, 14, 9, 12), 0), { at: kstMs(2026, 12, 14, 10, 10), mode: 'full' });
+  // 15분: 09:15, 09:30 ...
+  assert.deepEqual(nextStockRun(kstMs(2026, 12, 14, 9, 12), 15), { at: kstMs(2026, 12, 14, 9, 15), mode: 'fast' });
+});
+
+test('조사 설정: 장중 빠른 갱신 간격 0 또는 5~60', () => {
+  assert.equal(cleanSettings({}).settings.stock.intradayEveryMin, 10);
+  assert.equal(cleanSettings({ stock: { intradayEveryMin: 0 } }).settings.stock.intradayEveryMin, 0);
+  assert.equal(cleanSettings({ stock: { intradayEveryMin: 3 } }).settings, null);
+  assert.equal(cleanSettings({ stock: { intradayEveryMin: 90 } }).settings, null);
+  assert.deepEqual(diffSettings(DEFAULT_SETTINGS, cleanSettings({ stock: { intradayEveryMin: 20 } }).settings).map((c) => c.path), ['stock.intradayEveryMin']);
+});
+
+test('후보가 처음 후보가 된 시각: 장중에만, 날 바뀌면 새로', () => {
+  const c = [{ symbol: '111111' }];
+  let r = markFirstSeen(null, c, kstMs(2026, 12, 14, 8, 30));
+  assert.equal(r.candidates[0].firstSeenAt, null); // 장 전은 안 셈
+  r = markFirstSeen(r.book, c, kstMs(2026, 12, 14, 9, 20));
+  assert.equal(r.candidates[0].firstSeenAt, kstMs(2026, 12, 14, 9, 20));
+  r = markFirstSeen(r.book, [...c, { symbol: '222222' }], kstMs(2026, 12, 14, 9, 30));
+  assert.equal(r.candidates[0].firstSeenAt, kstMs(2026, 12, 14, 9, 20));
+  assert.equal(r.candidates[1].firstSeenAt, kstMs(2026, 12, 14, 9, 30));
+  r = markFirstSeen(r.book, c, kstMs(2026, 12, 14, 16, 0));
+  assert.equal(r.candidates[0].firstSeenAt, kstMs(2026, 12, 14, 9, 20)); // 장 뒤에도 오늘 기록은 보여 줌
+  r = markFirstSeen(r.book, c, kstMs(2026, 12, 15, 9, 40));
+  assert.equal(r.candidates[0].firstSeenAt, kstMs(2026, 12, 15, 9, 40));
+  assert.equal(markFirstSeen(null, c, kstMs(2026, 12, 14, 10, 0), false).candidates[0].firstSeenAt, null); // 휴장일
+});
+
+test('기사 본문: 언론사 CMS 영역(안쪽 div 포함), EUC-KR, 언론사 이름', () => {
+  const long = '반도체 장비 수주 소식이 나왔다. '.repeat(10);
+  const nd = `<html><body><header><p>${'메뉴 '.repeat(20)}</p></header><div id="article-view-content-div" class="x"><p>${long}</p><div class="ad"><span>광고</span></div><p>둘째 문단입니다 ${'가'.repeat(30)}</p></div><footer><p>${'저작권 '.repeat(20)}</p></footer></body></html>`;
+  const t = extractArticleText(nd, 2000);
+  assert.ok(t.startsWith('반도체 장비 수주'));
+  assert.ok(t.includes('둘째 문단'));
+  assert.ok(!t.includes('저작권') && !t.includes('메뉴'));
+  const ip = `<div><section itemprop="articleBody"><div>${long}</div></section></div><p>${'다른 글 '.repeat(20)}</p>`;
+  assert.ok(extractArticleText(ip, 2000).startsWith('반도체'));
+  // EUC-KR: '가' = B0 A1
+  const head = '<html><head><meta charset="euc-kr"></head><body><article>';
+  const tail = '</article></body></html>';
+  const bytes = new Uint8Array([...Buffer.from(head), ...Array(200).fill([0xb0, 0xa1]).flat(), ...Buffer.from(tail)]);
+  assert.equal(charsetOf('text/html; charset=ks_c_5601-1987'), 'euc-kr');
+  assert.equal(charsetOf('', '<meta http-equiv="Content-Type" content="text/html; charset=EUC-KR">'), 'euc-kr');
+  assert.equal(charsetOf('text/html'), 'utf-8');
+  assert.ok(extractArticleText(decodeHtml(bytes, 'text/html'), 50).startsWith('가가가'));
+  assert.equal(decodeHtml(new TextEncoder().encode('<p>안녕</p>'), 'text/html; charset=weird-x'), '<p>안녕</p>');
+  assert.equal(newsHost('https://www.Example.co.kr/news/1'), 'example.co.kr');
+  assert.equal(newsHost('nope'), null);
+});
+
+test('언론사별 본문 읽기 기록: 날짜별, 실패 많은 순', () => {
+  const now = kstMs(2026, 12, 14, 10, 0);
+  let s = tallyBody(null, 'a.kr', 'ok', now);
+  s = tallyBody(s, 'b.kr', 'http 403', now);
+  s = tallyBody(s, 'b.kr', 'short', now);
+  s = tallyBody(s, 'a.kr', 'timeout', now);
+  const sum = bodyStatsSummary(s);
+  assert.equal(sum.tried, 4);
+  assert.equal(sum.ok, 1);
+  assert.deepEqual(sum.hosts[0], { host: 'b.kr', tried: 2, ok: 0, fail: 2, reasons: { 'http 403': 1, short: 1 } });
+  const next = tallyBody(s, 'a.kr', 'ok', kstMs(2026, 12, 15, 9, 0));
+  assert.equal(next.tried, 1); // 날이 바뀌면 새로
+});
+
+test('하루 뉴스 장부: 같은 후보는 30분 안에 다시 검색 안 함, 본문은 한 번만, 설정 검색어는 전체 갱신 때만', async () => {
+  let now = kstMs(2026, 12, 14, 9, 20);
+  const calls = [];
+  const reads = [];
+  const book = new NewsBook({
+    now: () => now,
+    search: async (q) => {
+      calls.push(q);
+      return [
+        { title: `${q} 기사 ${now}`, description: 'd', link: `https://n.news.naver.com/${encodeURIComponent(q)}/${now}`, originallink: `https://press.kr/${now}`, pubDate: new Date(now).toUTCString() },
+      ];
+    },
+    readBody: async (it) => {
+      reads.push(it.title);
+      return it.title.startsWith('A') ? { text: '본문'.repeat(50), reason: 'ok', host: 'n.news.naver.com' } : { text: null, reason: 'http 403', host: 'press.kr' };
+    },
+  });
+  const plan = (subjects, includeKeywords) => ({ keywords: ['코스피'], subjects, perQuery: 5, bodyFetch: 10, refreshMs: 30 * 60_000, includeKeywords });
+  const errors = [];
+  let r = await book.collect(plan([{ query: 'A전자', about: '111111' }], true), errors);
+  assert.deepEqual(calls, ['A전자', '코스피']);
+  assert.equal(r.items.length, 2);
+  assert.ok(r.items.find((i) => i.about === '111111').body);
+  assert.equal(r.items[0].seenAt, now);
+  assert.equal(r.bodyStats.ok, 1);
+  assert.equal(r.bodyStats.tried, 2);
+
+  now += 10 * 60_000; // 09:30 빠른 갱신: A전자 다시 안 찾음, 새 후보 B바이오는 바로, 설정 검색어는 안 함
+  r = await book.collect(plan([{ query: 'A전자', about: '111111' }, { query: 'B바이오', about: '222222' }], false), errors);
+  assert.deepEqual(calls, ['A전자', '코스피', 'B바이오']);
+  assert.equal(r.searched, 1);
+  assert.equal(r.items.length, 3); // 앞에 찾은 기사도 계속 보여 줌
+  assert.equal(reads.length, 3); // 이미 시도한 본문은 다시 안 읽음
+
+  now += 30 * 60_000; // 10:00: A전자는 30분 지나서 다시
+  r = await book.collect(plan([{ query: 'A전자', about: '111111' }], false), errors);
+  assert.deepEqual(calls.slice(3), ['A전자']);
+  assert.equal(r.items.filter((i) => i.about === '111111').length, 2);
+  assert.ok(!r.items.some((i) => i.about === '222222')); // 후보에서 빠진 종목 기사는 안 보여 줌
+  assert.equal(errors.length, 0);
+
+  now = kstMs(2026, 12, 15, 9, 20); // 다음 날은 새로 (오늘 한 번도 안 찾은 설정 검색어는 빠른 갱신이어도 찾음)
+  r = await book.collect(plan([{ query: 'A전자', about: '111111' }], false), errors);
+  assert.equal(r.items.length, 2);
+  assert.deepEqual(calls.slice(4), ['A전자', '코스피']);
+  assert.equal(r.bodyStats.date, '2026-12-15');
+});
+
+test('AI 분석 재료: 기사 본문은 16건까지 (후보 뉴스 먼저)', () => {
+  const items = Array.from({ length: 30 }, (_, i) => ({ query: 'q', about: i % 2 ? '000001' : null, title: `t${i}`, desc: '', link: `https://x/${i}`, pubAt: Date.now(), body: `본문${i}` }));
+  const { text } = buildAnalysisInput({ coin: null, stock: { at: Date.now(), mood: { score: 50 }, candidates: [], news: { items } }, pplx: [] });
+  assert.equal((text.match(/본문: /g) || []).length, 16);
+  assert.ok(text.includes('본문: 본문1'));
+  assert.ok(text.includes('본문: 본문29')); // 후보 기사 15건 + 일반 1건
+  assert.ok(text.includes('본문: 본문0'));
+  assert.ok(!text.includes('본문: 본문2\n'));
+});

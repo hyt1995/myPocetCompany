@@ -44,7 +44,8 @@ export async function buildDigest() {
     collector: collector && {
       online: collector.online,
       lastSeenAt: collector.lastSeenAt,
-      lastRuns: Object.fromEntries(Object.entries(collector.lastRuns || {}).map(([k, r]) => [k, { at: r.at, ok: r.ok, errors: (r.errors || []).slice(0, 5) }])),
+      lastRuns: Object.fromEntries(Object.entries(collector.lastRuns || {}).map(([k, r]) => [k, { at: r.at, ok: r.ok, mode: r.mode || null, errors: (r.errors || []).slice(0, 5) }])),
+      newsBody: collector.newsBody || null,
     },
     researchGaps: brief ? { at: brief.at || null, gaps: brief.researchGaps || [] } : null,
   };
@@ -114,8 +115,13 @@ export function digestMarkdown(d) {
   if (c) {
     L.push(`- mpc-market: ${c.online ? '연결됨' : '연결 안 됨'} · 마지막 신호 ${kstTime(c.lastSeenAt)}`);
     for (const [k, x] of Object.entries(c.lastRuns || {})) {
-      L.push(`  - ${k} 마지막 수집 ${kstTime(x.at)} ${x.ok ? '정상' : '오류 있음'}`);
+      L.push(`  - ${k} 마지막 수집 ${kstTime(x.at)}${x.mode === 'fast' ? ' (장중 빠른 갱신)' : ''} ${x.ok ? '정상' : '오류 있음'}`);
       for (const e of x.errors || []) L.push(`    - ${e.where || ''}: ${e.message || e}`);
+    }
+    for (const [k, b] of Object.entries(c.newsBody || {})) {
+      if (!b?.tried) continue;
+      const fails = (b.hosts || []).filter((h) => h.fail > 0).slice(0, 6);
+      L.push(`  - ${k} 뉴스 본문 읽기 ${b.date}: ${b.ok}/${b.tried} 성공${fails.length ? ` · 실패 많은 언론사: ${fails.map((h) => `${h.host} ${h.fail}/${h.tried}(${Object.keys(h.reasons || {}).join('·')})`).join(', ')}` : ''}`);
     }
   } else L.push('- mpc-market: 상태 문서 없음');
   L.push('');

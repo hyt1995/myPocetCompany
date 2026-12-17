@@ -17,6 +17,24 @@ export async function getText(url, { headers = {}, timeoutMs = 15000 } = {}) {
   return res.text();
 }
 
+// 기사 HTML: 바이트로 받아서 글자 인코딩(EUC-KR 등)을 보고 푼다. 실패 이유를 짧게 (언론사별 기록용).
+export async function getHtml(url, { timeoutMs = 10000 } = {}) {
+  let res;
+  try {
+    res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'text/html' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
+  } catch (err) {
+    const e = new Error(/timeout|abort/i.test(`${err.name} ${err.message}`) ? 'timeout' : `error ${String(err.message).slice(0, 60)}`);
+    e.reason = /timeout|abort/i.test(`${err.name} ${err.message}`) ? 'timeout' : 'error';
+    throw e;
+  }
+  if (!res.ok) {
+    const e = new Error(`HTTP ${res.status} ${url.split('?')[0]}`);
+    e.reason = `http ${res.status}`;
+    throw e;
+  }
+  return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get('content-type') || '', finalUrl: res.url || url };
+}
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 실패해도 멈추지 않는다: [값 또는 null, 오류 메시지 또는 null]

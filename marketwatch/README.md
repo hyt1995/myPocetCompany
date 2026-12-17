@@ -7,6 +7,7 @@
 노트북 수집기 mpc-market (marketwatch/collector)          사이트 (Vercel)
   코인: 바이낸스·업비트·공포탐욕·코인게코·김프 ── 1시간 ──┐
   주식: 토스증권(지수·수급·순위·유의) + DART + KRX ─ 장 전·장중·장 후 ─┤→ Firestore mpc_mw_latest/*
+        + 장중 빠른 갱신 10분 (토스·후보 뉴스만, AI 없음) ──────────┤
   뉴스: 네이버 뉴스(검색어 + 급등 종목 이름) + 본문 ────────┘         │
                                                                      ▼
                                     /market 화면 ← AI 분석 (퍼플렉시티 검색 + Sonnet) 하루 3번 + 버튼
@@ -26,6 +27,17 @@
 | `collector/` | 노트북 수집기 (Node + 파이썬). `vendor/day_trader_kr` = day-trader-skill-kr(MIT) 의 토스·DART·KRX 코드 그대로 |
 | `test/` | `npm run test:marketwatch` (JS + 파이썬) |
 
+## 장중 빠른 갱신 (2026-12-17)
+- 조사 설정 `stock.intradayEveryMin` (기본 10분, 0 = 끔): 09:20~15:20 사이 매시 10분 전체 갱신 사이사이에 `kr_snapshot.py --fast`
+  (토스 지수·수급·순위·유의사항만) + 후보 종목 뉴스. 공시·KRX 는 마지막 전체 갱신 것. `mpc_mw_latest/stock` 의 `mode`('fast'|'full')·`fullAt`.
+  순위를 못 받으면 이전 자료를 덮어쓰지 않는다. 휴장일이면 아무것도 안 함.
+- 후보마다 `firstSeenAt` (오늘 장중 처음 후보가 된 시각, 수집기 메모리 — 다시 켜면 그때부터).
+- 뉴스 하루 장부 `collector/src/newsbook.js`: 같은 후보는 30분 안에 다시 검색 안 함(새 후보는 바로), 설정 검색어는 전체 갱신 때만,
+  본문은 기사마다 한 번만 시도, 기사마다 `seenAt`(수집기가 처음 본 시각).
+- 본문 읽기: 네이버 뉴스 주소 → 실패하면 언론사 원문 주소, 글자 인코딩(EUC-KR 등) 확인, 언론사 CMS 본문 영역 여러 개.
+  언론사별 성공·실패(이유: http 403·시간 초과·본문 못 찾음) 하루 기록 → `mpc_mw_status/collector.newsBody`, `/market` 수집기 칸, 개선 루프 디지스트.
+- AI 분석 재료의 기사 본문은 16건까지 (후보 뉴스 먼저) — 본문이 늘어도 비용이 예전과 비슷하게.
+
 ## Firestore (`mpc_mw_`)
 `latest/{coin|stock|brief}`, `snapshots/*` (갱신 기록), `briefs/*` (AI 분석 기록), `status/{collector|request}`, `settings/{current|v1..}`.
 
@@ -33,7 +45,7 @@
 `mpc_mw_status/perplexity`: 충전 기록(`credits`, 첫 기록 2026-12-13 $10) + 쓴 돈(`spentUsd`, 요청마다 +$0.005)·요청 수. `/market` AI 분석 칸에 남은 돈이 보이고, 새로 충전하면 화면에서 기록한다.
 
 ## 비용
-- 수집기: 무료 (공개 API·본인 키). Firestore 쓰기 하루 약 100번.
+- 수집기: 무료 (공개 API·본인 키). Firestore 쓰기 하루 약 100번 + 장중 빠른 갱신 하루 약 31번 × 3 (최신·기록·상태).
 - AI 분석 1번: 퍼플렉시티 2요청($0.01) + Sonnet 약 $0.06~0.14 (재료가 많을 때 입력 3~5만 토큰). 하루 3번(주말 포함) ≈ $0.2~0.45. 회사 AI 하루 한도(킬 스위치)에 같이 들어간다.
 
 ## 노트북 설치 (처음 한 번)

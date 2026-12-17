@@ -1,13 +1,15 @@
 // 시장 현황판 수집기 (노트북, pm2 이름 mpc-market). 매매 프로그램(mpc-worker)과 따로 돈다.
 //
-// - 코인: 매시 5분. 주식: 평일 08:30, 09:10~15:10 매시, 16:00 (한국 시간).
+// - 코인: 매시 5분. 주식: 평일 08:30, 09:10~15:10 매시, 16:00 (한국 시간) 전체 갱신.
+// - 주식 장중 빠른 갱신 (조사 설정 stock.intradayEveryMin, 기본 10분, AI 안 씀): 그 사이 09:20~15:20 에 토스 순위·후보·뉴스만 다시.
+//   공시·KRX 는 마지막 전체 갱신 것을 그대로 쓴다. 휴장일이면 건너뜀.
 // - 사이트 [지금 갱신] 버튼은 mpc_mw_status/request 문서를 바꾸고, 여기서 리스너로 받는다 (폴링 없음).
 // - 조사 설정(mpc_mw_settings/current)도 리스너로 받는다. 없거나 잘못되면 기본 설정.
 // - 연결 신호는 5분마다 mpc_mw_status/collector 에.
 // 실행: npm start (계속), npm run once (한 번만 모으고 끝, 점검용)
 
 import { DEFAULT_SETTINGS, cleanSettings } from '../../protocol.mjs';
-import { nextRunAt } from '../../compute.mjs';
+import { markFirstSeen, nextRunAt, nextStockRun } from '../../compute.mjs';
 import { collectCoin } from './coins.js';
 import { checkConfig, config, keyStatus } from './config.js';
 import { collectNews, newsMode } from './news.js';
@@ -24,8 +26,12 @@ const timers = {};
 const lastRuns = {};
 const startedAt = Date.now();
 const handled = { coin: startedAt, stock: startedAt };
+let lastFullStock = null; // 마지막 전체 갱신 결과 (빠른 갱신이 공시·KRX·휴장일 정보를 빌려 씀)
+let firstSeen = null; // 후보가 오늘 처음 후보가 된 시각
+const SUBJECT_REFRESH_MS = 30 * 60_000; // 같은 후보 뉴스는 30분 안에 다시 검색하지 않음
+const kstDate = (ms) => new Date(ms + 9 * 3600_000).toISOString().slice(0, 10);
 
-function newsPlan(kind, data) {
+function newsPlan(kind, data, mode) {
   const s = settings[kind];
   const subjects = [];
   if (kind === 'coin') {
@@ -37,27 +43,56 @@ function newsPlan(kind, data) {
     const pool = data.candidates?.length ? data.candidates : (data.rankings?.gainers || []).map((g) => ({ ...g }));
     for (const c of pool.slice(0, s.moverNews)) if (c.name) subjects.push({ query: c.name, about: c.symbol });
   }
-  return { keywords: s.newsKeywords, subjects, perQuery: settings.news.perQuery, bodyFetch: Math.ceil(settings.news.bodyFetch / 2) };
+  return {
+    keywords: s.newsKeywords,
+    subjects,
+    perQuery: settings.news.perQuery,
+    bodyFetch: Math.ceil(settings.news.bodyFetch / 2),
+    refreshMs: kind === 'stock' ? SUBJECT_REFRESH_MS : 0,
+    includeKeywords: mode !== 'fast',
+  };
 }
 
-async function run(kind, why) {
+async function run(kind, why, mode = 'full') {
   if (running[kind]) return;
+  const fast = kind === 'stock' && mode === 'fast';
+  // 빠른 갱신: 오늘 전체 갱신이 휴장일이라고 했으면 아무것도 안 함 (토스 호출·DB 쓰기 없음)
+  if (fast && lastFullStock?.calendar?.open === false && lastFullStock.calendar.date === kstDate(Date.now())) return;
   running[kind] = true;
   const t0 = Date.now();
   try {
-    log(`[${kind}] 수집 시작 (${why})`);
-    const data = kind === 'coin' ? await collectCoin(settings) : await collectStock(settings);
+    log(`[${kind}] 수집 시작 (${why}${fast ? ', 빠른 갱신' : ''})`);
+    const data = kind === 'coin' ? await collectCoin(settings) : await collectStock(settings, { fast, carry: lastFullStock });
+    if (fast && !data.rankings) {
+      // 빠른 갱신이 순위를 못 받으면 이전 자료를 덮어쓰지 않는다 (빈 후보·모르는 분위기로 매매 직원이 헷갈리지 않게)
+      throw new Error(`빠른 갱신 실패, 이전 자료 유지: ${data.errors.map((e) => e.message).join(' / ').slice(0, 240)}`);
+    }
+    if (fast && data.calendar?.open === false) {
+      lastFullStock = { ...(lastFullStock || {}), calendar: data.calendar };
+      log('[stock] 휴장일 — 빠른 갱신 건너뜀');
+      return;
+    }
+    if (kind === 'stock') {
+      const m = markFirstSeen(firstSeen, data.candidates, Date.now(), data.calendar?.open !== false);
+      firstSeen = m.book;
+      data.candidates = m.candidates;
+    }
     const skipNews = kind === 'stock' && data.calendar && data.calendar.open === false && why === 'schedule';
-    data.news = skipNews ? { mode: newsMode(), queries: [], items: [], skipped: '휴장일' } : await collectNews(newsPlan(kind, data), data.errors);
+    data.news = skipNews ? { mode: newsMode(), queries: [], items: [], skipped: '휴장일' } : await collectNews(kind, newsPlan(kind, data, mode), data.errors);
+    if (kind === 'stock' && !fast && data.rankings) lastFullStock = { calendar: data.calendar, dart: data.dart, krx: data.krx, keys: data.keys, notes: data.notes, fullAt: data.fullAt };
     data.settingsVersion = settingsVersion;
     data.tookMs = Date.now() - t0;
     await saveLatest(kind, data);
     await saveSnapshot(kind, data);
-    lastRuns[kind] = { at: Date.now(), ok: !data.errors.length, errors: data.errors.slice(0, 8), tookMs: data.tookMs, why };
-    await saveStatus({ lastRuns, keys: keyStatus(), newsMode: newsMode(), stockKeys: kind === 'stock' ? data.keys : undefined });
-    log(`[${kind}] 저장 (점수 ${data.mood?.score ?? '-'}, 뉴스 ${data.news.items.length}건, 오류 ${data.errors.length}건, ${data.tookMs}ms)`);
+    lastRuns[kind] = { at: Date.now(), ok: !data.errors.length, errors: data.errors.slice(0, 8), tookMs: data.tookMs, why, mode: fast ? 'fast' : 'full' };
+    const newsBody = data.news.bodyStats ? { [kind]: data.news.bodyStats } : undefined;
+    await saveStatus({ lastRuns, keys: keyStatus(), newsMode: newsMode(), stockKeys: kind === 'stock' && !fast ? data.keys : undefined, newsBody });
+    const b = data.news.bodyStats;
+    log(
+      `[${kind}] 저장 (점수 ${data.mood?.score ?? '-'}, 뉴스 ${data.news.items.length}건·검색 ${data.news.searched ?? '-'}번, 본문 오늘 ${b ? `${b.ok}/${b.tried}` : '-'}, 오류 ${data.errors.length}건, ${data.tookMs}ms)`,
+    );
   } catch (err) {
-    lastRuns[kind] = { at: Date.now(), ok: false, errors: [{ where: 'run', message: String(err.message).slice(0, 300) }], why };
+    lastRuns[kind] = { at: Date.now(), ok: false, errors: [{ where: 'run', message: String(err.message).slice(0, 300) }], why, mode: fast ? 'fast' : 'full' };
     log(`[${kind}] 실패:`, err.message);
     await saveStatus({ lastRuns }).catch(() => {});
   } finally {
@@ -67,12 +102,12 @@ async function run(kind, why) {
 
 function schedule(kind) {
   clearTimeout(timers[kind]);
-  const at = nextRunAt(kind);
+  const next = kind === 'stock' ? nextStockRun(Date.now(), settings.stock.intradayEveryMin) : { at: nextRunAt(kind), mode: 'full' };
   timers[kind] = setTimeout(async () => {
-    await run(kind, 'schedule');
+    await run(kind, 'schedule', next.mode);
     schedule(kind);
-  }, Math.max(1000, at - Date.now()));
-  saveStatus({ nextRuns: { [kind]: at } }).catch(() => {});
+  }, Math.max(1000, next.at - Date.now()));
+  saveStatus({ nextRuns: { [kind]: next.at } }).catch(() => {});
 }
 
 async function main() {
@@ -96,7 +131,8 @@ async function main() {
       const { settings: s } = cleanSettings(doc?.settings || {});
       settings = s || DEFAULT_SETTINGS;
       settingsVersion = doc?.version || 0;
-      log(`조사 설정 v${settingsVersion} 적용`);
+      log(`조사 설정 v${settingsVersion} 적용 (장중 빠른 갱신 ${settings.stock.intradayEveryMin ? `${settings.stock.intradayEveryMin}분` : '끔'})`);
+      if (timers.stock && !running.stock) schedule('stock'); // 간격이 바뀌었을 수 있으니 다음 시각 다시
     },
     (err) => log('설정 리스너 오류:', err.message),
   );

@@ -76,11 +76,23 @@ class SnapshotTest(unittest.TestCase):
         os.environ.update(self.env)
         os.chdir(self.cwd)
 
-    def run_main(self):
+    def run_main(self, *extra):
         buf = io.StringIO()
         with redirect_stdout(buf):
-            kr_snapshot.main(["--top", "10", "--data-dir", os.path.join(self.tmp, "data")])
+            kr_snapshot.main(["--top", "10", "--data-dir", os.path.join(self.tmp, "data")] + list(extra))
         return json.loads(buf.getvalue())
+
+    def test_fast_skips_dart_krx(self):
+        os.environ["DART_API_KEY"] = "x"  # 키가 있어도 빠른 갱신은 공시·KRX 를 부르지 않는다
+        os.environ["KRX_API_KEY"] = "y"
+        d = self.run_main("--fast")
+        self.assertEqual(d["mode"], "fast")
+        self.assertIsNone(d["dart"])
+        self.assertIsNone(d["krx"])
+        self.assertNotIn("dart", d["keys"])
+        self.assertEqual(d["errors"], [])
+        self.assertEqual(d["rankings"]["gainers"][0]["symbol"], "111111")
+        self.assertEqual(d["warnings"], {"111111": ["투자주의"]})
 
     def test_toss_parts(self):
         d = self.run_main()
@@ -100,6 +112,7 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(g["name"], "종목1")
         self.assertEqual(d["warnings"], {"111111": ["투자주의"]})
         self.assertTrue(d["calendar"]["open"])
+        self.assertEqual(d["mode"], "full")
 
 
 if __name__ == "__main__":

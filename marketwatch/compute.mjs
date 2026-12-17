@@ -188,6 +188,54 @@ export function nextRunAt(kind, nowMs = Date.now()) {
   return nowMs + 3600_000;
 }
 
+// 장중 빠른 갱신 (AI 없음): 09:00 기준 everyMin 분마다 09:10~15:20, 전체 갱신 슬롯과 겹치면 전체 갱신이 한다.
+const FAST_FIRST = 9 * 60 + 10;
+const FAST_LAST = 15 * 60 + 20;
+const FULL_MINUTES = new Set(STOCK_SLOTS.map(([h, m]) => h * 60 + m));
+
+export function fastSlotsOfDay(everyMin) {
+  const every = Math.round(Number(everyMin) || 0);
+  if (every < 5) return [];
+  const out = [];
+  for (let m = 9 * 60 + every; m <= FAST_LAST; m += every) if (m >= FAST_FIRST && !FULL_MINUTES.has(m)) out.push(m);
+  return out;
+}
+
+// 다음 주식 실행: { at, mode: 'full' | 'fast' }. everyMin 0 이면 전체 갱신만 (예전과 같음)
+export function nextStockRun(nowMs = Date.now(), everyMin = 0) {
+  const full = nextRunAt('stock', nowMs);
+  const slots = fastSlotsOfDay(everyMin);
+  if (!slots.length) return { at: full, mode: 'full' };
+  const k = new Date(nowMs + KST);
+  for (let add = 0; add < 8; add += 1) {
+    const day = new Date(Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate() + add));
+    const wd = day.getUTCDay();
+    if (wd === 0 || wd === 6) continue;
+    for (const m of slots) {
+      const t = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 0, m) - KST;
+      if (t > nowMs) return t < full ? { at: t, mode: 'fast' } : { at: full, mode: 'full' };
+    }
+  }
+  return { at: full, mode: 'full' };
+}
+
+// 후보가 오늘 처음 후보가 된 시각 (수집기 메모리, 날이 바뀌면 새로). 단계 E '뉴스 → 종목' 과 stocklab Q2 비교 재료.
+// 장중(09:00~15:30, 장 운영일)에만 센다. 장 전 08:30 후보는 어제 순위라 firstSeenAt 이 null.
+export function markFirstSeen(book, candidates, nowMs = Date.now(), openDay = true) {
+  const k = new Date(nowMs + KST);
+  const date = k.toISOString().slice(0, 10);
+  const minutes = k.getUTCHours() * 60 + k.getUTCMinutes();
+  const seen = book?.date === date ? { ...book.seen } : {};
+  if (!openDay || minutes < 9 * 60 || minutes > 15 * 60 + 30) {
+    return { book: { date, seen }, candidates: (candidates || []).map((c) => ({ ...c, firstSeenAt: seen[c.symbol] || null })) };
+  }
+  const out = (candidates || []).map((c) => {
+    if (!seen[c.symbol]) seen[c.symbol] = nowMs;
+    return { ...c, firstSeenAt: seen[c.symbol] };
+  });
+  return { book: { date, seen }, candidates: out };
+}
+
 // ---------------------------------------------------------------- 글 정리
 
 const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&apos;': "'", '&nbsp;': ' ' };
@@ -212,29 +260,107 @@ export function stripTags(s) {
     .trim();
 }
 
-// 기사 HTML → 본문 글 (네이버 뉴스 본문 영역을 먼저 찾고, 없으면 <article>, 없으면 <p> 들)
+// 여는 태그(openRe 가 찾은 곳)부터 짝이 맞는 닫는 태그까지의 안쪽 HTML (div 안에 div 가 있어도 끝까지)
+export function innerOfTag(src, openRe) {
+  const m = openRe.exec(src);
+  if (!m) return null;
+  const tag = (m[0].match(/^<([a-z0-9]+)/i) || [])[1]?.toLowerCase();
+  if (!tag) return null;
+  const start = m.index + m[0].length;
+  const re = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi');
+  re.lastIndex = start;
+  let depth = 1;
+  let t;
+  while ((t = re.exec(src))) {
+    depth += t[1] ? -1 : 1;
+    if (depth === 0) return src.slice(start, t.index);
+  }
+  return src.slice(start);
+}
+
+// 본문 영역 후보 (네이버 뉴스 → 많이 쓰는 언론사 CMS → <article>). 위에서부터 120자 넘는 첫 영역.
+const BODY_AREAS = [
+  /<(?:article|div)[^>]*\bid=["']dic_area["'][^>]*>/i, // 네이버 뉴스
+  /<div[^>]*\bid=["']newsct_article["'][^>]*>/i,
+  /<div[^>]*\bid=["']newsEndContents["'][^>]*>/i, // 네이버 스포츠·연예
+  /<div[^>]*\bid=["']articleBodyContents["'][^>]*>/i,
+  /<[a-z]+[^>]*\bitemprop=["']articleBody["'][^>]*>/i, // 표준 표시 (많은 언론사)
+  /<div[^>]*\bid=["']article-view-content-div["'][^>]*>/i, // 엔디소프트 CMS (지역·전문지 다수)
+  /<div[^>]*\bid=["'](?:articleBody|article_body|articeBody|newsView|news_body_area|textBody|articleText|CmAdContent)["'][^>]*>/i,
+  /<div[^>]*\bclass=["'][^"']*\b(?:article_body|article-body|articleBody|art_body|news_body|news_text|view_con|article_txt|story-news|article_view|news_cnt_detail_wrap|text_area)\b[^"']*["'][^>]*>/i,
+  /<article[^>]*>/i,
+];
+
+// 기사 HTML → 본문 글 (위 영역 → 없으면 <p> 들)
 export function extractArticleText(html, maxChars = 1500) {
-  const src = String(html || '');
-  const pick = [
-    /<article[^>]*id=["']dic_area["'][^>]*>([\s\S]*?)<\/article>/i,
-    /<div[^>]*id=["']dic_area["'][^>]*>([\s\S]*?)<\/div>\s*<\/div>/i,
-    /<div[^>]*id=["']newsct_article["'][^>]*>([\s\S]*?)<\/div>\s*<\/div>/i,
-    /<div[^>]*id=["']articleBodyContents["'][^>]*>([\s\S]*?)<\/div>/i,
-    /<article[^>]*>([\s\S]*?)<\/article>/i,
-  ];
+  const src = String(html || '').replace(/<(figcaption|figure|aside|nav|header|footer|button|select)\b[\s\S]*?<\/\1>/gi, ' ');
   let text = '';
-  for (const re of pick) {
-    const m = src.match(re);
-    if (m) {
-      text = stripTags(m[1]);
-      if (text.length > 120) break;
-    }
+  for (const re of BODY_AREAS) {
+    const inner = innerOfTag(src, new RegExp(re.source, re.flags));
+    if (inner == null) continue;
+    text = stripTags(inner);
+    if (text.length > 120) break;
   }
   if (text.length <= 120) {
     const ps = [...src.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => stripTags(m[1])).filter((t) => t.length > 30);
-    text = ps.join('\n');
+    if (ps.join('\n').length > text.length) text = ps.join('\n');
   }
   return text.replace(/\n{2,}/g, '\n').slice(0, maxChars);
+}
+
+// 언론사 주소 → 호스트 (www. 뺌). 본문 읽기 성공·실패를 언론사별로 센다.
+export function newsHost(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '').toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+// 글자 인코딩: 응답 머리(content-type) → 문서 앞쪽 <meta charset> → utf-8. 국내 언론사는 EUC-KR 이 아직 많다.
+export function charsetOf(contentType, headAscii = '') {
+  const pick = (s) => (String(s || '').match(/charset\s*=\s*["']?([a-z0-9_\-]+)/i) || [])[1];
+  const raw = (pick(contentType) || pick(headAscii) || 'utf-8').toLowerCase();
+  if (['euc-kr', 'euc_kr', 'euckr', 'ks_c_5601-1987', 'ksc5601', 'cp949', 'ms949', 'x-windows-949', 'uhc'].includes(raw)) return 'euc-kr';
+  return raw === 'utf8' ? 'utf-8' : raw;
+}
+
+// 바이트 → 글 (모르는 인코딩이면 utf-8)
+export function decodeHtml(bytes, contentType = '') {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  let head = '';
+  for (let i = 0; i < Math.min(u8.length, 4096); i += 1) head += u8[i] < 128 ? String.fromCharCode(u8[i]) : ' ';
+  const cs = charsetOf(contentType, head);
+  try {
+    return new TextDecoder(cs).decode(u8);
+  } catch {
+    return new TextDecoder('utf-8').decode(u8);
+  }
+}
+
+// 언론사별 본문 읽기 기록에 한 번 더하기 (reason: 'ok' | 'http 403' | 'timeout' | 'short' | 'error')
+export function tallyBody(stats, host, reason, nowMs = Date.now()) {
+  const date = new Date(nowMs + KST).toISOString().slice(0, 10);
+  const s = stats?.date === date ? stats : { date, tried: 0, ok: 0, hosts: {} };
+  const h = s.hosts[host || '?'] || { tried: 0, ok: 0, reasons: {} };
+  h.tried += 1;
+  s.tried += 1;
+  if (reason === 'ok') {
+    h.ok += 1;
+    s.ok += 1;
+  } else h.reasons[reason] = (h.reasons[reason] || 0) + 1;
+  s.hosts[host || '?'] = h;
+  return s;
+}
+
+// 화면·디지스트용 요약: 실패 많은 언론사 순 (상위 n)
+export function bodyStatsSummary(stats, n = 12) {
+  if (!stats) return null;
+  const hosts = Object.entries(stats.hosts || {})
+    .map(([host, h]) => ({ host, tried: h.tried, ok: h.ok, fail: h.tried - h.ok, reasons: h.reasons }))
+    .sort((a, b) => b.fail - a.fail || b.tried - a.tried)
+    .slice(0, n);
+  return { date: stats.date, tried: stats.tried, ok: stats.ok, hosts };
 }
 
 // RSS → [{title, link, pubAt}]

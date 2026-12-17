@@ -24,7 +24,7 @@ export function saveSnapshot(kind, data) {
   const slim =
     kind === 'coin'
       ? { mood: data.mood, moodInputs: data.moodInputs, btc: data.btc, kimchiPremiumPct: data.kimchiPremiumPct, candidates: data.candidates, movers: data.movers }
-      : { mood: data.mood, moodInputs: data.moodInputs, indices: data.indices, candidates: data.candidates, dartHot: (data.dart?.hot || []).slice(0, 10) };
+      : { mode: data.mode || 'full', mood: data.mood, moodInputs: data.moodInputs, indices: data.indices, candidates: data.candidates, dartHot: data.mode === 'fast' ? [] : (data.dart?.hot || []).slice(0, 10) };
   return addDoc(collection(db, COLLECTIONS.snapshots), clean({ kind, at: Date.now(), ...slim }));
 }
 

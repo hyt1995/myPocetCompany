@@ -13,6 +13,7 @@ const pct = (x) => (x == null || !Number.isFinite(Number(x)) ? '-' : `${x > 0 ? 
 const cls = (x) => (x > 0 ? 'up' : x < 0 ? 'down' : '');
 const eok = (krw) => (krw == null ? '-' : `${Math.round(krw / 1e8).toLocaleString('ko-KR')}억`);
 const musd = (usd) => (usd == null ? '-' : `$${(usd / 1e6).toFixed(0)}M`);
+const hm = (ms) => (ms ? new Date(ms + 9 * 3600_000).toISOString().slice(11, 16) : '');
 const ago = (ms) => {
   if (!ms) return '없음';
   const m = Math.round((Date.now() - ms) / 60000);
@@ -223,13 +224,16 @@ function StockPanel({ stock }) {
           · {n}
         </p>
       ))}
-      <p className="hint" style={{ marginTop: 12 }}>후보 (상승률 상위 ∩ 거래대금 상위)</p>
+      <p className="hint" style={{ marginTop: 12 }}>
+        후보 (상승률 상위 ∩ 거래대금 상위){stock.mode === 'fast' ? ` · 장중 빠른 갱신 ${hm(stock.at)} (공시·KRX 는 ${hm(stock.fullAt) || '-'} 것)` : ''}
+      </p>
       <ul style={{ paddingLeft: 18, marginTop: 4 }}>
         {(stock.candidates || []).map((c) => (
           <li key={c.symbol}>
             {c.name} <span className="hint">{c.symbol}</span> <span className={cls(c.changePct)}>{pct(c.changePct)}</span>{' '}
             <span className="hint">
-              거래대금 {eok(c.tradingAmount)} · {c.amountRank}위{c.warnings?.length ? ` · 유의: ${c.warnings.join(', ')}` : ''}
+              거래대금 {eok(c.tradingAmount)} · {c.amountRank}위{c.firstSeenAt ? ` · 처음 후보 ${hm(c.firstSeenAt)}` : ''}
+              {c.warnings?.length ? ` · 유의: ${c.warnings.join(', ')}` : ''}
             </span>
           </li>
         ))}
@@ -279,6 +283,36 @@ function News({ items }) {
   );
 }
 
+// 뉴스 본문 읽기: 오늘 성공/시도, 실패 많은 언론사 (이유별)
+const REASON = { short: '본문 못 찾음', timeout: '시간 초과', error: '연결 오류', 'no-link': '주소 없음' };
+function BodyStats({ stats }) {
+  const kinds = ['stock', 'coin'].filter((k) => stats?.[k]?.tried);
+  if (!kinds.length) return null;
+  return (
+    <details style={{ marginTop: 6 }}>
+      <summary className="hint">
+        뉴스 본문 읽기 오늘{' '}
+        {kinds.map((k) => `${k === 'stock' ? '주식' : '코인'} ${stats[k].ok}/${stats[k].tried}`).join(' · ')}
+      </summary>
+      {kinds.map((k) => (
+        <ul key={k} style={{ paddingLeft: 18 }}>
+          {(stats[k].hosts || [])
+            .filter((h) => h.fail > 0)
+            .map((h) => (
+              <li key={h.host} className="hint">
+                {k === 'stock' ? '주식' : '코인'} · {h.host}: 실패 {h.fail}/{h.tried} (
+                {Object.entries(h.reasons || {})
+                  .map(([r, n]) => `${REASON[r] || r} ${n}`)
+                  .join(', ')}
+                )
+              </li>
+            ))}
+        </ul>
+      ))}
+    </details>
+  );
+}
+
 function SettingsEditor({ doc, onSave, busy }) {
   const s = doc?.settings || DEFAULT_SETTINGS;
   const [coinKw, setCoinKw] = useState(s.coin.newsKeywords.join(', '));
@@ -286,6 +320,7 @@ function SettingsEditor({ doc, onSave, busy }) {
   const [notes, setNotes] = useState(s.notes || '');
   const [bodyFetch, setBodyFetch] = useState(s.news.bodyFetch);
   const [pq, setPq] = useState(s.ai.perplexityQueries);
+  const [every, setEvery] = useState(s.stock.intradayEveryMin ?? DEFAULT_SETTINGS.stock.intradayEveryMin);
   const [reason, setReason] = useState('');
   const split = (t) => t.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
   return (
@@ -304,6 +339,10 @@ function SettingsEditor({ doc, onSave, busy }) {
           <input type="number" min={0} max={30} value={bodyFetch} onChange={(e) => setBodyFetch(e.target.value)} />
         </label>
         <label className="hint">
+          장중 빠른 갱신 (분, 0=끔)
+          <input type="number" min={0} max={60} value={every} onChange={(e) => setEvery(e.target.value)} />
+        </label>
+        <label className="hint">
           퍼플렉시티 검색어 수
           <input type="number" min={0} max={15} value={pq} onChange={(e) => setPq(e.target.value)} />
         </label>
@@ -319,7 +358,7 @@ function SettingsEditor({ doc, onSave, busy }) {
           onSave(
             {
               coin: { ...s.coin, newsKeywords: split(coinKw) },
-              stock: { ...s.stock, newsKeywords: split(stockKw) },
+              stock: { ...s.stock, newsKeywords: split(stockKw), intradayEveryMin: Number(every) },
               news: { ...s.news, bodyFetch: Number(bodyFetch) },
               ai: { ...s.ai, perplexityQueries: Number(pq) },
               notes,
@@ -466,7 +505,9 @@ export default function MarketConsole() {
         </div>
         <p className="hint">
           마지막 신호 {ago(c.lastSeenAt)} · 코인 {ago(runs.coin?.at)} · 주식 {ago(runs.stock?.at)}
+          {runs.stock?.mode === 'fast' ? ' (장중 빠른 갱신)' : ''}
         </p>
+        <BodyStats stats={c.newsBody} />
         <div className="chips">
           <span className={`chip ${keys.toss ? 'chip-on' : ''}`}>토스 {keys.toss ? '있음' : '없음'}</span>
           <span className={`chip ${keys.dart ? 'chip-on' : ''}`}>DART {keys.dart ? '있음' : '없음'}</span>

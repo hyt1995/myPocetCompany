@@ -9,6 +9,7 @@ day-trader-skill-kr (MIT) 의 krcommon (토스증권 시세 클라이언트, DAR
   KRX_API_KEY                          KRX Open API (전 거래일 전 종목: 오른 종목 수·내린 종목 수)
 
 실행: python3 kr_snapshot.py --top 30 --data-dir <캐시 폴더>
+     python3 kr_snapshot.py --top 30 --fast   (장중 빠른 갱신: 토스 부분만. 공시·KRX 는 건너뛰고 수집기가 매시 전체 갱신 것을 씀)
 """
 
 import argparse
@@ -246,6 +247,7 @@ def main(argv=None):
     ap.add_argument("--top", type=int, default=30)
     ap.add_argument("--data-dir", default=os.path.join(HERE, "..", "data"))
     ap.add_argument("--warnings", type=int, default=10, help="유의사항을 볼 후보 수")
+    ap.add_argument("--fast", action="store_true", help="장중 빠른 갱신: 공시(DART)·KRX 를 건너뛴다")
     a = ap.parse_args(argv)
 
     os.makedirs(a.data_dir, exist_ok=True)
@@ -253,7 +255,7 @@ def main(argv=None):
     out = Out()
     d = out.doc
     d.update({"calendar": None, "indices": None, "investors": None, "rankings": None, "warnings": None,
-              "dart": None, "krx": None})
+              "dart": None, "krx": None, "mode": "fast" if a.fast else "full"})
 
     c = toss_client(out)
     if c is not None:
@@ -285,7 +287,8 @@ def main(argv=None):
             for r in d["rankings"][k][:a.top]:
                 if r["symbol"] not in symbols:
                     symbols.append(r["symbol"])
-    for name, fn in (("dart", lambda: dart_part(out, symbols)), ("krx", lambda: krx_part(out))):
+    slow = (("dart", lambda: dart_part(out, symbols)), ("krx", lambda: krx_part(out)))
+    for name, fn in (() if a.fast else slow):
         try:
             d[name] = fn()
         except Exception as e:  # noqa: BLE001

@@ -112,5 +112,10 @@ export async function listSnapshots(count = 48) {
 export async function getCollectorStatus() {
   const s = await read(COLLECTIONS.status, 'collector');
   if (!s) return { online: false };
-  return { online: Boolean(s.lastSeenAt && Date.now() - s.lastSeenAt < COLLECTOR_ONLINE_MS), lastSeenAt: s.lastSeenAt || null, lastRuns: s.lastRuns || {} };
+  return {
+    online: Boolean(s.lastSeenAt && Date.now() - s.lastSeenAt < COLLECTOR_ONLINE_MS),
+    lastSeenAt: s.lastSeenAt || null,
+    lastRuns: s.lastRuns || {},
+    newsBody: s.newsBody || null, // 언론사별 뉴스 본문 읽기 성공·실패 (오늘)
+  };
 }

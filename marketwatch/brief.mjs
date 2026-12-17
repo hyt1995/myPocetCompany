@@ -6,6 +6,7 @@ const fmt = (x, d = 2) => (x == null || !Number.isFinite(Number(x)) ? '-' : Numb
 const eok = (krw) => (krw == null ? '-' : `${Math.round(krw / 1e8).toLocaleString('ko-KR')}억`);
 const musd = (usd) => (usd == null ? '-' : `$${(usd / 1e6).toFixed(0)}M`);
 const kst = (ms) => (ms ? new Date(ms + 9 * 3600_000).toISOString().slice(5, 16).replace('T', ' ') : '-');
+const MAX_BODIES = 16; // AI 분석 재료에 넣는 기사 본문 수 (예전 갱신 1번 본문 수 = 주식 8 + 코인 8)
 
 // 퍼플렉시티 검색어 (설정 수 안에서, 주식 후보 먼저)
 export function perplexityQueries(coin, stock, max = 10) {
@@ -74,13 +75,16 @@ export function buildAnalysisInput({ coin, stock, pplx = [], settings = {}, now 
     for (const n of stock.notes || []) lines.push(`(참고) ${n}`);
   }
 
-  const news = [...(stock?.news?.items || []), ...(coin?.news?.items || [])];
+  const news = [...(stock?.news?.items || []), ...(coin?.news?.items || [])].slice(0, 70);
   if (news.length) {
+    // 본문은 MAX_BODIES 건까지만 (후보 뉴스 먼저) — 장중 갱신으로 본문 읽은 기사가 늘어도 AI 입력·비용이 예전과 비슷하게
+    const withBody = news.filter((it) => it.body);
+    const bodyOk = new Set([...withBody.filter((it) => it.about), ...withBody.filter((it) => !it.about)].slice(0, MAX_BODIES));
     lines.push('\n## 뉴스 (네이버, 최신순. 본문이 있으면 일부)');
-    for (const it of news.slice(0, 70)) {
+    for (const it of news) {
       const ref = addSource('n', it.originalLink || it.link, it.title);
       lines.push(`[${ref}] (${it.about ? `후보 ${it.about}` : `검색어 ${it.query}`}, ${kst(it.pubAt)}) ${it.title} — ${it.desc}`);
-      if (it.body) lines.push(`    본문: ${it.body.slice(0, 700).replace(/\n/g, ' ')}`);
+      if (bodyOk.has(it)) lines.push(`    본문: ${it.body.slice(0, 700).replace(/\n/g, ' ')}`);
     }
   }
 
