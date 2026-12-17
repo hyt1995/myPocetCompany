@@ -73,6 +73,24 @@ export function marketContext({ stock, brief }, nowMs) {
   };
 }
 
+// 시장 현황판 자료가 오늘 장중(09:00 이후)에 모은 것인가. 아니면(장 전 08:30 자료·어제 자료) 새로 사지 않는다 (12/15 강세장 직원이 09:05 에 전날 기준으로 매수).
+export function isIntradayToday(stock, nowMs) {
+  if (!stock?.at) return false;
+  const s = kst(stock.at);
+  return s.date === kst(nowMs).date && s.minutes >= 9 * 60;
+}
+
+// 그날 손해 보고 판 종목 (장부 risk 칸). 날이 바뀌면 새로. 같은 날 같은 종목을 다시 사지 않는 데 쓴다.
+export function riskToday(ledger, date) {
+  const r = ledger?.risk;
+  return r?.day === date ? r : { day: date, stopped: [] };
+}
+function bumpRisk(ledger, date, symbol, pnl) {
+  const r = riskToday(ledger, date);
+  const stopped = pnl < 0 && !r.stopped.includes(symbol) ? [...r.stopped, symbol].slice(-30) : r.stopped;
+  return { day: date, stopped };
+}
+
 // 보유 종목 팔지 판단
 export function exitReason(pos, price, rules, nowMs) {
   const e = pos.avgPrice;
@@ -91,10 +109,9 @@ export function exitReason(pos, price, rules, nowMs) {
 
 // 한 번의 판단. quotes: Map(symbol → { price }) 토스 현재가.
 // 반환: { sells: [{symbol, price, reason}], buys: [{symbol, name, price, qty, reason}], skipped: [{symbol, why}], notes: [] }
-export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) {
-  const out = { sells: [], buys: [], skipped: [], notes: [] };
-  const now = kst(nowMs);
-
+// 보유 종목만 팔지 판단 (노트북이 1분마다, 5분 판단 사이에도 부른다)
+export function decideExits({ rules, positions, quotes, nowMs }) {
+  const out = { sells: [], notes: [] };
   for (const p of positions) {
     const q = quotes.get(p.symbol);
     if (!q?.price) {
@@ -104,6 +121,13 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) 
     const reason = exitReason(p, q.price, rules, nowMs);
     if (reason) out.sells.push({ symbol: p.symbol, price: q.price, reason });
   }
+  return out;
+}
+
+export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) {
+  const ex = decideExits({ rules, positions, quotes, nowMs });
+  const out = { sells: ex.sells, buys: [], skipped: [], notes: ex.notes };
+  const now = kst(nowMs);
 
   const f = rules.filters;
   const ws = minutesOf(rules.entry.windowStart);
@@ -122,6 +146,10 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) 
     out.notes.push(`시장 현황판 자료가 ${f.maxDataAgeMin}분보다 오래돼서 새로 사지 않음`);
     return out;
   }
+  if (!isIntradayToday(stock, nowMs)) {
+    out.notes.push('오늘 장중 시장 현황판 자료가 아직 없어서(장 전 자료) 새로 사지 않음');
+    return out;
+  }
   if (f.stockMoodMin != null) {
     const mood = stock.mood?.score;
     if (mood == null || mood < f.stockMoodMin) {
@@ -134,6 +162,7 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) 
     return out;
   }
 
+  const stoppedToday = new Set(riskToday(ledger, now.date).stopped);
   const held = new Set(positions.map((p) => p.symbol));
   const selling = new Set(out.sells.map((s) => s.symbol));
   let slots = rules.sizing.maxPositions - positions.filter((p) => !selling.has(p.symbol)).length;
@@ -145,6 +174,10 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) 
     const skip = (why) => out.skipped.push({ symbol: u.symbol, name: u.name, why });
     if (held.has(u.symbol)) {
       skip('이미 보유');
+      continue;
+    }
+    if (stoppedToday.has(u.symbol)) {
+      skip('오늘 손해 보고 판 종목 (그날 다시 안 삼)');
       continue;
     }
     if (f.excludeWarnings && u.warnings.length) {
@@ -219,6 +252,7 @@ export function applySell(ledger, pos, price, nowMs, reason, context = {}) {
   const win = pnl > 0;
   const nextLedger = {
     ...ledger,
+    risk: bumpRisk(ledger, kst(nowMs).date, pos.symbol, pnl),
     cash: ledger.cash + proceeds,
     realizedPnl: (ledger.realizedPnl || 0) + pnl,
     fees: (ledger.fees || 0) + fee + tax,

@@ -31,6 +31,7 @@ export const MARKET_DOCS = { col: 'mpc_mw_latest', stock: 'stock', brief: 'brief
 export const WORKER_ONLINE_MS = 12 * 60_000;
 export const COMMAND_TTL_MS = 5 * 60_000; // 실제 주문 명령은 5분 지나면 실행 안 함
 export const TICK_MINUTES = 5; // 장중 5분마다 판단
+export const EXIT_CHECK_MINUTES = 1; // 보유 종목 팔기(목표·손절·트레일링·시각)는 1분마다 확인
 export const PAPER_SLIPPAGE = 0.001; // 모의 체결: 살 때 +0.1%, 팔 때 -0.1% (호가 차이 흉내)
 export const COMMISSION_RATE = 0.00015; // 토스증권 국내 주식 수수료 (본인 계좌 수수료율과 다를 수 있음)
 export const SELL_TAX_RATE = 0.002; // 2026년 매도 거래세 (코스피·코스닥 0.20%)
@@ -201,6 +202,7 @@ export function describeRules(r) {
   else if (r.exit.closeAt) ex.push(`${r.exit.maxHoldDays}거래일째 ${r.exit.closeAt}`);
   else ex.push(`${r.exit.maxHoldDays}거래일 지난 뒤 첫 확인`);
   lines.push(`팔 조건 (먼저 닿는 것): ${ex.join(' / ')}.`);
+  lines.push('보유 종목은 1분마다 팔 조건을 확인해요. 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않고, 그날 손해 보고 판 종목은 그날 다시 사지 않아요.');
   lines.push('모의 체결은 그때 토스 현재가에 ±0.1% 불리하게, 수수료 0.015%·매도세 0.20% 를 뺀 값이에요.');
   return lines;
 }
@@ -208,7 +210,8 @@ export function describeRules(r) {
 export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-stock)이 할 수 있는 일:
 - 장 운영일(토스 장 운영 정보)의 09:05~15:15 사이 5분마다 직원(전략)별로 판단. 시세는 토스증권 현재가.
 - 종목 고르기: 시장 현황판 후보 / AI 분석 지켜볼 종목 / 정해 둔 종목. 거르기: 주식 분위기 점수, 전일 대비 등락률 범위, 유의사항, AI 피할 종목.
-- 팔기: 목표 이익 %, 손절 %, 최고가 대비 하락 %(트레일링), 정한 시각 정리(단타) 또는 최대 보유일.
+- 팔기: 목표 이익 %, 손절 %, 최고가 대비 하락 %(트레일링), 정한 시각 정리(단타) 또는 최대 보유일. 보유 종목은 5분 판단 사이에도 1분마다 확인.
+- 항상 지키는 것: 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않음(장 전·어제 자료로 안 삼), 그날 손해 보고 판 종목은 그날 다시 안 삼.
 - 모의매매: 직원별 모의 장부(현금·보유·손익), 수수료·매도세 반영, 주 단위, 호가 단위.
 - 실제 주문: 사장님이 화면에서 누른 서명된 명령만 (시장가·지정가, 매수·매도, 취소). 노트북 .env 의 TOSS_LIVE_ENABLED=true 일 때만,
   한 번 주문 금액 한도 TOSS_LIVE_MAX_ORDER_KRW 안에서만. 직원(전략)은 실제 주문을 내지 않는다.

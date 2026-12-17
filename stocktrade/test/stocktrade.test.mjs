@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyBuy, applySell, decideTick, equityOf, exitReason, newLedger, resolveUniverse, weekdaysBetween } from '../engine.mjs';
+import { applyBuy, applySell, decideExits, decideTick, equityOf, exitReason, isIntradayToday, newLedger, resolveUniverse, riskToday, weekdaysBetween } from '../engine.mjs';
 import { PRESETS, checkLiveOrder, describeRules, floorTick, isOnTick, tickSize, tradeCosts, validateRules } from '../protocol.mjs';
 import { sign, verify } from '../signing.mjs';
 
@@ -120,6 +120,52 @@ test('팔기: 목표·손절·트레일링·단타 정리·보유일', () => {
   assert.match(exitReason({ ...pos, peak: 10700 }, 10370, swing, at(MON, '11:00')), /최고가/);
   assert.equal(exitReason(pos, 10100, swing, at(MON, '15:10')), null);
   assert.match(exitReason(pos, 10100, swing, at('2026-12-17', '15:10')), /최대 보유 3거래일/);
+});
+
+test('장 전·어제 시장 현황판 자료로는 새로 사지 않는다 (12/15 09:05 매수 문제)', () => {
+  const pre = market();
+  pre.stock.at = at(MON, '08:30');
+  const r = rules({ filters: { maxDataAgeMin: 60 }, entry: { windowStart: '09:05' } });
+  const d = decideTick({ rules: r, ledger: newLedger(1e7), positions: [], quotes, market: pre, nowMs: at(MON, '09:10') });
+  assert.equal(d.buys.length, 0);
+  assert.match(d.notes.join(), /장 전 자료/);
+  assert.equal(isIntradayToday({ at: at(MON, '09:10') }, at(MON, '09:15')), true);
+  assert.equal(isIntradayToday({ at: at('2026-12-11', '15:10') }, at(MON, '09:15')), false);
+  assert.equal(isIntradayToday(null, at(MON, '09:15')), false);
+});
+
+test('그날 손해 보고 판 종목은 그날 다시 안 산다, 다음 날은 다시 살 수 있다', () => {
+  const b = applyBuy(newLedger(1e7), { symbol: '444444', name: '라', price: 8000, qty: 100 }, at(MON, '09:40'));
+  const s = applySell(b.ledger, b.position, 7800, at(MON, '09:50'), '손절 2.5%');
+  assert.ok(s.trade.pnl < 0);
+  assert.deepEqual(riskToday(s.ledger, MON).stopped, ['444444']);
+  const r = rules({ universe: { max: 4 } });
+  const d = decideTick({ rules: r, ledger: s.ledger, positions: [], quotes, market: market(), nowMs: at(MON, '10:05') });
+  assert.equal(d.buys.length, 0);
+  assert.match(d.skipped.find((x) => x.symbol === '444444').why, /손해 보고 판/);
+  // 이익 보고 판 종목은 막지 않는다
+  const w = applySell(b.ledger, b.position, 8400, at(MON, '09:50'), '목표 이익');
+  assert.deepEqual(riskToday(w.ledger, MON).stopped, []);
+  // 다음 날은 새로
+  const tue = '2026-12-15';
+  assert.deepEqual(riskToday(s.ledger, tue).stopped, []);
+  const m2 = market();
+  m2.stock.at = at(tue, '10:00');
+  m2.brief.at = at(tue, '08:50');
+  const d2 = decideTick({ rules: r, ledger: s.ledger, positions: [], quotes, market: m2, nowMs: at(tue, '10:05') });
+  assert.deepEqual(d2.buys.map((x) => x.symbol), ['444444']);
+});
+
+test('1분 팔기 확인: 보유 종목만 보고 사지는 않는다', () => {
+  const pos = { symbol: '444444', name: '라', avgPrice: 10000, peak: 10000, entryDay: MON, entryAt: at(MON, '10:00') };
+  const q = new Map([['444444', { price: 9740 }]]);
+  const d = decideExits({ rules: rules(), positions: [pos], quotes: q, nowMs: at(MON, '10:07') });
+  assert.equal(d.sells.length, 1);
+  assert.match(d.sells[0].reason, /손절/);
+  assert.equal(d.buys, undefined);
+  const none = decideExits({ rules: rules(), positions: [pos], quotes: new Map(), nowMs: at(MON, '10:07') });
+  assert.equal(none.sells.length, 0);
+  assert.match(none.notes.join(), /현재가를 못 받아/);
 });
 
 test('모의 체결: 수수료·세금·손익이 장부에 맞게', () => {
