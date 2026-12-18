@@ -7,7 +7,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 MARKET_OPEN = "0900"
 
@@ -111,6 +111,121 @@ def lag_case(event_date: str, t0, t5) -> dict:
     if t0 < open_ts:
         return {"case": "premarket_news", "lag_min": minutes_between(open_ts, t5)}
     return {"case": "intraday_news", "lag_min": minutes_between(t0, t5)}
+
+
+def add_minutes(ts: str, n: float) -> str:
+    t = datetime.strptime(ts[:12], "%Y%m%d%H%M") + timedelta(minutes=n)
+    return t.strftime("%Y%m%d%H%M")
+
+
+def entry_ts(event_date: str, news_ts: str, delay_min: float) -> str:
+    """뉴스를 보고 우리 프로그램이 실제로 살 수 있는 가장 이른 분.
+
+    장 전 뉴스(전날 장 마감 후 ~ 당일 9시)는 9:00 부터 센다.
+    delay_min = 수집 간격 + 판단 간격 (지금 장중 뉴스 후보 10분 + 매매 판단 5분 = 15분).
+    """
+    open_ts = event_date + MARKET_OPEN
+    base = news_ts if news_ts and news_ts[:12] > open_ts else open_ts
+    return add_minutes(base, delay_min)
+
+
+def entry_sim(minutes: list, prev_close: float, at: str, tp: float, sl: float,
+              close_at: str = "1510", cost: float = 0.43):
+    """at 분의 시가에 샀다고 치고, 그날 분봉으로 목표(+tp%)·손절(-sl%)·시간 청산(close_at)을 따라간다.
+
+    stocktrade 모의매매 규칙(목표·손절·15:10 정리)과 같은 순서. 한 분봉 안에서 목표와 손절이 같이 닿으면
+    손절로 본다(보수적). 시가가 이미 손절가 아래(위)면 그 시가로 판다.
+    cost = 사고팔 때 비용 % (수수료 0.015%×2 + 매도세 0.20% + 모의 체결 ±0.1%×2 ≈ 0.43).
+    return None = 그 시각 뒤 분봉이 없거나 청산 시각을 넘김(못 삼).
+    """
+    bars = [m for m in minutes if m["ts"][:12] >= at[:12]]
+    if not bars or bars[0]["ts"][8:12] >= close_at:
+        return None
+    first = bars[0]
+    entry = first.get("open") or first["close"]
+    if not entry:
+        return None
+    stop = entry * (1 - sl / 100.0)
+    target = entry * (1 + tp / 100.0)
+    hi, lo = entry, entry
+    exit_price, reason, exit_ts = None, None, None
+    for m in bars:
+        o = m.get("open") or m["close"]
+        if m is not first and o <= stop:
+            exit_price, reason = o, "손절"
+        elif m["low"] <= stop:
+            exit_price, reason = stop, "손절"
+        elif m is not first and o >= target:
+            exit_price, reason = o, "목표"
+        elif m["high"] >= target:
+            exit_price, reason = target, "목표"
+        hi, lo = max(hi, m["high"]), min(lo, m["low"])
+        if reason:
+            exit_ts = m["ts"]
+            break
+        if m["ts"][8:12] >= close_at:
+            exit_price, reason, exit_ts = m["close"], "시간 정리", m["ts"]
+            break
+    if not reason:
+        last = bars[-1]
+        exit_price, reason, exit_ts = last["close"], "시간 정리", last["ts"]
+    ret = pct(exit_price, entry)
+    return {
+        "entry_ts": first["ts"][:12],
+        "entry_price": entry,
+        "pre_rise_pct": pct(entry, prev_close),
+        "exit_ts": exit_ts[:12],
+        "exit_reason": reason,
+        "ret_pct": ret,
+        "net_pct": ret - cost,
+        "mfe_pct": pct(hi, entry),
+        "mae_pct": pct(lo, entry),
+        "held_min": minutes_between(first["ts"], exit_ts),
+    }
+
+
+def crossed_before(minutes: list, prev_close: float, at: str, threshold: float = 5.0) -> bool:
+    """at 분 전에 이미 전일 종가 +threshold% 에 닿았나 (= 들어갈 때 '이미 오른 종목')."""
+    target = prev_close * (1 + threshold / 100.0)
+    return any(m["high"] >= target for m in minutes if m["ts"][:12] < at[:12])
+
+
+def entry_summary(rows: list) -> dict:
+    """entry_sim 결과(+ crossed 칸) 묶음 → 건수·평균 순수익·승률 등."""
+    n = len(rows)
+    if not n:
+        return {"n": 0}
+    nets = [r["net_pct"] for r in rows]
+    return {
+        "n": n,
+        "crossed_pct": 100.0 * sum(1 for r in rows if r.get("crossed")) / n,
+        "pre_rise": mean([r["pre_rise_pct"] for r in rows]),
+        "net_mean": mean(nets),
+        "net_median": median(nets),
+        "win_pct": 100.0 * sum(1 for v in nets if v > 0) / n,
+        "tp_pct": 100.0 * sum(1 for r in rows if r["exit_reason"] == "목표") / n,
+        "sl_pct": 100.0 * sum(1 for r in rows if r["exit_reason"] == "손절") / n,
+    }
+
+
+def entry_verdict(rows: list, min_n: int = 30) -> dict:
+    """'뉴스를 보고 우리 속도로 사도 남는가' 프로그램 판정 (참고용, 최종 결정은 사장님).
+
+    - 건수 < min_n → 보류 (우연일 수 있음)
+    - 평균 순수익 > 0 이고, 날짜순 앞 절반·뒤 절반 둘 다 평균 순수익 > 0 → 있음
+    - 그 밖 → 없음
+    """
+    n = len(rows)
+    if n < min_n:
+        return {"verdict": "보류", "why": f"건수 부족 ({n}/{min_n}건) — 우연일 수 있어 판단하지 않음"}
+    ordered = sorted(rows, key=lambda r: r["entry_ts"])
+    half = n // 2
+    a, b = mean([r["net_pct"] for r in ordered[:half]]), mean([r["net_pct"] for r in ordered[half:]])
+    allm = mean([r["net_pct"] for r in ordered])
+    nums = f"평균 순수익 {allm:+.2f}% (앞 절반 {a:+.2f}%, 뒤 절반 {b:+.2f}%), {n}건"
+    if allm > 0 and a > 0 and b > 0:
+        return {"verdict": "있음", "why": nums}
+    return {"verdict": "없음", "why": nums}
 
 
 def follower_stats(rows: dict, dates: list, event_date: str, horizon: int = 5, threshold: float = 5.0) -> dict:

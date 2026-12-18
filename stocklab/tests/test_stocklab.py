@@ -60,6 +60,58 @@ class EventTests(unittest.TestCase):
         self.assertAlmostEqual(st["value_ratio"], 4.0)
 
 
+def mbar(ts, o, h, l, c):
+    return {"ts": ts, "open": o, "high": h, "low": l, "close": c, "volume": 1}
+
+
+class EntryTests(unittest.TestCase):
+    """Q2-2: 뉴스를 보고 우리 속도로 샀다면."""
+
+    def test_entry_ts(self):
+        self.assertEqual(ev.entry_ts("20260107", "202601070915", 15), "202601070930")
+        self.assertEqual(ev.entry_ts("20260107", "202601061800", 15), "202601070915")  # 장 전 뉴스 → 9:00 부터
+        self.assertEqual(ev.entry_ts("20260107", "202601070850", 0), "202601070900")
+
+    def test_target_stop_time(self):
+        d = "20260107"
+        m = [mbar(d + "0900", 100, 101, 99, 100), mbar(d + "0930", 102, 103, 101.5, 102),
+             mbar(d + "0931", 102, 106.5, 102, 106), mbar(d + "1510", 106, 106, 105, 105)]
+        r = ev.entry_sim(m, 100, d + "0930", 4, 2.5, "1510", 0.43)
+        self.assertEqual((r["entry_ts"], r["exit_reason"], r["exit_ts"]), (d + "0930", "목표", d + "0931"))
+        self.assertAlmostEqual(r["pre_rise_pct"], 2.0)
+        self.assertAlmostEqual(r["ret_pct"], 4.0)
+        self.assertAlmostEqual(r["net_pct"], 4.0 - 0.43)
+        # 한 분봉에서 목표·손절 둘 다 → 손절 (보수적)
+        m2 = [mbar(d + "0930", 100, 105, 97, 100)]
+        self.assertEqual(ev.entry_sim(m2, 100, d + "0930", 4, 2.5)["exit_reason"], "손절")
+        # 갭 하락: 시가가 손절가 아래면 그 시가로
+        m3 = [mbar(d + "0930", 100, 100, 99, 99), mbar(d + "0931", 95, 96, 94, 95)]
+        r3 = ev.entry_sim(m3, 100, d + "0930", 4, 2.5)
+        self.assertEqual(r3["exit_reason"], "손절")
+        self.assertAlmostEqual(r3["ret_pct"], -5.0)
+        # 아무것도 안 닿으면 15:10 정리
+        m4 = [mbar(d + "0930", 100, 101, 99, 100), mbar(d + "1510", 100.5, 101, 100, 101), mbar(d + "1520", 101, 102, 101, 102)]
+        r4 = ev.entry_sim(m4, 100, d + "0930", 4, 2.5)
+        self.assertEqual((r4["exit_reason"], r4["exit_ts"]), ("시간 정리", d + "1510"))
+        self.assertAlmostEqual(r4["ret_pct"], 1.0)
+        # 정리 시각 뒤에는 못 삼
+        self.assertIsNone(ev.entry_sim(m4, 100, d + "1515", 4, 2.5))
+
+    def test_crossed_and_verdict(self):
+        d = "20260107"
+        m = [mbar(d + "0900", 104, 105.5, 104, 105), mbar(d + "0915", 105, 106, 105, 106)]
+        self.assertTrue(ev.crossed_before(m, 100, d + "0915", 5))
+        self.assertFalse(ev.crossed_before(m, 100, d + "0900", 5))
+        rows = [{"entry_ts": f"2026{i:04d}0930", "net_pct": 1.0} for i in range(101, 131)]
+        self.assertEqual(ev.entry_verdict(rows[:10], 30)["verdict"], "보류")
+        self.assertEqual(ev.entry_verdict(rows, 30)["verdict"], "있음")
+        # 평균은 플러스여도 뒤 절반이 마이너스면 '없음' (우연 걸러내기)
+        mixed = [dict(r, net_pct=3.0 if i < 15 else -0.5) for i, r in enumerate(rows)]
+        v = ev.entry_verdict(mixed, 30)
+        self.assertEqual(v["verdict"], "없음")
+        self.assertIn("뒤 절반 -0.50%", v["why"])
+
+
 class ClassifyTests(unittest.TestCase):
     def test_news(self):
         self.assertEqual(classify_news("[특징주] 로봇株 급등…휴머노이드 기대"), AFTER_RISE)
@@ -189,6 +241,13 @@ class EndToEndTests(unittest.TestCase):
             q3 = (Path(d) / "report" / "q3_followers.csv").read_text(encoding="utf-8-sig")
             self.assertIn("수혜", q3)
             self.assertIn("True", q3)  # 같은 기사에 함께 나옴
+            # Q2-2: 09:15 뉴스 + 15분 → 09:30 이후 첫 분봉(09:45, 시가 100)에 사서 고가 105.2 → 목표 +4%
+            q2e = (Path(d) / "report" / "q2_entry.csv").read_text(encoding="utf-8-sig")
+            self.assertIn("A,15,로봇,20260107,대장", q2e)
+            self.assertIn("202601070945,100.0,0.0,False,202601070945,목표,4.0,3.57", q2e)
+            self.assertIn("B,15,", q2e)  # 원인 뉴스가 난 모든 날
+            self.assertIn("Q2 판정 (지연 15분", text)
+            self.assertIn("**보류** — 건수 부족", text)
             conn.close()
 
 

@@ -29,6 +29,15 @@ def _kis():
     return Kis()
 
 
+def _entry(args) -> dict:
+    """Q2-2 (뉴스를 보고 우리 속도로 샀다면) 옵션."""
+    delays = [float(x) if "." in x else int(x) for x in args.delays.split(",") if x.strip()]
+    our = args.our_delay
+    if our not in delays:
+        delays = sorted(delays + [our])
+    return {"delays": delays, "our_delay": our, "tp": args.tp, "sl": args.sl, "cost": args.trade_cost}
+
+
 def cmd_init(args, conn):
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     checks = [
@@ -57,7 +66,7 @@ def cmd_backfill(args, conn):
     collect.collect_minutes(conn, kis, collect.event_minute_targets(conn, args.minute_days, args.all_members))
     collect.build_events(conn, args.threshold, args.gap)  # 분봉으로 '처음 +기준% 넘은 분' 채우기
     collect.label_unlabeled(conn)
-    report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost)
+    report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost, _entry(args))
 
 
 def cmd_daily(args, conn):
@@ -70,7 +79,7 @@ def cmd_daily(args, conn):
         collect.collect_naver(conn, args.news)
     collect.label_unlabeled(conn)
     collect.build_events(conn, args.threshold, args.gap)
-    report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost)
+    report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost, _entry(args))
 
 
 def cmd_minutes(args, conn):
@@ -95,7 +104,7 @@ def cmd_events(args, conn):
 def cmd_report(args, conn):
     collect.label_unlabeled(conn)
     collect.build_events(conn, args.threshold, args.gap)
-    report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost)
+    report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost, _entry(args))
 
 
 def cmd_relabel(args, conn):
@@ -119,6 +128,11 @@ def main(argv=None):
     common.add_argument("--all-members", action="store_true", help="이벤트 날 분봉을 테마 전 종목 받기 (오래 걸림)")
     common.add_argument("--news", type=int, default=200, help="네이버 검색어당 최신 기사 수 (최대 1000, 기본 200)")
     common.add_argument("--cost", type=float, default=0.3, help="Q3 수익률에서 뺄 매매 비용 %% (가정, 기본 0.3)")
+    common.add_argument("--delays", default="0,5,10,15,30", help="Q2-2 뉴스 → 매수까지 분 목록 (기본 0,5,10,15,30)")
+    common.add_argument("--our-delay", type=int, default=15, help="Q2-2 판정에 쓸 우리 속도(분). 장중 뉴스 후보 10분 + 판단 5분 = 15")
+    common.add_argument("--tp", type=float, default=4.0, help="Q2-2 목표 이익 %% (기본 4, 주식 단타 직원과 같게)")
+    common.add_argument("--sl", type=float, default=2.5, help="Q2-2 손절 %% (기본 2.5)")
+    common.add_argument("--trade-cost", type=float, default=0.43, help="Q2-2 사고팔 때 비용 %% (수수료·매도세·모의 체결, 기본 0.43)")
     p = argparse.ArgumentParser(prog="python3 -m stocklab", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd")

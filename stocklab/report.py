@@ -2,6 +2,7 @@
 
 Q1 대장주 급등 전에 어떤 뉴스(유형·언론사)가 있었나 + 비교군(같은 유형 뉴스가 났을 때 실제로 오른 비율)
 Q2 뉴스가 나오고 몇 분 만에 +기준% 에 닿았나 (분봉이 있는 이벤트만, 최근 약 1년)
+Q2-2 뉴스를 보고 '우리 속도'(지연 N분)로 샀다면 목표·손절·15:10 정리까지 분봉으로 따라가 본 순수익 + 판정
 Q3 같은 테마 수혜주는 어떻게 움직였나 (사서 k일 들고 있으면?)
 """
 from __future__ import annotations
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from . import events as ev
 from .classify import is_catalyst
-from .collect import load_daily, log, theme_members
+from .collect import load_daily, load_minutes, log, theme_members
 
 CLOSE = "1530"
 
@@ -75,7 +76,147 @@ def _fmt(v, digits=1, suffix=""):
     return "-" if v is None else f"{v:.{digits}f}{suffix}"
 
 
-def build(conn: sqlite3.Connection, out_dir: Path, threshold: float, cost_pct: float) -> Path:
+ENTRY_DEFAULTS = {
+    "delays": [0, 5, 10, 15, 30],  # 뉴스 → 매수까지 분
+    "our_delay": 15,               # 지금 우리 속도: 장중 뉴스 후보 10분 + 매매 판단 5분
+    "tp": 4.0, "sl": 2.5,          # stocktrade 기본 단타 직원과 같은 목표·손절
+    "close_at": "1510",            # 15:10 정리
+    "cost": 0.43,                  # 수수료 0.015%×2 + 매도세 0.20% + 모의 체결 ±0.1%×2
+    "min_n": 30,                   # 이보다 적으면 판정 보류
+    "laggard_max": 3.0,            # '덜 오른 종목' = 들어갈 때 전일 대비 +3% 미만
+}
+
+
+def _entry_section(conn, out_dir, evs, names, members, daily, dates_of, cal, threshold, opt) -> list:
+    """Q2-2. 뉴스를 보고 '우리 속도'로 샀다면 (분봉으로 목표·손절·15:10 정리 따라가기).
+
+    A 대장주 급등한 날 (미래를 알고 고른 날이라 실제보다 좋게 나옴 — 상한선)
+    B 원인 유형 뉴스가 난 모든 (종목, 날) (급등 여부 모름 — 현실에 가까움, 판정 기준)
+    C 대장주가 +기준% 닿은 걸 보고, 같은 테마에서 아직 덜 오른 종목을 샀다면 (그 시각에 알 수 있는 정보만)
+    """
+    o = dict(ENTRY_DEFAULTS)
+    o.update({k: v for k, v in opt.items() if v is not None})
+    cache = {}
+
+    def mins(code, day):
+        if (code, day) not in cache:
+            cache[(code, day)] = load_minutes(conn, code, day)
+        return cache[(code, day)]
+
+    def prev_close(code, day):
+        rows = daily.get(code, {})
+        p = ev.prev_row(rows, dates_of.get(code, []), day) if day in rows else None
+        return p["close"] if p else None
+
+    def sim(code, day, at):
+        m = mins(code, day)
+        pc = prev_close(code, day)
+        if not m or not pc:
+            return None
+        r = ev.entry_sim(m, pc, at, o["tp"], o["sl"], o["close_at"], o["cost"])
+        if r:
+            r["crossed"] = ev.crossed_before(m, pc, r["entry_ts"], threshold)
+        return r
+
+    def first_news(targets, lo, hi):
+        for r in conn.execute(
+                "SELECT DISTINCT n.published, n.label, n.press, n.title FROM news n JOIN news_links l ON l.news_id=n.id "
+                f"WHERE l.target IN ({','.join('?' * len(targets))}) AND n.has_time=1 AND n.published >= ? AND n.published < ? "
+                "ORDER BY n.published", (*targets, lo, hi)):
+            if is_catalyst(r["label"] or ""):
+                return r
+        return None
+
+    rows = []  # q2_entry.csv
+    by = defaultdict(list)  # (set, delay) → sims
+
+    def add(kind, delay, theme, day, code, news, r):
+        r = dict(r)
+        by[(kind, delay)].append(r)
+        rows.append({"set": kind, "delay_min": delay, "theme": theme, "date": day, "stock": names.get(code, code),
+                     "news_time": news["published"] if news else "", "news_type": news["label"] if news else "",
+                     "news_press": news["press"] if news else "", "news_title": news["title"] if news else "", **r})
+
+    # A: 급등한 날 대장주, 전날 장 마감 후 ~ 그날 정리 시각 전 첫 원인 뉴스
+    for e in evs:
+        news = first_news([f"code:{e['code']}", f"theme:{e['theme']}"], e["prev_date"] + CLOSE, e["date"] + o["close_at"])
+        if not news:
+            continue
+        for d in o["delays"]:
+            r = sim(e["code"], e["date"], ev.entry_ts(e["date"], news["published"], d))
+            if r:
+                add("A", d, e["theme"], e["date"], e["code"], news, r)
+
+    # B: 원인 유형 뉴스가 난 모든 (종목, 첫 영향 거래일) — 그날 첫 기사만
+    first_by_day = {}
+    for r in conn.execute("SELECT n.published, n.label, n.press, n.title, l.target FROM news n JOIN news_links l ON l.news_id=n.id "
+                          "WHERE l.target LIKE 'code:%' AND n.has_time=1 ORDER BY n.published"):
+        if not is_catalyst(r["label"] or ""):
+            continue
+        code = r["target"][5:]
+        day = _effect_day(dates_of.get(code, cal), r["published"], True)
+        if day and (code, day) not in first_by_day:
+            first_by_day[(code, day)] = dict(r)
+    theme_of = {c: t for t, cs in members.items() for c in cs}
+    for (code, day), news in sorted(first_by_day.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        for d in o["delays"]:
+            r = sim(code, day, ev.entry_ts(day, news["published"], d))
+            if r:
+                add("B", d, theme_of.get(code, ""), day, code, news, r)
+
+    # C: 대장주 +기준% 도달(first_cross) + 지연 뒤, 같은 테마에서 아직 덜 오른 종목
+    for e in evs:
+        if not e["first_cross"]:
+            continue
+        for d in o["delays"]:
+            at = ev.add_minutes(e["first_cross"], d)
+            for code in members.get(e["theme"], []):
+                if code == e["code"]:
+                    continue
+                r = sim(code, e["date"], at)
+                if r and r["pre_rise_pct"] is not None and r["pre_rise_pct"] < o["laggard_max"]:
+                    add("C", d, e["theme"], e["date"], code, None, r)
+
+    _write(out_dir / "q2_entry.csv", rows,
+           ["set", "delay_min", "theme", "date", "stock", "news_time", "news_type", "news_press", "news_title",
+            "entry_ts", "entry_price", "pre_rise_pct", "crossed", "exit_ts", "exit_reason", "ret_pct", "net_pct",
+            "mfe_pct", "mae_pct", "held_min"])
+
+    set_names = {
+        "B": "B. 원인 유형 뉴스가 난 모든 날 (급등 여부 모름 — 판정 기준)",
+        "A": "A. 대장주가 급등한 날만 (미래를 알고 고른 날 — 실제보다 좋게 나오는 상한선)",
+        "C": f"C. 대장주 +{threshold}% 도달을 보고 같은 테마의 덜 오른 종목(+{o['laggard_max']}% 미만)을 샀다면",
+    }
+    out = ["## Q2-2. 뉴스를 보고 우리 속도로 샀다면 (분봉 따라가기)", "",
+           f"- 그 분의 시가에 사서 목표 +{o['tp']}% · 손절 −{o['sl']}% · {o['close_at'][:2]}:{o['close_at'][2:]} 정리 "
+           f"(한 분봉에서 둘 다 닿으면 손절로 봄), 비용 {o['cost']}% 뺀 순수익",
+           f"- 지연 = 뉴스(장 전 뉴스는 9:00) → 매수까지 분. 지금 우리 속도는 **{o['our_delay']}분** (장중 뉴스 후보 10분 + 판단 5분)",
+           f"- '이미 +{threshold}%' = 살 때 그 종목이 그날 이미 전일 종가 +{threshold}% 에 닿았던 비율 (추격 매수)", ""]
+    for kind in ("B", "A", "C"):
+        out += [f"### {set_names[kind]}", "",
+                f"| 지연 | 건수 | 이미 +{threshold}% | 살 때 상승 | 평균 순수익 | 중앙값 | 승률 | 목표 | 손절 |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for d in o["delays"]:
+            s = ev.entry_summary(by.get((kind, d), []))
+            if not s["n"]:
+                out.append(f"| {d}분 | 0 | - | - | - | - | - | - | - |")
+                continue
+            out.append(f"| {d}분 | {s['n']} | {_fmt(s['crossed_pct'], 0, '%')} | {_fmt(s['pre_rise'], 1, '%')} | "
+                       f"{_fmt(s['net_mean'], 2, '%')} | {_fmt(s['net_median'], 2, '%')} | {_fmt(s['win_pct'], 0, '%')} | "
+                       f"{_fmt(s['tp_pct'], 0, '%')} | {_fmt(s['sl_pct'], 0, '%')} |")
+        out.append("")
+    vb = ev.entry_verdict(by.get(("B", o["our_delay"]), []), o["min_n"])
+    vc = ev.entry_verdict(by.get(("C", o["our_delay"]), []), o["min_n"])
+    out += [f"### Q2 판정 (지연 {o['our_delay']}분, 프로그램 계산 — 참고용, 단계 E 를 만들지는 사장님이 결정)", "",
+            f"- 뉴스 난 종목을 우리 속도로 사도 남나 (B): **{vb['verdict']}** — {vb['why']}",
+            f"- 대장주 급등을 보고 덜 오른 같은 테마 종목 (C): **{vc['verdict']}** — {vc['why']}",
+            f"- 기준: {o['min_n']}건 이상 + 평균 순수익 > 0 + 날짜순 앞 절반·뒤 절반 둘 다 > 0 (한쪽만 좋으면 우연일 수 있어 '없음')",
+            "- C 는 같은 테마 종목 분봉이 있어야 나와요: `python3 -m stocklab minutes --all-members` (오래 걸림) 또는 매일 수집이 쌓이면 늘어남",
+            "- 자세한 목록: q2_entry.csv (set A/B/C, delay_min 마다 한 줄)", ""]
+    return out
+
+
+def build(conn: sqlite3.Connection, out_dir: Path, threshold: float, cost_pct: float, entry: dict = None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     names = {r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM stocks")}
     members = theme_members(conn)
@@ -219,6 +360,7 @@ def build(conn: sqlite3.Connection, out_dir: Path, threshold: float, cost_pct: f
         lags = by_case.get(case, [])
         lines.append(f"- {label}: {len(lags)}건, 걸린 시간 중앙값 {_fmt(ev.median(lags), 0, '분')}")
     lines += ["", "자세한 목록: q2_lag.csv", ""]
+    lines += _entry_section(conn, out_dir, evs, names, members, daily, dates_of, cal, threshold, entry or {})
 
     # ------------------------------------------------------------ Q3
     q3_rows = []
