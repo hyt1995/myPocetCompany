@@ -58,10 +58,17 @@ test('무엇을 재시작·설치할지', () => {
   assert.ok(selfChanged(files));
   // 모듈 안 프로그램은 모듈 맨 위 공용 파일이 바뀌어도 재시작
   const mods = managedApps('extra:tools/x, mpc-worker:other');
-  assert.deepEqual(mods.map((a) => a.name), ['mpc-worker', 'mpc-market', 'mpc-stock', 'extra']);
+  assert.deepEqual(mods.map((a) => a.name), ['mpc-worker', 'mpc-market', 'mpc-stock', 'mpc-improve', 'extra']);
   assert.equal(mods[0].dir, 'worker');
   assert.deepEqual(changedApps(['marketwatch/compute.mjs'], mods).map((a) => a.name), ['mpc-market']);
-  assert.deepEqual(changedApps(['stocktrade/engine.mjs', 'stocktrade/ui/StocksConsole.jsx'], mods).map((a) => a.name), ['mpc-stock']);
+  // stocktrade/engine.mjs 는 mpc-improve 도 쓴다 (stocktrade/laptop.mjs → replay.mjs → engine.mjs)
+  assert.deepEqual(changedApps(['stocktrade/engine.mjs', 'stocktrade/ui/StocksConsole.jsx'], mods).map((a) => a.name), ['mpc-stock', 'mpc-improve']);
+  assert.deepEqual(changedApps(['stocktrade/signing.mjs'], mods).map((a) => a.name), ['mpc-stock']);
+  // mpc-improve: 자기 폴더, improve 맨 위 파일, 연결선 core/laptop.mjs, 다른 모듈의 노트북 공개 입구와 그 안 파일
+  assert.deepEqual(changedApps(['improve/analyze.mjs'], mods).map((a) => a.name), ['mpc-improve']);
+  assert.deepEqual(changedApps(['improve/core/laptop.mjs'], mods).map((a) => a.name), ['mpc-improve']);
+  assert.deepEqual(changedApps(['improve/ui/ImproveConsole.jsx', 'improve/server/run.js', 'improve/core/server.js'], mods), []);
+  assert.deepEqual(changedApps(['marketwatch/laptop.mjs'], mods).map((a) => a.name), ['mpc-market', 'mpc-improve']);
   assert.deepEqual(changedApps(['marketwatch/ui/MarketConsole.jsx', 'marketwatch/server/data.js'], mods), []);
   assert.deepEqual(changedApps(['marketwatch/collector/py/kr_snapshot.py'], mods).map((a) => a.name), ['mpc-market']);
   assert.ok(!selfChanged(['worker/src/a.js', 'ops/ui/OpsPanel.jsx']));

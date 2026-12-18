@@ -1,5 +1,27 @@
 # 투자운영사업부 개발 기록 (최신이 위)
 
+## 2026-12-18 (낮) — feat/improve-laptop (최신 main 26a0e35 에서) · 수정 지시서 #2 (경영감독)
+- 한 일:
+  - A. 원자료를 노트북 파일로: mpc-stock 이 장중 하루 기록 `stocktrade/worker/data/review/days/{날짜}.json`(판단마다, 임시 파일→이름 바꾸기),
+    모의 체결 사본(entryContext 포함) `fills/{날짜}.jsonl` 에 씀. `mpc_stk_days` Firestore 쓰기 멈춤. 다시 켜면 파일에서 이어 씀. 14일 지난 파일 자동 삭제.
+    처음 한 번 예전 Firestore 기록(14일)을 파일로 옮김. `mpc_stk_trades`·장부·보유는 그대로. (`stocktrade/review.mjs`)
+  - B. 개선 계산을 노트북 새 프로그램 `improve/agent` (pm2 `mpc-improve`)로: 장 운영일 15:40 (꺼져 있었으면 켤 때 따라잡기), [지금 분석]은 `mpc_imp_status/request` 리스너.
+    계산은 예전 runDaily 를 순수 함수 `improve/daily.mjs` 로 옮긴 것 + analyze.mjs·replay.mjs 그대로. 결과: 카드·하루 요약·디지스트 문서 `mpc_imp_digest/latest`.
+    05:50·18:40·카드 결정 뒤 디지스트만 새로. Vercel 05:30 크론·`/api/improve/cron` 없앰.
+    경계: `improve/core/laptop.mjs` 연결선 → 새 공개 입구 `stocktrade/laptop.mjs`·`marketwatch/laptop.mjs` (Firebase 없음). ops `KNOWN_APPS`+`APP_DEPS`(그 파일들이 바뀌면 mpc-improve 재시작).
+  - C. `/api/improve/digest` 토큰 없이, 저장된 문서 1개만 읽음. 맨 위 "요약 만든 시각". 비밀값 가리기. TRADING_PLAN 세션 작업 방법 7번에 주소.
+  - D. `DIGEST_TOKEN` 없앰 (코드·화면·CLAUDE.md·README·PLAN). 노트북 명령 서명 안내를 `COMMAND_SIGNING_SECRET` 하나로 (코드는 원래 대신 씀). CLAUDE.md 인증 규칙 추가.
+- 확인: 경계 검사 통과 · test:improve 16 (디지스트 3번 열면 읽기 3번, 일정·따라잡기, planDaily, 파일→분석 통합) · test:stocktrade 32 (다시 켜면 이어 쓰기, 14일 삭제, 처음 옮기기, Firestore 하루 기록 안 씀) · test:ops 9 · test:marketwatch · esbuild 번들(사이트 route·화면, mpc-stock, mpc-improve, mpc-ops).
+- DB 사용량 (지금 규모 추정: 직원 4명, 14일 체결 ~30건, 카드 ~10장, 디지스트 하루 4번 열람):
+  쓰기 하루 ~81 → ~16 (하루 기록 75번·문서 최대 40KB 가 0). 읽기 하루 ~120 → ~85. 디지스트 열람 1번 = 읽기 (4 + 카드 수, 최대 ~104) → 1.
+  하루 분석의 14일 체결·하루 기록 읽기(거래가 늘면 수백~1000)는 0 (파일). 실제 숫자는 노트북 로그 `Firestore 읽기 N 쓰기 N` 과 `/improve` 상태에 찍힘.
+- 사장님 할 일: 미리보기 확인 → "머지해" → [노트북 관리 → 업데이트] (mpc-stock·mpc-ops 재시작) → 노트북 터미널에서 한 번
+  `cd ~/myPocetCompany/improve/agent && grep FIREBASE ../../stocktrade/worker/.env > .env && chmod 600 .env` → [노트북 관리] mpc-improve [켜기].
+  Vercel `DIGEST_TOKEN` 넣었었다면 지우기. `OPS_SIGNING_SECRET` 은 지우려면 Vercel·`ops/agent/.env` 양쪽 같이 (한쪽만 지우면 노트북 관리 버튼 서명 불일치).
+- 확인 못 한 위험: 실제 Firestore·노트북에서 못 돌려 봄 (가짜·파일 테스트만). 처음 옮기기는 `mpc_stk_trades` 14일 쿼리 1번(체결 수만큼 읽기).
+  디지스트는 주소를 아는 누구나 볼 수 있음 (모의 성적·프로그램 오류만). mpc-improve 가 꺼져 있으면 카드·디지스트가 멈춤 (/improve 에 마지막 분석·디지스트 시각 표시).
+  `docs/MANUAL.md` 는 main 에 없어서 못 고침 (있는 브랜치에서 6-1 프로그램 표·7장 키 표에 mpc-improve·DIGEST_TOKEN 삭제 반영 필요).
+
 ## 2026-12-17 (2) — feat/trading-news-speed (19:00 예약 세션, 12/18 사장님 "머지해" → main 머지됨)
 - 기준: 맨 위 기록(12/17 경영감독 검토)이 main 에 머지돼 있어 최신 main 에서 새 브랜치. 예약 설명은 12/15 순서(단계 B→…)였지만
   TRADING_PLAN 의 "12/17 사장님 결정"이 그보다 먼저라 그 1번 **자료 속도**를 했다 (단계 B 나머지는 보류 그대로).

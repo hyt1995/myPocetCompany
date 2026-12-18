@@ -11,6 +11,7 @@ import { resolve } from 'node:path';
 import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, kst, validateRules } from '../../protocol.mjs';
 import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, resolveUniverse, tallyDay } from '../../engine.mjs';
 import { newDayRecord, recordTick, trackedSymbols } from '../../replay.mjs';
+import { KEEP_DAYS, appendFill, backfillReview, isBackfilled, keepFrom, loadDayFile, pruneReview, saveDayFile } from '../../review.mjs';
 import { verify } from '../../signing.mjs';
 import { checkConfig, config } from './config.js';
 import {
@@ -18,14 +19,13 @@ import {
   claimCommand,
   finishCommand,
   initDb,
-  loadDay,
+  loadOldReview,
   loadState,
   onMarket,
   onMembers,
   onPendingCommands,
   removePosition,
   saveAccount,
-  saveDay,
   saveLedger,
   savePosition,
   saveStatus,
@@ -44,7 +44,8 @@ let ticking = false;
 let exiting = false; // 1분 팔기 확인 중 (5분 판단과 겹치지 않게)
 let baseCache = { date: null, map: new Map() };
 let lastTick = null;
-let dayRec = null; // 오늘 장중 기록 (mpc_stk_days/{날짜}) — 개선 루프가 '다시 돌려 보기'·'놓친 기회'에 쓴다
+let dayRec = null; // 오늘 장중 기록 (노트북 파일 data/review/days/{날짜}.json) — 개선 루프(mpc-improve)가 '다시 돌려 보기'·'놓친 기회'에 쓴다
+const reviewDir = resolve(config.dataDir, 'review');
 const recentErrors = [];
 
 function noteError(where, err) {
@@ -75,15 +76,41 @@ async function sessionToday(nowMs) {
   return session;
 }
 
-// 오늘 기록: 재시작해도 이어서 쓰게 하루 한 번 읽는다 (읽기 1번/일)
+// 오늘 기록: 재시작해도 이어서 쓰게 노트북 파일에서 읽는다 (Firestore 읽기 없음). 날이 바뀔 때 14일 지난 파일을 지운다.
 async function openDay(date) {
   try {
-    const saved = await loadDay(date);
-    if (saved?.day === date && Array.isArray(saved.tk)) return { ...newDayRecord(date), ...saved };
+    const n = pruneReview(reviewDir, date);
+    if (n) log(`개선 루프 원자료: ${KEEP_DAYS}일 지난 파일 ${n}개 지움`);
+  } catch (err) {
+    noteError('지난 원자료 지우기', err);
+  }
+  try {
+    const saved = loadDayFile(reviewDir, date);
+    if (saved) return { ...newDayRecord(date), ...saved };
   } catch (err) {
     noteError('하루 기록 읽기', err);
   }
   return newDayRecord(date);
+}
+
+// 모의 체결: 화면용 Firestore(mpc_stk_trades) + 개선 루프용 노트북 파일 (같은 id). 파일 쓰기가 실패해도 매매는 계속.
+async function recordPaperTrade(t) {
+  const id = await addTrade(t);
+  try {
+    appendFill(reviewDir, { id, ...t });
+  } catch (err) {
+    noteError('체결 파일 기록', err);
+  }
+}
+
+// 처음 한 번만: 파일이 비어 있으면 예전 Firestore 기록(지난 14일 mpc_stk_days·모의 체결)을 파일로 옮긴다.
+async function backfillOnce() {
+  if (isBackfilled(reviewDir)) return;
+  const today = kst().date;
+  const from = keepFrom(today);
+  const old = await loadOldReview(from, Date.parse(`${from}T00:00:00Z`) - 9 * 3600_000);
+  const r = backfillReview(reviewDir, old, today);
+  log(`개선 루프 원자료 처음 옮기기: 하루 기록 ${r.days}개 · 모의 체결 ${r.fills}건 → ${reviewDir}`);
 }
 
 async function runTick(why = 'timer') {
@@ -154,7 +181,7 @@ async function runTick(why = 'timer') {
         const r = applySell(ledger, pos, s.price, nowMs, s.reason, ctx);
         ledger = r.ledger;
         held = held.filter((p) => p.symbol !== s.symbol);
-        await addTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', rulesVersion: m.rulesVersion || 1 });
+        await recordPaperTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', rulesVersion: m.rulesVersion || 1 });
         await removePosition(m.id, s.symbol);
         sells += 1;
         log(`[${m.name}] 모의 매도 ${pos.name} ${pos.qty}주 @${r.trade.price} 손익 ${r.trade.pnl}원 (${s.reason})`);
@@ -163,7 +190,7 @@ async function runTick(why = 'timer') {
         const r = applyBuy(ledger, b, nowMs, entryContext(ctx, b, m.rules.universe.source));
         ledger = r.ledger;
         held = [...held, r.position];
-        await addTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', reason: b.reason, rulesVersion: m.rulesVersion || 1 });
+        await recordPaperTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', reason: b.reason, rulesVersion: m.rulesVersion || 1 });
         buys += 1;
         log(`[${m.name}] 모의 매수 ${b.name} ${b.qty}주 @${r.trade.price} (${b.reason})`);
       }
@@ -183,7 +210,7 @@ async function runTick(why = 'timer') {
     }
     try {
       recordTick(dayRec, { nowMs, market, quotes, names, members: recorded });
-      await saveDay(dayRec);
+      saveDayFile(reviewDir, dayRec);
     } catch (err) {
       noteError('하루 기록 저장', err);
     }
@@ -223,7 +250,7 @@ async function runExitCheck() {
         const r = applySell(ledger, pos, s.price, nowMs, s.reason, ctx);
         ledger = r.ledger;
         held = held.filter((p) => p.symbol !== s.symbol);
-        await addTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', rulesVersion: m.rulesVersion || 1 });
+        await recordPaperTrade({ ...r.trade, memberId: m.id, memberName: m.name, mode: 'paper', rulesVersion: m.rulesVersion || 1 });
         await removePosition(m.id, s.symbol);
         log(`[${m.name}] 모의 매도(1분 확인) ${pos.name} ${pos.qty}주 @${r.trade.price} 손익 ${r.trade.pnl}원 (${s.reason})`);
       }
@@ -425,6 +452,7 @@ async function main() {
   }
   initDb();
   ({ ledgers, positions } = await loadState());
+  await backfillOnce().catch((err) => noteError('예전 원자료 옮기기', err));
 
   onMembers(
     (list) => {

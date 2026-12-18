@@ -13,7 +13,22 @@ export function parseApps(text) {
 }
 
 // 노트북에서 도는 프로그램 (항상 관리). .env 의 MANAGED_APPS 는 여기에 더한다.
-export const KNOWN_APPS = 'mpc-worker:worker,mpc-market:marketwatch/collector,mpc-stock:stocktrade/worker';
+export const KNOWN_APPS = 'mpc-worker:worker,mpc-market:marketwatch/collector,mpc-stock:stocktrade/worker,mpc-improve:improve/agent';
+
+// 다른 모듈의 공개 입구를 가져다 쓰는 프로그램: 그 파일들이 바뀌어도 재시작한다 (폴더 → 파일 목록).
+// mpc-improve 는 improve/core/laptop.mjs 연결선으로 stocktrade/laptop.mjs·marketwatch/laptop.mjs 와 그 안에서 가져오는 파일을 쓴다.
+export const APP_DEPS = {
+  'improve/agent': [
+    'improve/core/laptop.mjs',
+    'stocktrade/laptop.mjs',
+    'stocktrade/protocol.mjs',
+    'stocktrade/replay.mjs',
+    'stocktrade/engine.mjs',
+    'stocktrade/review.mjs',
+    'marketwatch/laptop.mjs',
+    'marketwatch/protocol.mjs',
+  ],
+};
 
 export function managedApps(envValue) {
   const out = [];
@@ -34,7 +49,7 @@ function sharedTop(file, dir) {
 
 // 바뀐 파일이 있는 프로그램
 export function changedApps(files, apps) {
-  return apps.filter((a) => files.some((f) => inside(f, a.dir) || sharedTop(f, a.dir)));
+  return apps.filter((a) => files.some((f) => inside(f, a.dir) || sharedTop(f, a.dir) || (APP_DEPS[a.dir] || []).includes(f)));
 }
 
 // 패키지 목록이 바뀌어서 npm install 이 필요한지

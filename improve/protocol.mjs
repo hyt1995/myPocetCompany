@@ -1,17 +1,27 @@
 // 매일 개선 루프 규격 (외부 의존 없음 → improve/test 에서 테스트).
 //
 // Firestore (접두사 mpc_imp_, 공용 COL 에 넣지 않는다)
-//   mpc_imp_cards/*        제안 카드 (전략 수정 / 시장조사 수정 / 개발 필요). 사장님이 [승인]해야 적용된다.
-//   mpc_imp_runs/{날짜}     하루 분석 결과 (직원별 성과·손실 원인·하루 못 산 이유). 디지스트가 이것을 읽는다.
-//   mpc_imp_status/run     마지막 분석 (하루 한 번 잠금)
+//   mpc_imp_cards/*         제안 카드 (전략 수정 / 시장조사 수정 / 개발 필요). 사장님이 [승인]해야 적용된다.
+//   mpc_imp_runs/{날짜}      하루 분석 요약 (직원별 성과·손실 원인·하루 못 산 이유)
+//   mpc_imp_digest/latest   디지스트 (노트북이 만든 마크다운 + 자료). /api/improve/digest 가 이 문서 1개만 읽는다.
+//   mpc_imp_status/run      마지막 분석 (하루 한 번 잠금)
+//   mpc_imp_status/request  /improve [지금 분석]·카드 결정 → 노트북 mpc-improve 가 리스너로 받는다
+//   mpc_imp_status/agent    노트북 mpc-improve 상태 (분석·요약 때만 씀, 연결 신호 없음)
 //
-// 숫자는 전부 프로그램이 계산한다 (analyze.mjs). AI 는 쓰지 않는다 (비용 0).
+// 계산은 노트북 mpc-improve(improve/agent)가 한다 (2026-12-18~). 원자료(장중 하루 기록·모의 체결 14일)는 노트북 파일.
+// 숫자는 전부 프로그램이 계산한다 (analyze.mjs·daily.mjs). AI 는 쓰지 않는다 (비용 0).
 
 export const COLLECTIONS = {
   cards: 'mpc_imp_cards',
   runs: 'mpc_imp_runs',
   status: 'mpc_imp_status',
+  digest: 'mpc_imp_digest',
 };
+export const DIGEST_DOC = 'latest';
+
+// 노트북 mpc-improve 일정 (한국 시간, 분)
+export const RUN_AT_MIN = 15 * 60 + 40; // 장 마감 뒤 개선 분석 (장 운영일)
+export const DIGEST_REFRESH_MIN = [5 * 60 + 50, 18 * 60 + 40]; // 06:00·19:00 개발 세션 전에 디지스트의 카드·프로그램 상태를 새로
 
 export const LOOKBACK_DAYS = 7; // 성과·손실 원인 요약 (디지스트)
 export const STRATEGY_LOOKBACK_DAYS = 14; // 전략 수정 제안의 근거 기간

@@ -38,10 +38,12 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   실제 주문은 `/stocks` 의 사장님 버튼 → 확인창 → `COMMAND_SIGNING_SECRET` 서명 명령만. 노트북 `.env` `TOSS_LIVE_ENABLED`(기본 false)·`TOSS_LIVE_MAX_ORDER_KRW`(기본 50만 원)로 한 번 더 막는다.
   직원은 실제 주문을 내지 않는다. 테스트 `npm run test:stocktrade`.
 
-- 매일 개선 루프: `improve/` (별도 모듈, `/improve`). 매일 05:30 크론이 모의 거래(체결의 entryContext)로 손실 원인을 나누고
-  제안 카드(전략 수정 / 시장조사 수정 / 개발 필요, 하루 최대 3장)를 만든다. 숫자는 프로그램(`improve/analyze.mjs`), AI 안 씀.
-  사장님 [승인] → 주식 규칙표 새 버전(`stocktrade/index.js`) / 조사 설정 새 버전(`marketwatch/index.js`) / 개발 카드는 디지스트로.
-  읽기 전용 디지스트 `/api/improve/digest?token=DIGEST_TOKEN` 을 06:00 개발 세션이 읽는다. 지금은 주식만 (코인은 단계 1 뒤). 테스트 `npm run test:improve`.
+- 매일 개선 루프: `improve/` (별도 모듈, `/improve`). **계산은 노트북 프로그램 `improve/agent` (pm2 `mpc-improve`)** 가 장 운영일 15:40 에 한다
+  (꺼져 있었으면 켤 때 따라잡음, `/improve` [지금 분석] 은 `mpc_imp_status/request` 리스너). 원자료 14일(장중 하루 기록·모의 체결의 entryContext)은
+  노트북 파일 `stocktrade/worker/data/review/` (mpc-stock 이 씀, 14일 지나면 지움). 손실 원인을 나누고 제안 카드(전략 수정 / 시장조사 수정 / 개발 필요, 하루 최대 3장)
+  + 하루 요약 + 디지스트 문서를 Firestore 에 올린다. 숫자는 프로그램(`improve/analyze.mjs`·`daily.mjs`, stocktrade `replay.mjs`), AI 안 씀.
+  사장님 [승인] → 주식 규칙표 새 버전(`stocktrade/index.js`) / 조사 설정 새 버전(`marketwatch/index.js`) / 개발 카드는 디지스트로 (사이트에서, 지금처럼).
+  읽기 전용 디지스트 `/api/improve/digest` (토큰 없음, 저장된 문서 `mpc_imp_digest/latest` 1개만 읽음)를 06:00·19:00 개발 세션이 읽는다. 지금은 주식만. 테스트 `npm run test:improve`.
 
 - 주식 테마 연구 도구: `stocklab/` (노트북 전용, Python 표준 라이브러리만, 우분투 20.04 기본 python3 3.8 호환 — 3.9+ 문법·API 금지).
   사이트·Vercel·Firestore 와 연결 없음. 데이터는 노트북 SQLite(`stocklab/data/research.db`), 키는 `stocklab/.env`.
@@ -55,14 +57,15 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `AI_DAILY_LIMIT_USD` — 하루 AI 비용 한도(달러). 없으면 2. `0` 이면 모든 AI 호출 중지 (킬 스위치)
 - `CRON_SECRET` — (선택) Vercel Cron 보호용 임의 문자열. 없어도 자동 브리핑은 돈다: 그때는 한국 시간 월요일에만 받고, 한 주 1번만 실행(잠금)
 - `COMMAND_SIGNING_SECRET` — 실전 주문 명령 서명키. 노트북 `.env`와 같은 값. 없으면 실제 매수/매도 버튼이 꺼짐
-- `OPS_SIGNING_SECRET` — 노트북 관리 버튼 명령 서명키. `ops/agent/.env` 와 같은 값. 없으면 `COMMAND_SIGNING_SECRET` 을 쓰고, 둘 다 없으면 버튼이 꺼짐
+- 노트북 관리 버튼 명령도 `COMMAND_SIGNING_SECRET` 하나로 서명한다 (`ops/agent/.env` 에 같은 값). 따로 `OPS_SIGNING_SECRET` 을 만들지 않는다
+  (예전에 넣었다면 그 값이 먼저 쓰인다 — 지울 땐 Vercel·노트북 양쪽 같이)
 - 시장조사 프로그램(`research/`): `NAVER_SEARCHAD_CUSTOMER_ID`, `NAVER_SEARCHAD_ACCESS_LICENSE`, `NAVER_SEARCHAD_SECRET_KEY` (네이버 검색광고 → 도구 → API 사용 관리),
   `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` (NAVER API HUB, 네이버 클라우드 콘솔. 2026-07-31 이후 새 키는 HUB 에서만 발급).
   예전 개발자센터 키를 쓰면 `NAVER_API_LEGACY=true`. 키 상태는 `/research` 화면에서 확인 (값은 안 보여 줌)
 - 시장 현황판(`marketwatch/`): `PERPLEXITY_API_KEY` (퍼플렉시티 Search API, 요청 1번 $0.005 — 회사 AI 하루 한도에 포함).
   토스·DART·KRX 키는 Vercel 이 아니라 **노트북 `marketwatch/collector/.env`** (토스는 허용 IP = 노트북 공인 IP)
 - 국내 주식 매매(`stocktrade/`): Vercel 에는 `COMMAND_SIGNING_SECRET` 만 (실제 주문 서명). 토스 키·실전 스위치는 노트북 `stocktrade/worker/.env`
-- 매일 개선 루프(`improve/`): `DIGEST_TOKEN` (16자 이상, 선택) — 있으면 읽기 전용 디지스트가 켜진다. 없으면 404
+- 매일 개선 루프(`improve/`): Vercel 에 따로 넣을 값 없음. 노트북 `improve/agent/.env` 에 Firebase 두 값만
 
 ## 규칙
 - 로그인은 없다. API 라우트는 `lib/http.js`의 `guarded()`로 감싸서 비밀번호를 먼저 확인한다.
@@ -73,6 +76,8 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 작업은 기능별 브랜치(`feat/...`)에 push → Vercel 미리보기로 확인 → 사장님 컨펌 후 `main`에 머지.
 - push 전에 무엇을 바꿨는지 짧게 요약해서 보고한다.
 - 화면은 폰 우선. 부서는 이름이 적힌 사각형 카드로 보여준다.
+- **새 기능에 새 인증 토큰을 만들지 않는다. 서명은 실제 주문과 노트북 명령에만, `COMMAND_SIGNING_SECRET` 하나로.
+  읽기 전용 주소는 토큰 없이, 저장된 요약만 보여 줘서 DB 한도를 지킨다.** (사이트 비밀번호 `APP_PASSCODE` 는 그대로)
 
 ## 데이터 구조 (Firestore)
 - `mpc_departments/{deptId}` — 부서 공통 지침
@@ -90,10 +95,11 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - AI 비용: `mpc_ai_calls` (호출 기록), `mpc_ai_budget/{YYYY-MM-DD}` (하루 합계, 킬 스위치) — `lib/claude.js` 만 쓴다
 - 노트북 관리: `mpc_ops_commands` (버튼 명령·결과), `mpc_ops_status/agent` (관리 프로그램 연결 신호) — `ops/` 모듈만 쓴다
 - 시장조사 프로그램: `mpc_rsh_runs` (조사 1번 = 문서 1개: 키워드·결과 rows·진행 cursor) — `research/` 모듈만 쓴다
-- 국내 주식 매매: `mpc_stk_members` (+ `versions/v*`), `mpc_stk_ledger`, `mpc_stk_positions`, `mpc_stk_trades`, `mpc_stk_commands`, `mpc_stk_account/live`, `mpc_stk_status/worker`, `mpc_stk_days/{날짜}` (장중 하루 기록: 5분 가격·후보·분위기·직원별 매수/안 산 이유 → 다시 돌려 보기 `stocktrade/replay.mjs`) — `stocktrade/` 모듈만 쓴다
+- 국내 주식 매매: `mpc_stk_members` (+ `versions/v*`), `mpc_stk_ledger`, `mpc_stk_positions`, `mpc_stk_trades`, `mpc_stk_commands`, `mpc_stk_account/live`, `mpc_stk_status/worker` — `stocktrade/` 모듈만 쓴다.
+  장중 하루 기록(5분 가격·후보·분위기·직원별 매수/안 산 이유)과 모의 체결 사본은 **노트북 파일** `stocktrade/worker/data/review/{days,fills}/` (14일, `stocktrade/review.mjs`). `mpc_stk_days` 는 12/18 부터 안 씀 (예전 문서는 처음 한 번 파일로 옮길 때만 읽음)
 - 시장 현황판: `mpc_mw_latest/{coin|stock|brief}`, `mpc_mw_snapshots`, `mpc_mw_briefs`, `mpc_mw_status/{collector|request}`, `mpc_mw_settings/{current|v*}` — `marketwatch/` 모듈만 쓴다 (매매 프로그램은 읽기만)
-- 매일 개선 루프: `mpc_imp_cards` (제안 카드), `mpc_imp_runs/{날짜}` (하루 분석 요약), `mpc_imp_status/run` (잠금) — `improve/` 모듈만 쓴다.
-  주식·현황판 자료는 각 모듈의 공개 입구(`stocktrade/index.js`, `marketwatch/index.js`)로만 읽고 바꾼다
+- 매일 개선 루프: `mpc_imp_cards` (제안 카드), `mpc_imp_runs/{날짜}` (하루 분석 요약), `mpc_imp_digest/latest` (디지스트), `mpc_imp_status/{run|request|agent}` (잠금·노트북 요청·노트북 상태) — `improve/` 모듈만 쓴다.
+  주식·현황판 자료는 각 모듈의 공개 입구로만 읽고 바꾼다 (사이트 `stocktrade/index.js`·`marketwatch/index.js`, 노트북 `stocktrade/laptop.mjs`·`marketwatch/laptop.mjs` ← `improve/core/laptop.mjs`)
 
 ## 부서
 - 비서 (`/dept/secretary`): **별도 모듈 `secretary/`** (구조는 `secretary/README.md`). 탭: 대화 · 명령·결과표 · 일정 · 지침.
@@ -122,11 +128,11 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `board/` = 회사 게시판 (글 저장·목록·화면, 마크다운 표시기). 구조는 `board/README.md`.
 - `ops/` = 노트북 관리 (첫 화면 [노트북 관리] 칸: 업데이트=git pull→바뀐 프로그램만 재시작, 켜기·끄기·재시작·에러 보기·되돌리기). 구조는 `ops/README.md`.
   노트북 쪽은 `ops/agent/` (pm2 `mpc-ops`, 매매 프로그램과 따로). 정해진 버튼만, 서명 확인, 업데이트는 `main` 만.
-  관리 대상은 항상 `mpc-worker`·`mpc-market`·`mpc-stock` (`ops/agent/src/plan.js` 의 `KNOWN_APPS`). pm2 에 없으면 그 폴더 `.env` 가 있을 때 [켜기]로 처음 등록.
+  관리 대상은 항상 `mpc-worker`·`mpc-market`·`mpc-stock`·`mpc-improve` (`ops/agent/src/plan.js` 의 `KNOWN_APPS`, 다른 모듈 파일 의존은 `APP_DEPS`). pm2 에 없으면 그 폴더 `.env` 가 있을 때 [켜기]로 처음 등록.
   첫 화면(`app/page.jsx`)은 `ops/client.js` 만 가져오고(경계 검사 예외 목록에 있음), 칸 전체가 오류 경계라 여기서 오류가 나도 첫 화면은 정상.
 - `secretary/` = 비서 (명령 전달·명령·결과표·일정·지침). 구조는 `secretary/README.md`.
 - 모듈끼리는 공개 입구만: 마케팅 → `research/index.js`·`research/client.js`·`board/index.js`·`board/client.js`,
-  비서 → `marketing/index.js`·`board/index.js`, 개선 루프 → `stocktrade/index.js`·`marketwatch/index.js`·각 `client.js`,
+  비서 → `marketing/index.js`·`board/index.js`, 개선 루프 → `stocktrade/index.js`·`marketwatch/index.js`·각 `client.js` (노트북 프로그램 improve/agent 는 `core/laptop.mjs` → 각 `laptop.mjs`),
   주식 매매 화면 → `improve/client.js` (각 모듈의 `core/` 를 거쳐서).
 - 공용 코드가 모듈을 가져오는 곳은 `lib/departments.js` → `marketing/department.js`·`secretary/department.js` (조직도 등록), `app/page.jsx` → `ops/client.js` (노트북 관리 칸)뿐.
   부서 정보의 `ownModule: true` → 공용 직원 코드(`lib/members.js`, `/api/departments`, `/api/members`, `app/dept/[id]`)는 그 부서를 다루지 않는다.
@@ -137,7 +143,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `improve/` = 매일 개선 루프 (손실 원인·제안 카드·디지스트). 구조는 `improve/README.md`.
 - 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`, 노트북 관리 `mpc_ops_`, 비서 `mpc_sec_`, 시장 현황판 `mpc_mw_`, 국내 주식 매매 `mpc_stk_`, 개선 루프 `mpc_imp_`. 공용 `COL` 에 넣지 않는다.
 - Vercel Cron: `vercel.json` → `/api/market/cron/analyze-1·2·3` (시장 현황판 AI 분석, 한국 08:50·12:20·16:20, 2시간 안 재실행 무시),
-  `/api/improve/cron` (매일 개선 분석, 한국 05:30, 하루 1번 잠금, AI 안 씀), `/api/marketing/cron/[job]`. 브리핑 weekly·weekly-2·weekly-3 (월 06·07·08시 한국, 함수 300초 안에서 이어서 진행), 검색어 기록 trends-1·2·3 (매일 09·15·21시).
+  `/api/marketing/cron/[job]`. (매일 개선 분석 크론은 12/18 에 없앰 — 노트북 mpc-improve 가 15:40 에 한다) 브리핑 weekly·weekly-2·weekly-3 (월 06·07·08시 한국, 함수 300초 안에서 이어서 진행), 검색어 기록 trends-1·2·3 (매일 09·15·21시).
   보호: `CRON_SECRET` 이 있으면 그 값, 없으면 브리핑은 월요일에만 + 주 1회 잠금, 검색어는 2시간 간격. Hobby 는 크론마다 하루 1번까지.
 - 브리핑 시세는 키 없는 공개 데이터: Frankfurter(환율), 업비트·코인게코(코인), 구글 트렌드 RSS(검색어). `COINGECKO_API_KEY` 는 선택.
 - 경계 검사 `scripts/check-module-boundaries.mjs` 가 `npm run build` 전(prebuild)에 돈다. 어기면 배포되지 않는다.

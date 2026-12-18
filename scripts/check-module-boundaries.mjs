@@ -8,6 +8,7 @@
 // 1. 모듈 안의 파일은 자기 모듈 안의 파일만 가져온다. (npm 패키지·node 내장은 괜찮다)
 // 2. 모듈의 연결선 폴더(core/)만 바깥을 가져올 수 있다:
 //    공용 코드(lib/, components/)와, 다른 모듈의 '공개 입구'(entries) 파일만.
+//    노트북 프로그램(예: improve/agent)도 같다: 자기 모듈 core/laptop.mjs 를 거쳐 다른 모듈의 laptop.mjs 입구만.
 // 3. 공용 코드는 모듈 코드를 가져오지 않는다. 예외는 ALLOWED_SHARED_IMPORTS 에 적힌 것만.
 // 4. Next.js 위치의 연결선 파일(wires)은 자기 모듈 안의 파일만 가져온다.
 //
@@ -56,13 +57,13 @@ const MODULES = [
     dir: 'marketwatch',
     label: '시장 현황판',
     wires: ['app/market', 'app/api/market'],
-    entries: ['marketwatch/client.js', 'marketwatch/index.js'],
+    entries: ['marketwatch/client.js', 'marketwatch/index.js', 'marketwatch/laptop.mjs'], // laptop.mjs = 노트북 프로그램용 (Firebase 없음)
   },
   {
     dir: 'stocktrade',
     label: '국내 주식 매매',
     wires: ['app/stocks', 'app/api/stocks'],
-    entries: ['stocktrade/client.js', 'stocktrade/index.js'],
+    entries: ['stocktrade/client.js', 'stocktrade/index.js', 'stocktrade/laptop.mjs'], // laptop.mjs = 노트북 프로그램용 (Firebase 없음)
   },
   {
     dir: 'improve',

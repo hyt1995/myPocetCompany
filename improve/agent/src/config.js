@@ -1,0 +1,31 @@
+// 매일 개선 루프 노트북 프로그램 설정 (.env). 키는 Firebase 두 개뿐. 서명·토큰 없음 (돈·코드를 움직이지 않는다).
+
+import { hostname } from 'node:os';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { reviewDir } from '../../core/laptop.mjs';
+
+const AGENT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_DIR = resolve(AGENT_DIR, '../..');
+const env = process.env;
+
+export const config = {
+  version: '1.0.0',
+  host: env.IMPROVE_AGENT_NAME || hostname(),
+  reviewDir: env.REVIEW_DIR ? resolve(env.REVIEW_DIR) : reviewDir(REPO_DIR), // 원자료 (노트북 mpc-stock 이 씀)
+  statePath: resolve(AGENT_DIR, 'data', 'state.json'), // 마지막으로 처리한 요청 시각 (다시 켤 때 같은 요청을 또 하지 않게)
+  firebase: {
+    apiKey: env.FIREBASE_API_KEY,
+    appId: env.FIREBASE_APPID,
+    projectId: env.FIREBASE_PROJECT_ID || 'focus-app-76679',
+  },
+};
+
+export function checkConfig() {
+  const problems = [];
+  if (!config.firebase.apiKey || !config.firebase.appId) problems.push('FIREBASE_API_KEY, FIREBASE_APPID 가 없어요.');
+  return problems;
+}
+
+// 디지스트에 섞이면 안 되는 값 (가린다)
+export const secretValues = () => [env.FIREBASE_API_KEY, env.FIREBASE_APPID].filter(Boolean);

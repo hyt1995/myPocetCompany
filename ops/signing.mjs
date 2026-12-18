@@ -1,5 +1,5 @@
 // 노트북 관리 명령 서명 (서버·노트북 전용, 화면에서 가져오지 않는다).
-// 서명키: OPS_SIGNING_SECRET, 없으면 COMMAND_SIGNING_SECRET (실전 주문 서명키와 같은 값을 써도 된다).
+// 서명키: COMMAND_SIGNING_SECRET 하나 (실제 주문과 같은 키). 예전 설치 호환으로 OPS_SIGNING_SECRET 이 있으면 그 값을 먼저 쓴다.
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { canonicalString } from './protocol.mjs';

@@ -1,0 +1,127 @@
+// 노트북 계산·디지스트 테스트 (수정 지시서 #2 B·C): npm run test:improve
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { analysisDue, freshRequest, msUntilKst, runAtMs } from '../agent/src/plan.js';
+import { MIN_REPLAY_DAYS, describeRules, missedReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
+import { planDaily } from '../daily.mjs';
+import { digestData, digestMarkdown, scrubSecrets, serveDigest } from '../digest.mjs';
+import { CARD_OPEN_DAYS, RUN_AT_MIN } from '../protocol.mjs';
+
+const KST = 9 * 3600_000;
+const at = (d, hhmm) => Date.parse(`${d}T${hhmm}:00Z`) - KST;
+const DAY = 86400_000;
+const tools = { replay: replayRules, validate: validateRules, describe: describeRules, fidelity: replayFidelity, missed: missedReport, minDays: MIN_REPLAY_DAYS };
+
+const RULES = {
+  universe: { source: 'market_candidates', max: 3 },
+  filters: { stockMoodMin: 45, minChangePct: 3, maxChangePct: 15, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90 },
+  entry: { windowStart: '09:10', windowEnd: '13:30', maxNewPerDay: 3 },
+  sizing: { perTradeKrw: 2_000_000, maxPositions: 3 },
+  exit: { takeProfitPct: 4, stopLossPct: 2.5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: 0 },
+};
+
+let n = 0;
+const sell = (day, pnl, reason, hold = 5) => ({
+  id: `s${++n}`,
+  side: 'sell',
+  mode: 'paper',
+  memberId: 'stk-control',
+  symbol: '111111',
+  name: '플리토',
+  pnl,
+  pnlPct: pnl / 10000,
+  holdMin: hold,
+  reason,
+  at: at(day, '09:30'),
+  entryContext: { stockMood: 32, stockAgeMin: 20, briefId: null, why: '등락률 12%', changePct: 12.4, inWatch: false, candRank: 1, source: 'market_candidates' },
+});
+
+test('planDaily: 노트북 파일 원자료로 요약·카드 계산 (예전 사이트 runDaily 와 같은 계산, Firestore 없음)', () => {
+  const now = at('2026-12-18', '15:40');
+  const members = reviewMembers(
+    [{ id: 'stk-control', name: '대조군', active: true, rules: RULES, rulesVersion: 2 }],
+    [{ id: 'stk-control', returnPct: -0.34, equity: 9_966_018, dayStats: { day: '2026-12-18', ticks: 75, notes: { '분위기 #': 40 }, skipped: { '등락률 범위 밖': 12 } } }],
+  );
+  const trades = [sell('2026-12-16', -41715, '손절 2.5%'), sell('2026-12-16', 40467, '목표 이익 4% 도달', 10), sell('2026-12-16', -32734, '손절 2.5%', 195), sell('2026-12-17', -30000, '손절 2.5%')];
+  const old = { id: 'c-old', kind: 'dev', key: 'dev:x', status: 'open', createdAt: now - (CARD_OPEN_DAYS + 1) * DAY, title: '오래된 카드' };
+  const r = planDaily({ review: { members, trades, days: [] }, settings: { stock: { moverNews: 8 } }, existing: [old], now, trigger: 'laptop', tools });
+
+  assert.equal(r.record.day, '2026-12-18');
+  assert.equal(r.record.trigger, 'laptop');
+  assert.equal(r.record.tradesWeek, 4);
+  assert.equal(r.record.members[0].memberId, 'stk-control');
+  assert.equal(r.record.members[0].trades, 4);
+  assert.equal(r.record.members[0].returnPct, -0.34);
+  assert.ok(r.record.members[0].causes.length > 0, '손실 원인이 나뉜다');
+  assert.equal(r.record.blockers[0].ticks, 75);
+  assert.deepEqual(r.expire, ['c-old'], `${CARD_OPEN_DAYS}일 지난 열린 카드는 만료`);
+  assert.ok(r.cards.length <= 3);
+  for (const c of r.cards) assert.ok(c.kind && c.title);
+});
+
+test('디지스트: 주소를 열 때마다 저장된 문서 1개만 읽는다 (DB 읽기 1번씩)', async () => {
+  let reads = 0;
+  const stored = { at: at('2026-12-18', '15:41'), markdown: '# 투자운영 디지스트\n\n요약 만든 시각: 2026-12-18 15:41', data: { run: { day: '2026-12-18' } } };
+  const read = async () => {
+    reads += 1;
+    return stored;
+  };
+  const url = new URL('https://x.example/api/improve/digest');
+  for (let i = 1; i <= 3; i += 1) {
+    const res = await serveDigest(url, read);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /markdown/);
+    assert.match(await res.text(), /요약 만든 시각/);
+    assert.equal(reads, i, `${i}번 열면 읽기 ${i}번`);
+  }
+  const j = await (await serveDigest(new URL('https://x.example/api/improve/digest?format=json'), read)).json();
+  assert.equal(j.madeAt, stored.at);
+  assert.equal(j.madeAtKst, '2026-12-18 15:41');
+  assert.equal(reads, 4);
+  const none = await serveDigest(url, async () => null);
+  assert.equal(none.status, 404);
+});
+
+test('디지스트 내용: 만든 시각 맨 위, 계좌·키 없음, 비밀값 가리기', () => {
+  const d = digestData({
+    run: { day: '2026-12-18', at: at('2026-12-18', '15:40'), trigger: 'laptop', tradesWeek: 3, members: [], replayDays: [] },
+    cards: [{ id: 'a', kind: 'dev', status: 'approved', key: 'dev:x', title: '재매수 금지', problem: '같은 종목 손절 반복', decidedAt: at('2026-12-18', '08:00') }],
+    worker: { online: true, lastSeenAt: at('2026-12-18', '15:39'), errors: [{ at: 1, where: '토스', message: 'Bearer abcdefghijklmnop 실패 apikey=SECRETVALUE123' }] },
+    collector: null,
+    brief: { at: 1, researchGaps: ['리포트 없음'] },
+    now: at('2026-12-18', '15:41'),
+  });
+  const md = scrubSecrets(digestMarkdown(d), ['SECRETVALUE123']);
+  const lines = md.split('\n');
+  assert.match(lines[2], /^요약 만든 시각: 2026-12-18 15:41/);
+  assert.match(md, /재매수 금지/);
+  assert.ok(!md.includes('abcdefghijklmnop') && !md.includes('SECRETVALUE123'));
+  assert.ok(!/계좌|accountSeq|매수 가능/.test(md), '실계좌 정보 없음');
+});
+
+test('노트북 일정: 장 마감 뒤 15:40 분석, 꺼져 있었으면 켤 때 따라잡기, 장중 [지금 분석]은 마감 분석을 막지 않음', () => {
+  const D = '2026-12-18';
+  assert.equal(runAtMs(D), at(D, '15:40'));
+  assert.equal(RUN_AT_MIN, 15 * 60 + 40);
+  // 오늘 기록이 있고 15:40 전 → 아직
+  assert.equal(analysisDue({ latestDay: D, lockAt: 0, nowMs: at(D, '15:00') }), false);
+  // 15:40 지남 → 함
+  assert.equal(analysisDue({ latestDay: D, lockAt: at('2026-12-17', '15:40'), nowMs: at(D, '15:41') }), true);
+  // 장중 10:00 에 [지금 분석] 했어도 15:40 분석은 따로
+  assert.equal(analysisDue({ latestDay: D, lockAt: at(D, '10:00'), nowMs: at(D, '15:41') }), true);
+  // 15:40 분석을 했으면 다시 안 함
+  assert.equal(analysisDue({ latestDay: D, lockAt: at(D, '15:40'), nowMs: at(D, '18:00') }), false);
+  // 노트북이 15:40 에 꺼져 있었음 → 다음 날 아침 켤 때 따라잡기
+  assert.equal(analysisDue({ latestDay: D, lockAt: at('2026-12-17', '15:40'), nowMs: at('2026-12-19', '07:00') }), true);
+  // 휴장(기록 없음) → 안 함
+  assert.equal(analysisDue({ latestDay: null, lockAt: 0, nowMs: at(D, '16:00') }), false);
+  // 다음 15:40 까지 남은 시간
+  assert.equal(msUntilKst(RUN_AT_MIN, at(D, '15:00')), 40 * 60_000);
+  assert.equal(msUntilKst(RUN_AT_MIN, at(D, '15:40')), 24 * 3600_000);
+  // 요청: 다시 켰을 때 이미 처리한 요청은 또 안 함
+  assert.equal(freshRequest({ action: 'run', at: 100 }, 100), null);
+  assert.deepEqual(freshRequest({ action: 'digest', at: 101 }, 100), { action: 'digest', at: 101 });
+  assert.equal(freshRequest({ action: 'rm', at: 200 }, 100), null);
+});
+

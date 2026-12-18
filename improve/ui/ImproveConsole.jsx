@@ -109,8 +109,7 @@ export default function ImproveConsole() {
     setMsg('');
     try {
       const r = await api('/api/improve', { method: 'POST', body: JSON.stringify(body) });
-      if (r.skipped) setMsg(r.skipped);
-      else if (r.run) setMsg(`분석 끝: 카드 ${r.run.cards.length}장 새로 만듦 (지난 ${LOOKBACK_DAYS}일 거래 ${r.run.tradesWeek}번).`);
+      if (r.requested) setMsg(r.message);
       else if (r.result?.message) setMsg(r.result.message);
       else if (r.status) setMsg(STATUS[r.status] || r.status);
       await load();
@@ -124,6 +123,7 @@ export default function ImproveConsole() {
 
   if (!data) return <p className="hint">{err || '불러오는 중…'}</p>;
   const run = data.lastRun;
+  const agent = data.agent;
 
   return (
     <>
@@ -157,7 +157,7 @@ export default function ImproveConsole() {
       {data.devApproved.length ? (
         <section className="panel">
           <div className="section-head">
-            <h2>승인된 개발 (06:00 세션이 만드는 중)</h2>
+            <h2>승인된 개발 (06:00·19:00 개발 세션이 만드는 중)</h2>
           </div>
           {data.devApproved.map((c) => (
             <div key={c.id} style={{ margin: '8px 0' }}>
@@ -174,15 +174,19 @@ export default function ImproveConsole() {
         <div className="section-head">
           <h2>주식 직원 (지난 {LOOKBACK_DAYS}일, 모의)</h2>
           <button type="button" className="secondary" disabled={Boolean(busy)} onClick={() => post('run', { action: 'run' })}>
-            {busy === 'run' ? '분석 중…' : '지금 분석'}
+            {busy === 'run' ? '요청 중…' : '지금 분석'}
           </button>
         </div>
-        {!run ? <p className="hint">아직 분석 기록이 없어요. 매일 05:30 에 자동으로 하거나 [지금 분석]을 눌러요 (AI 를 안 써서 비용 0).</p> : null}
+        {!run ? <p className="hint">아직 분석 기록이 없어요. 노트북 mpc-improve 가 장 운영일 15:40 에 하거나, [지금 분석]을 누르면 노트북이 계산해요 (AI 를 안 써서 비용 0).</p> : null}
         {run ? (
           <p className="hint">
-            {formatTime(run.at)} 분석 · 거래 {run.tradesWeek}번
+            {formatTime(run.at)} 분석 · 거래 {run.tradesWeek}번{run.source ? ` · 원자료 노트북 파일 (기록 ${run.source.days}일 · 체결 ${run.source.trades}건)` : ''}
           </p>
         ) : null}
+        <p className="hint">
+          노트북 mpc-improve: {agent ? `마지막 분석 ${agent.lastRun ? formatTime(agent.lastRun.at) : '-'} · 디지스트 ${formatTime(agent.lastDigestAt)}` : '아직 소식 없음 (노트북에서 켜야 해요)'}
+          {agent?.errors?.length ? ` · 최근 오류: ${agent.errors[0].where} — ${agent.errors[0].message}` : ''}
+        </p>
         {(run?.members || []).map((m) => (
           <div key={m.memberId} style={{ borderTop: '1px solid var(--line, #eee)', padding: '8px 0' }}>
             <p style={{ margin: 0, fontWeight: 700 }}>
@@ -243,12 +247,14 @@ export default function ImproveConsole() {
       <details className="panel">
         <summary className="hint">어떻게 동작하나요</summary>
         <ul style={{ paddingLeft: 18 }} className="hint">
-          <li>매일 05:30 (한국 시간) 지난 모의 거래를 보고 손실 원인을 나눠요: {Object.values(CAUSES).map((c) => c.label).join(', ')}.</li>
+          <li>장 운영일 15:40 (한국 시간) 노트북 mpc-improve 가 지난 모의 거래를 보고 손실 원인을 나눠요: {Object.values(CAUSES).map((c) => c.label).join(', ')}. 원자료(장중 기록·모의 체결 14일)는 노트북 파일에 있어요.</li>
           <li>전략 수정 카드: "그 조건이었다면 안 샀을 거래"를 지난 기록에서 빼 본 숫자(직원당 거래 20번 이상), 또는 장중 기록(5분 가격)으로 규칙표를 바꿔 다시 돌려 본 숫자(기록 5일 이상 — 사기·팔기 조건 둘 다). 더 많이 좋아지는 한 장만.</li>
           <li>놓친 기회: 직원이 살펴보고 안 산 종목 중 그날 목표 이익만큼 오른 것. 어떤 이유로 안 샀는지 같이 세요.</li>
-          <li>시장조사 수정 카드: 조사 설정 새 버전 (시장 현황판). 개발 필요 카드: 승인하면 다음 06:00 개발 세션이 만들어요.</li>
+          <li>시장조사 수정 카드: 조사 설정 새 버전 (시장 현황판). 개발 필요 카드: 승인하면 다음 개발 세션(06:00·19:00)이 만들어요.</li>
           <li>하루 최대 3장. 3일 지나면 만료, 거절한 것과 같은 제안은 7일 동안 다시 안 내요. 실제 주문에는 아무 영향이 없어요.</li>
-          <li>디지스트(개발 세션용 읽기 전용 요약): {data.digestOn ? '켜짐' : '꺼짐 — Vercel 에 DIGEST_TOKEN(16자 이상)을 넣으면 켜져요'}.</li>
+          <li>
+            디지스트(개발 세션용 읽기 전용 요약, 토큰 없음): <a href="/api/improve/digest">/api/improve/digest</a> — 노트북이 분석 때·05:50·18:40·카드 결정 뒤에 새로 만들어요.
+          </li>
         </ul>
       </details>
     </>

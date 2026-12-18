@@ -1,25 +1,11 @@
-// 매일 개선 분석 (05:30 한국 시간 크론 + 화면 [지금 분석]) 과 카드 결정.
-// 읽기: 주식 직원·장부(몇 개) + 지난 14일 모의 체결(많아야 수백 개) + 장중 하루 기록(많아야 14개) + 최근 카드 + 조사 설정. 하루 한 번만 (잠금).
-// 쓰기: 카드 최대 3장 + 하루 기록 1개 + 잠금 1개.
+// 매일 개선 루프 — 사이트 쪽 (화면 데이터·카드 결정·노트북에 분석 요청).
+// 계산은 노트북 mpc-improve(improve/agent)가 한다 (2026-12-18~): 원자료(14일)가 노트북 파일에 있어서.
+// 사이트는 카드·요약 문서를 읽어 보여 주고, [승인] 때 규칙표·조사 설정 새 버전을 저장한다 (지금처럼).
 
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, where } from 'firebase/firestore';
-import { devProposals, planCards, replayProposals, researchProposals, setPath, strategyProposals, summarize, tripsOf } from '../analyze.mjs';
-import { CARD_OPEN_DAYS, COLLECTIONS, LOOKBACK_DAYS, STRATEGY_LOOKBACK_DAYS, kstDate } from '../protocol.mjs';
-import {
-  MIN_REPLAY_DAYS,
-  cleanSettings,
-  describeRules,
-  getReviewData,
-  getSettingsDoc,
-  httpError,
-  missedReport,
-  replayFidelity,
-  replayRules,
-  requireDb,
-  saveRules,
-  saveSettings,
-  validateRules,
-} from '../core/server';
+import { setPath } from '../analyze.mjs';
+import { CARD_OPEN_DAYS, COLLECTIONS } from '../protocol.mjs';
+import { cleanSettings, getSettingsDoc, httpError, requireDb, saveRules, saveSettings } from '../core/server';
 
 const DAY = 86400_000;
 const clean = (v) => JSON.parse(JSON.stringify(v ?? null));
@@ -29,106 +15,22 @@ async function recentCards(days = 14) {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
-// 전략 제안의 새 규칙표를 만들어 검사한다 (주식 규칙표 검사를 통과해야 카드가 된다)
-function withRules(p, member) {
-  let rules = member.rules;
-  for (const x of p.patch) rules = setPath(rules, x.path, x.value);
-  const v = validateRules(rules);
-  if (!v.ok) return null;
-  return { ...p, newRules: v.rules, describe: describeRules(v.rules) };
-}
-
-export async function runDaily({ trigger = 'cron' } = {}) {
-  const db = requireDb();
-  const now = Date.now();
-  const day = kstDate(now);
-  const lockRef = doc(db, COLLECTIONS.status, 'run');
-  const lock = await getDoc(lockRef);
-  if (trigger !== 'button' && lock.exists() && lock.data().day === day) return { skipped: `오늘(${day}) 분석은 이미 했어요.` };
-  await setDoc(lockRef, { day, at: now, trigger }, { merge: true });
-
-  const [review, settingsDoc, existing] = await Promise.all([getReviewData(now - STRATEGY_LOOKBACK_DAYS * DAY), getSettingsDoc(), recentCards()]);
-  const allTrips = tripsOf(review.trades);
-  const weekTrips = allTrips.filter((t) => t.at >= now - LOOKBACK_DAYS * DAY);
-
-  const summaries = review.members.map((m) => summarize(weekTrips.filter((t) => t.memberId === m.id), m));
-  const records = (review.days || []).filter((r) => r?.tk?.length);
-  const tools = { replay: replayRules, validate: validateRules, fidelity: replayFidelity, minDays: MIN_REPLAY_DAYS };
-  const proposals = [];
-  const replayInfo = [];
-  for (const m of review.members) {
-    // 전략 수정: 실제 거래에서 빼 보기(거래 20번 이상) / 장중 기록으로 다시 돌려 보기(기록 5일 이상) 중 더 많이 좋아지는 한 장
-    const mine = [
-      ...strategyProposals(allTrips.filter((t) => t.memberId === m.id), m, { days: STRATEGY_LOOKBACK_DAYS }),
-      ...(m.active ? replayProposals(records, m, tools) : []),
-    ]
-      .map((p) => withRules(p, m))
-      .filter(Boolean)
-      .sort((a, b) => (b.numbers?.gain || 0) - (a.numbers?.gain || 0));
-    if (mine[0]) proposals.push(mine[0]);
-    if (m.rulesOk && records.length) {
-      const base = replayRules(m.rules, records);
-      replayInfo.push({
-        memberId: m.id,
-        days: base.days.length,
-        trades: base.trades,
-        pnl: base.pnl,
-        winRate: base.winRate,
-        fidelity: replayFidelity(m.id, m.rulesVersion, m.rules, records),
-        missed: missedReport(m.id, m.rules, records),
-      });
-    }
-  }
-  proposals.push(...researchProposals(allTrips, settingsDoc.settings, { days: STRATEGY_LOOKBACK_DAYS }));
-  const dayStats = review.members.map((m) => m.ledger?.dayStats).filter(Boolean);
-  proposals.push(...devProposals(summaries, dayStats, { replayDays: records.length, minDays: MIN_REPLAY_DAYS }));
-
-  const { cards, expire } = planCards(proposals, existing, now);
-  for (const id of expire) await setDoc(doc(db, COLLECTIONS.cards, id), { status: 'expired', decidedAt: now }, { merge: true });
-  const made = [];
-  for (const c of cards) {
-    const ref = doc(collection(db, COLLECTIONS.cards));
-    await setDoc(ref, clean({ ...c, status: 'open', createdAt: now, day, trigger }));
-    made.push({ id: ref.id, kind: c.kind, title: c.title });
-  }
-
-  // 하루 못 산 이유 상위 (직원별, 장부의 dayStats — 마지막 장 운영일)
-  const blockers = review.members
-    .filter((m) => m.ledger?.dayStats)
-    .map((m) => {
-      const d = m.ledger.dayStats;
-      const top = (obj) => Object.entries(obj || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => ({ k, n }));
-      return { memberId: m.id, name: m.name, day: d.day, ticks: d.ticks, notes: top(d.notes), skipped: top(d.skipped) };
-    });
-
-  const record = {
-    day,
-    at: now,
-    trigger,
-    tradesWeek: weekTrips.length,
-    tradesStrategyWindow: allTrips.length,
-    replayDays: records.map((r) => r.day).sort(),
-    members: summaries.map((s) => {
-      const m = review.members.find((x) => x.id === s.memberId);
-      const rp = replayInfo.find((x) => x.memberId === s.memberId) || null;
-      return { ...s, returnPct: m?.ledger?.returnPct ?? null, equity: m?.ledger?.equity ?? null, replay: rp };
-    }),
-    blockers,
-    cards: made,
-    expired: expire.length,
-  };
-  await setDoc(doc(db, COLLECTIONS.runs, day), clean(record));
-  return { run: record };
+// 노트북에 요청 (리스너로 받는다, 서명 없음 — 돈·코드와 무관한 계산 요청). action: run(지금 분석) | digest(디지스트만 새로)
+export async function requestAgent(action) {
+  if (!['run', 'digest'].includes(action)) throw httpError(400, '모르는 요청이에요.');
+  await setDoc(doc(requireDb(), COLLECTIONS.status, 'request'), { action, at: Date.now() });
+  return { requested: action, message: action === 'run' ? '노트북 mpc-improve 에 분석을 요청했어요. 1분쯤 뒤 새로고침하세요.' : '디지스트를 새로 만들도록 요청했어요.' };
 }
 
 // ---------------------------------------------------------------- 화면
 
 export async function getOverview() {
   const db = requireDb();
-  const [cards, runSnap, lock] = await Promise.all([
+  const [cards, runSnap, lock, agent] = await Promise.all([
     recentCards(30),
     getDocs(query(collection(db, COLLECTIONS.runs), orderBy('at', 'desc'), limit(1))),
     getDoc(doc(db, COLLECTIONS.status, 'run')),
+    getDoc(doc(db, COLLECTIONS.status, 'agent')),
   ]);
   const now = Date.now();
   const isOpen = (c) => c.status === 'open' && now - c.createdAt <= CARD_OPEN_DAYS * DAY;
@@ -138,6 +40,7 @@ export async function getOverview() {
     decided: cards.filter((c) => !isOpen(c) && !(c.kind === 'dev' && c.status === 'approved')).slice(0, 20),
     lastRun: runSnap.docs[0]?.data() || null,
     lock: lock.exists() ? lock.data() : null,
+    agent: agent.exists() ? agent.data() : null,
   };
 }
 
@@ -154,6 +57,7 @@ export async function decideCard(id, decision, note = '') {
   if (decision === 'done') {
     if (!(c.kind === 'dev' && c.status === 'approved')) throw httpError(400, '승인된 개발 카드만 완료 처리할 수 있어요.');
     await setDoc(ref, { status: 'done', doneAt: now, note: memo }, { merge: true });
+    await requestAgent('digest').catch(() => {});
     return { status: 'done' };
   }
   if (c.status !== 'open') throw httpError(409, '이미 결정된 카드예요.');
@@ -163,6 +67,7 @@ export async function decideCard(id, decision, note = '') {
   }
   if (decision === 'reject') {
     await setDoc(ref, { status: 'rejected', decidedAt: now, note: memo }, { merge: true });
+    await requestAgent('digest').catch(() => {});
     return { status: 'rejected' };
   }
   if (decision !== 'approve') throw httpError(400, '승인·거절 중 하나를 골라 주세요.');
@@ -181,7 +86,7 @@ export async function decideCard(id, decision, note = '') {
       const r = await saveSettings(settings, { reason: `개선 제안 승인: ${c.title}`, by: 'improve-card' });
       result = { message: `조사 설정 v${r.version} 저장. 수집기가 다음 갱신부터 써요.`, version: r.version };
     } else {
-      result = { message: '승인했어요. 다음 06:00 개발 세션이 디지스트에서 보고 만들어요.' };
+      result = { message: '승인했어요. 다음 개발 세션(06:00·19:00)이 디지스트에서 보고 만들어요.' };
     }
   } catch (err) {
     if (err.status === 409 || /바뀐 내용이 없어요/.test(err.message)) {
@@ -190,5 +95,6 @@ export async function decideCard(id, decision, note = '') {
     throw err;
   }
   await setDoc(ref, clean({ status: 'approved', decidedAt: now, note: memo, result }), { merge: true });
+  await requestAgent('digest').catch(() => {}); // 승인된 개발 카드가 다음 개발 세션 디지스트에 바로 보이게
   return { status: 'approved', result };
 }

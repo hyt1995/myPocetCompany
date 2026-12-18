@@ -15,7 +15,7 @@
     "test:secretary": "node --test secretary/test/*.test.mjs",
     "test:marketwatch": "node --test marketwatch/test/*.test.mjs && python3 -m unittest marketwatch/collector/py/test_kr_snapshot.py",
     "test:stocktrade": "node --test stocktrade/test/*.test.mjs",
-    "test:improve": "node --test improve/test/*.test.mjs"
+    "test:improve": "node --test improve/test/*.test.mjs scripts/e2e/*.test.mjs"
   },
   "dependencies": {
     "firebase": "^11.0.0",

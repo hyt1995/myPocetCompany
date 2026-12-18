@@ -83,7 +83,7 @@ export default function OpsPanel() {
 
       {overview && !overview.signingReady && (
         <p className="msg error">
-          Vercel 에 서명키(OPS_SIGNING_SECRET 또는 COMMAND_SIGNING_SECRET)가 없어서 버튼이 꺼져 있어요. 넣은 뒤 Redeploy 하세요.
+          Vercel 에 서명키(COMMAND_SIGNING_SECRET, 실제 주문과 같은 키)가 없어서 버튼이 꺼져 있어요. 넣은 뒤 Redeploy 하세요.
         </p>
       )}
 

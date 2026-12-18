@@ -67,3 +67,4 @@ pm2 save
 
 ## 공개 입구
 - `client.js` (화면 링크), `index.js` (서버: 조사 설정 읽기·새 버전, 최신 문서, 수집기 상태 — 개선 루프 `improve/` 가 쓴다).
+  `laptop.mjs` (노트북 프로그램용, Firebase 없음: 조사 설정·수집기 상태 문서 모양 — 노트북 mpc-improve 가 `improve/core/laptop.mjs` 로 읽기만).

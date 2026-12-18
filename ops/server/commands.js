@@ -14,7 +14,7 @@ export async function createCommand(action, args = {}) {
   const bad = checkRequest(action, args);
   if (bad) throw httpError(400, bad);
   const secret = signingSecret();
-  if (!secret) throw httpError(503, '서명키(OPS_SIGNING_SECRET 또는 COMMAND_SIGNING_SECRET)가 Vercel 에 없어서 버튼을 쓸 수 없어요.');
+  if (!secret) throw httpError(503, '서명키(COMMAND_SIGNING_SECRET)가 Vercel 에 없어서 버튼을 쓸 수 없어요.');
 
   const db = requireDb();
   const ref = doc(collection(db, COLLECTIONS.commands));

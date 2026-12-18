@@ -98,7 +98,7 @@ async function handle(id) {
   if (!command) return;
   const reject = (summary) => finish(id, 'rejected', { ok: false, summary });
 
-  if (!config.secret) return reject('노트북에 서명키(OPS_SIGNING_SECRET)가 없어요.');
+  if (!config.secret) return reject('노트북 ops/agent/.env 에 서명키(COMMAND_SIGNING_SECRET)가 없어요.');
   if (!verify(command, id, config.secret)) return reject('서명이 맞지 않아요. 사이트와 노트북의 서명키가 같은지 확인하세요.');
   if (!command.expiresAt || Date.now() > command.expiresAt) return reject('5분이 지난 명령이라 실행하지 않았어요.');
   const bad = checkRequest(command.action, command.args || {});

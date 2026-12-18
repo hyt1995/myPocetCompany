@@ -24,3 +24,8 @@ marketwatch/collector/node_modules/
 stocktrade/worker/.env
 stocktrade/worker/data/
 stocktrade/worker/node_modules/
+
+# 매일 개선 루프 노트북 프로그램 (노트북)
+improve/agent/.env
+improve/agent/data/
+improve/agent/node_modules/

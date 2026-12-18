@@ -15,7 +15,7 @@
 //   mpc_stk_commands/*              사이트 → 노트북 명령 (실제 주문은 서명 필수)
 //   mpc_stk_account/live            실제 계좌 (보유·매수 가능 금액) — 노트북이 씀
 //   mpc_stk_status/worker           노트북 연결 신호 (5분마다)
-//   mpc_stk_days/{YYYY-MM-DD}       장중 하루 기록 (5분 가격·후보·분위기·직원별 매수/안 산 이유) — 노트북이 씀, 개선 루프가 다시 돌려 볼 때 읽음 (replay.mjs)
+//   mpc_stk_days/{YYYY-MM-DD}       (2026-12-18 까지) 장중 하루 기록. 지금은 노트북 파일 worker/data/review/ 에 쓴다 (review.mjs). 예전 문서는 처음 한 번 파일로 옮길 때만 읽는다
 // 시장조사 결과는 시장 현황판 문서를 읽기만 한다: mpc_mw_latest/stock, mpc_mw_latest/brief
 
 export const COLLECTIONS = {

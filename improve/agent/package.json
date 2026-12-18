@@ -1,0 +1,17 @@
+{
+  "name": "mpc-improve",
+  "version": "1.0.0",
+  "private": true,
+  "description": "내 손안의 회사 - 매일 개선 루프 계산 (노트북). 모의매매 원자료(노트북 파일 14일)로 손실 원인·다시 돌려 보기·제안 카드·디지스트를 만든다. AI 안 씀.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "start": "node --env-file=.env src/index.js",
+    "once": "node --env-file=.env src/index.js --once"
+  },
+  "dependencies": {
+    "firebase": "^11.0.0"
+  }
+}

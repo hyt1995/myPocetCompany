@@ -2,31 +2,46 @@
 
 모의 거래를 매일 보고 **손실 원인을 나누고**, 고칠 점을 **제안 카드**로 올린다. 사장님이 [승인]해야 적용된다.
 지금은 국내 주식(`stocktrade/`) 먼저. 코인(`worker/`)은 TRADING_PLAN 단계 1 뒤에 붙인다.
-숫자는 전부 프로그램이 계산한다 (`analyze.mjs`). AI 를 쓰지 않아 비용 0.
+숫자는 전부 프로그램이 계산한다 (`analyze.mjs`·`daily.mjs`). AI 를 쓰지 않아 비용 0.
+
+**2026-12-18~ (수정 지시서 #2): 계산은 노트북 프로그램 `improve/agent` (pm2 `mpc-improve`)**. 원자료 14일은 노트북 파일이라 DB 무료 한도를 아낀다.
 
 ```
-05:30 크론(/api/improve/cron) 또는 /improve [지금 분석]
-  └ stocktrade 공개 입구 getReviewData(14일)  ── 모의 매도 체결의 entryContext (산 때 분위기·자료 나이·AI 분석·등락률·후보 순위)
-  └ stocktrade 공개 입구 replayRules·missedReport ── 장중 하루 기록(mpc_stk_days)으로 규칙표를 바꿔 다시 돌려 보기, 놓친 기회
-  └ marketwatch 공개 입구 getSettingsDoc       ── 조사 설정 (stock.moverNews)
-  → analyze.mjs: 거래 펼치기 → 손실 원인 → 직원 요약 → 제안 (전략 / 시장조사 / 개발) → 카드 고르기(최대 3장)
-  → mpc_imp_cards (카드), mpc_imp_runs/{날짜} (요약), mpc_imp_status/run (하루 1번 잠금)
-/improve [승인] → 전략: stocktrade saveRules(새 버전, by improve-card, 카드 만든 버전과 같을 때만)
-               → 시장조사: marketwatch saveSettings(새 버전)
-               → 개발: 디지스트에 올라가 다음 06:00 개발 세션이 만든다 → 머지 뒤 [완료 처리]
-/api/improve/digest?token=DIGEST_TOKEN → 읽기 전용 요약 (마크다운, &format=json)
+노트북 mpc-stock  ── 장중 하루 기록·모의 체결(entryContext) → stocktrade/worker/data/review/{days,fills}/ (14일, stocktrade/review.mjs)
+노트북 mpc-improve ── 장 운영일 15:40 (꺼져 있었으면 켤 때 따라잡기) · /improve [지금 분석] (mpc_imp_status/request 리스너)
+  └ core/laptop.mjs → stocktrade/laptop.mjs: readReview(파일) · reviewMembers · replayRules·missedReport·replayFidelity · validateRules
+  └ Firestore 읽기(적게): 주식 직원·장부, 조사 설정 1, 최근 카드, 프로그램 상태 3
+  → daily.mjs planDaily (예전 사이트 runDaily 의 계산 그대로): 거래 펼치기 → 손실 원인 → 직원 요약 → 제안 → 카드 고르기(최대 3장)
+  → mpc_imp_cards (카드), mpc_imp_runs/{날짜} (요약), mpc_imp_status/run (잠금), mpc_imp_digest/latest (디지스트), mpc_imp_status/agent (상태)
+  05:50·18:40·카드 결정 뒤: 디지스트의 카드·프로그램 상태만 새로 (06:00·19:00 개발 세션이 본다)
+사이트 /improve [승인] → 전략: stocktrade saveRules(새 버전, by improve-card, 카드 만든 버전과 같을 때만)
+                     → 시장조사: marketwatch saveSettings(새 버전)
+                     → 개발: 디지스트에 올라가 다음 개발 세션이 만든다 → 머지 뒤 [완료 처리]
+/api/improve/digest → 읽기 전용 요약 (토큰 없음, 마크다운 / &format=json). 저장된 문서 1개만 읽는다 = 열 때마다 Firestore 읽기 1번
 ```
 
 ## 파일
 | 파일 | 내용 |
 | --- | --- |
-| `protocol.mjs` | 컬렉션, 기간·한도 숫자, 카드 종류·상태, 손실 원인 이름 |
+| `protocol.mjs` | 컬렉션, 기간·한도 숫자, 카드 종류·상태, 손실 원인 이름, 노트북 일정(15:40·05:50·18:40) |
 | `analyze.mjs` | 순수 계산: `roundTrip` `lossCauses` `summarize` `strategyProposals` `researchProposals` `devProposals` `planCards` |
-| `server/run.js` | 하루 분석(`runDaily`), 화면 데이터, 카드 결정(`decideCard`) |
-| `server/digest.js` | 디지스트 (토큰 확인, 마크다운) |
-| `api/handlers.js` | `/api/improve`, `/api/improve/digest`, `/api/improve/cron` |
+| `daily.mjs` | 순수 계산: `planDaily` (하루 분석 한 번 = 요약 + 카드 + 만료) |
+| `digest.mjs` | 순수: 디지스트 자료·마크다운, 비밀값 가리기, `/api/improve/digest` 응답(`serveDigest`) |
+| `agent/` | 노트북 프로그램 `mpc-improve` (`src/index.js` 일정·요청, `src/store.js` Firestore, `src/plan.js` 일정 판단) |
+| `core/laptop.mjs` | 노트북 연결선: `stocktrade/laptop.mjs`·`marketwatch/laptop.mjs` 공개 입구만 (Firebase 없음) |
+| `server/run.js` | 화면 데이터, 카드 결정(`decideCard`), 노트북에 요청(`requestAgent`) |
+| `server/digest.js` | 디지스트 문서 1개 읽기 |
+| `api/handlers.js` | `/api/improve`, `/api/improve/digest` |
 | `ui/` | `/improve` 화면 (카드: 버튼 위 → 문제 → 바꿀 내용 → 예상 효과) |
-| `core/` | 연결선: 공용 코드 + `stocktrade/index.js`·`marketwatch/index.js` 공개 입구만 |
+| `core/server.js` | 사이트 연결선: 공용 코드 + `stocktrade/index.js`·`marketwatch/index.js` 공개 입구만 |
+
+## 노트북 설치 (처음 한 번)
+```bash
+cd ~/myPocetCompany/improve/agent
+grep FIREBASE ../../stocktrade/worker/.env > .env && chmod 600 .env   # Firebase 두 값만 (다른 키는 필요 없음)
+```
+그다음 폰 첫 화면 [노트북 관리]에서 `mpc-improve` [켜기] (npm install → pm2 등록까지 해 준다). 터미널이면 `npm install && pm2 start npm --name mpc-improve -- start && pm2 save`.
+`npm run once` = 지금 한 번 분석하고 끝.
 
 ## 카드 규칙
 - **전략 수정**: 규칙표의 '사기 전에 거르는' 칸 하나 (분위기 최소, 등락률 최소·최대, 자료 나이, 사기 끝 시각, AI 지켜볼 종목만).
@@ -48,7 +63,7 @@
 같은 원인 3번 이상 + 손실의 30% 이상이면 '반복'.
 
 ## 설정
-- Vercel `DIGEST_TOKEN` (16자 이상 임의 글자) — 있으면 디지스트가 켜진다. 예약 개발 세션 설명에 `https://<사이트>/api/improve/digest?token=<값>` 을 적는다.
-- 크론 `vercel.json` `/api/improve/cron` "30 20 * * *" (한국 05:30). `CRON_SECRET` 이 있으면 확인, 없어도 하루 1번 잠금.
+- 인증 토큰 없음 (디지스트는 저장된 요약만 보여 줌, 키·계좌 정보 없음). Vercel 크론 없음 (12/18 에 `/api/improve/cron` 없앰).
+- 노트북 `improve/agent/.env`: `FIREBASE_API_KEY`, `FIREBASE_APPID` (선택 `REVIEW_DIR`).
 
 테스트: `npm run test:improve`

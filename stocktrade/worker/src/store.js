@@ -6,10 +6,11 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   getDocs,
   getFirestore,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   setDoc,
@@ -43,13 +44,20 @@ export const posId = (memberId, symbol) => `${memberId}_${symbol}`;
 export const saveLedger = (memberId, ledger) => setDoc(doc(db, COLLECTIONS.ledger, memberId), clean({ ...ledger, memberId, updatedAt: Date.now() }));
 export const savePosition = (memberId, p) => setDoc(doc(db, COLLECTIONS.positions, posId(memberId, p.symbol)), clean({ ...p, memberId, updatedAt: Date.now() }));
 export const removePosition = (memberId, symbol) => deleteDoc(doc(db, COLLECTIONS.positions, posId(memberId, symbol)));
-// 장중 하루 기록 (판단마다 덮어씀, 쓰기 1번/5분). 다시 켤 때 오늘 것을 한 번 읽어 이어서 쓴다.
-export const saveDay = (rec) => setDoc(doc(db, COLLECTIONS.days, rec.day), clean({ ...rec, updatedAt: Date.now() }));
-export async function loadDay(date) {
-  const s = await getDoc(doc(db, COLLECTIONS.days, date));
-  return s.exists() ? s.data() : null;
+// 장중 하루 기록은 2026-12-18 부터 노트북 파일(../../review.mjs)에 쓴다. Firestore mpc_stk_days 에는 더 쓰지 않는다.
+// 처음 한 번만: 파일이 비어 있으면 예전 Firestore 기록(지난 14일)을 읽어 파일로 옮긴다 (읽기 많아야 20 + 체결 수).
+export async function loadOldReview(sinceDay, sinceMs) {
+  const [daysSnap, tradesSnap] = await Promise.all([
+    getDocs(query(collection(db, COLLECTIONS.days), where('day', '>=', sinceDay), orderBy('day', 'desc'), limit(20))),
+    getDocs(query(collection(db, COLLECTIONS.trades), where('at', '>=', sinceMs), orderBy('at', 'desc'), limit(1000))),
+  ]);
+  return {
+    days: daysSnap.docs.map((d) => d.data()),
+    trades: tradesSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => t.mode === 'paper'),
+  };
 }
-export const addTrade = (t) => addDoc(collection(db, COLLECTIONS.trades), clean(t));
+// 체결 기록 (화면이 쓰므로 Firestore 에 그대로). 새 문서 id 를 돌려준다 (노트북 파일에도 같은 id 로 남긴다).
+export const addTrade = async (t) => (await addDoc(collection(db, COLLECTIONS.trades), clean(t))).id;
 export const saveAccount = (data) => setDoc(doc(db, COLLECTIONS.account, 'live'), clean({ ...data, at: Date.now() }));
 export const saveStatus = (fields) =>
   setDoc(doc(db, COLLECTIONS.status, 'worker'), clean({ ...fields, lastSeenAt: Date.now(), host: config.host, version: config.version }), { merge: true });

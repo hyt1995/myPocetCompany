@@ -16,6 +16,8 @@
 | --- | --- |
 | `protocol.mjs` | 컬렉션, 규칙표 칸 정의·엄격 검사(`validateRules`)·사람 말 설명(`describeRules`), 기본 직원 3명, 호가 단위·수수료(0.015%)·매도세(0.20%), 실제 주문 검사 |
 | `engine.mjs` | 종목 고르기(현황판 후보 / AI 지켜볼 종목 / 고정), 거르기, 살지·팔지 판단, 모의 체결 (순수 함수) |
+| `review.mjs` | 개선 루프 원자료 노트북 파일 (하루 기록·모의 체결, 14일, 처음 옮기기, 직원 요약) |
+| `laptop.mjs` | 노트북 프로그램용 공개 입구 (Firebase 없음) — improve/agent 가 `improve/core/laptop.mjs` 로 가져감 |
 | `replay.mjs` | 장중 하루 기록(`recordTick`) → 규칙표를 바꿔 다시 돌려 보기(`replayRules`, 같은 엔진), 실제와 맞는 정도(`replayFidelity`), 놓친 기회(`missedReport`) (순수 함수) |
 | `signing.mjs` | 실제 주문 명령 HMAC 서명 (`COMMAND_SIGNING_SECRET`) |
 | `server/data.js` | 화면 데이터, 직원 추가·규칙표 저장(새 버전)·켜기/끄기, 노트북 명령 만들기 |
@@ -33,7 +35,7 @@
 ## 개선 루프 재료 (improve/ 가 읽는다)
 - 모의 매수 체결 `context` (= 매도 체결 `entryContext`): `stockMood`, `stockAgeMin`, `briefId`, `why`, `changePct`, `inWatch`, `candRank`(현황판 후보 순위), `source`.
 - 장부 `dayStats`: 그날 판단 횟수와 못 산·안 산 이유별 횟수 (숫자는 #으로 지워 같은 이유끼리). 장부는 원래 판단마다 저장해서 쓰기가 늘지 않는다.
-- **장중 하루 기록** `mpc_stk_days/{YYYY-MM-DD}` (2026-12-15~): 판단마다 덮어씀 (쓰기 1번/5분, 문서 많아야 ~40KB, 켤 때 오늘 것을 한 번 읽어 이어 씀).
+- **장중 하루 기록** (2026-12-15~, **12-18~ 노트북 파일**): `worker/data/review/days/{YYYY-MM-DD}.json` 판단마다 통째로 다시 씀 (임시 파일 → 이름 바꾸기), 다시 켜면 파일에서 이어 씀. 모의 체결 사본은 `worker/data/review/fills/{날짜}.jsonl` (Firestore `mpc_stk_trades` 와 같은 id). 14일 지난 파일은 날이 바뀔 때 지움. 처음 한 번 예전 Firestore `mpc_stk_days`·모의 체결을 옮긴다 (`review.mjs`). 노트북 mpc-improve 가 `laptop.mjs` 로 읽는다.
   칸: `tk`(기록된 판단 번호 0=09:05 … 74=15:15), `mood`·`age`·`brief`·`cand`(후보 순서 10개)·`watch`·`avoid` (판단 번호별),
   `syms.{종목}` = `n` 이름, `b` 전일 종가, `px` 5분 가격, `w` 유의사항 / `members.{직원}` = `v` 규칙표 버전, `buys`·`sells` (`"번호:종목"`), `skip.{종목}` = `i` 처음 안 산 판단, `k` 안 산 이유별 횟수.
   가격은 직원이 살펴보는 종목 + 후보 위 10개 + AI 지켜볼 종목 + 그날 한 번 기록한 종목 (최대 60개, 토스 현재가 1번 호출). 판단에는 영향 없음.
