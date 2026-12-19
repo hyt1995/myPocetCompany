@@ -77,6 +77,13 @@ export const SOURCES = {
   market_watch: 'AI 분석의 "지켜볼 종목" (오늘 분석만)',
   fixed: '정해 둔 종목',
 };
+// 사는 순간 (entry.setup, 없으면 none). orb 는 day-trader-skill-kr(MIT) 진입 타이머를 옮긴 것 — stocktrade/setups.mjs
+export const SETUPS = {
+  none: '조건이 맞으면 바로 (5분 판단 때 현재가)',
+  orb: '시가 범위 돌파 (토스 1분봉 → 5분봉, 개장 뒤 N분 고가를 처음 종가로 넘은 봉)',
+};
+export const ORB_MAX_SIGNAL_AGE_MIN = 10; // 돌파 신호가 이보다 오래됐으면 늦은 진입이라 안 삼 (5분 판단 2번 안)
+export const ORB_DEFAULT_MINUTES = 15;
 
 const int = (min, max) => ({ type: 'int', min, max });
 const num = (min, max) => ({ type: 'number', min, max });
@@ -103,6 +110,10 @@ export const RULE_FIELDS = {
     windowStart: { ...time(), desc: '새로 사기 시작 시각 (한국 시간)' },
     windowEnd: { ...time(), desc: '새로 사기 끝 시각' },
     maxNewPerDay: { ...int(1, 20), desc: '하루 새로 사는 최대 횟수' },
+    // 아래 셋은 없어도 됨 (예전 규칙표는 그대로 none)
+    setup: { type: 'enum', values: Object.keys(SETUPS), optional: true, desc: '사는 순간 (none = 조건 맞으면 바로, orb = 시가 범위 돌파)' },
+    orMinutes: { ...int(5, 60), optional: true, desc: 'orb 시가 범위 길이 (분, 5의 배수, 기본 15)' },
+    minVolumeX: { ...num(0, 10), optional: true, desc: 'orb 신호 봉 거래량 ≥ 범위 봉 평균 × 이 값 (0 = 안 봄)' },
   },
   sizing: {
     perTradeKrw: { ...int(100_000, 50_000_000), desc: '한 번에 사는 금액 (원)' },
@@ -140,7 +151,7 @@ export function validateRules(rules) {
       const v = src[k];
       const path = `${g}.${k}`;
       if (v === undefined) {
-        if (k === 'symbols') continue;
+        if (k === 'symbols' || f.optional) continue;
         problems.push(`${path} 가 없어요.`);
         continue;
       }
@@ -176,8 +187,23 @@ export function validateRules(rules) {
     if (out.exit.maxHoldDays === 0 && !out.exit.closeAt) problems.push('단타(maxHoldDays 0)는 exit.closeAt 이 있어야 해요.');
     if (out.universe.source === 'fixed' && !out.universe.symbols?.length) problems.push('fixed 는 universe.symbols 가 있어야 해요.');
     if (out.universe.source !== 'fixed' && out.universe.symbols?.length) problems.push('universe.symbols 는 fixed 일 때만 써요.');
+    const e = out.entry;
+    if (e.setup === 'orb') {
+      const om = e.orMinutes ?? ORB_DEFAULT_MINUTES;
+      if (om % 5) problems.push('entry.orMinutes 는 5의 배수여야 해요 (5분봉으로 묶어요).');
+      else if (minutesOf(e.windowStart) < 9 * 60 + om) problems.push(`시가 범위 돌파는 범위가 끝난 뒤에 사요: entry.windowStart 를 ${String(9 + Math.floor(om / 60)).padStart(2, '0')}:${String(om % 60).padStart(2, '0')} 이후로.`);
+    } else if (e.orMinutes !== undefined || e.minVolumeX !== undefined) problems.push('entry.orMinutes·minVolumeX 는 entry.setup 이 orb 일 때만 써요.');
   }
   return { ok: !problems.length, problems, rules: problems.length ? null : out };
+}
+
+// 규칙표의 사는 순간 → { setup, orMinutes, minVolumeX, key } (key 는 같은 신호를 직원끼리 나눠 쓰고 하루 기록에 남길 때 이름)
+export function setupOf(rules) {
+  const e = rules?.entry || {};
+  if (e.setup !== 'orb') return { setup: 'none', key: null };
+  const orMinutes = e.orMinutes ?? ORB_DEFAULT_MINUTES;
+  const minVolumeX = e.minVolumeX || 0;
+  return { setup: 'orb', orMinutes, minVolumeX, key: `orb${orMinutes}${minVolumeX ? `v${minVolumeX}` : ''}` };
 }
 
 const pct = (x) => `${x > 0 ? '+' : ''}${x}%`;
@@ -197,6 +223,12 @@ export function describeRules(r) {
   cond.push(`시장 현황판 자료가 ${f.maxDataAgeMin}분 안의 것일 때만`);
   lines.push(`살 조건: ${cond.join(', ')}.`);
   lines.push(`사는 시간: ${r.entry.windowStart}~${r.entry.windowEnd}, 하루 최대 ${r.entry.maxNewPerDay}번. 5분마다 확인해요.`);
+  const so = setupOf(r);
+  if (so.setup === 'orb')
+    lines.push(
+      `사는 순간: 시가 범위 돌파 — 개장 뒤 ${so.orMinutes}분의 고가를 5분봉 종가가 처음 넘은 봉(하루 1번)${so.minVolumeX ? `, 그 봉 거래량이 범위 봉 평균의 ${so.minVolumeX}배 이상` : ''}. ` +
+        `토스 1분봉으로 판단하고, 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래됐으면 늦은 진입이라 사지 않아요. 위 살 조건도 다 맞아야 해요.`,
+    );
   lines.push(`금액: 한 번에 ${won(r.sizing.perTradeKrw)}어치 (주 단위로 내림), 동시에 최대 ${r.sizing.maxPositions}종목.`);
   const ex = [`산 값 대비 ${pct(r.exit.takeProfitPct)} 이익`, `${pct(-r.exit.stopLossPct)} 손실`];
   if (r.exit.trailingStopPct > 0) ex.push(`산 뒤 최고가에서 ${r.exit.trailingStopPct}% 내림`);
@@ -212,12 +244,15 @@ export function describeRules(r) {
 export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-stock)이 할 수 있는 일:
 - 장 운영일(토스 장 운영 정보)의 09:05~15:15 사이 5분마다 직원(전략)별로 판단. 시세는 토스증권 현재가.
 - 종목 고르기: 시장 현황판 후보 / AI 분석 지켜볼 종목 / 정해 둔 종목. 거르기: 주식 분위기 점수, 전일 대비 등락률 범위, 유의사항, AI 피할 종목.
+- 사는 순간(선택, entry.setup): none = 조건이 맞으면 바로 / orb = 시가 범위 돌파 — 토스 1분봉을 5분봉으로 묶어 개장 뒤 N분(entry.orMinutes, 기본 15) 고가를
+  처음 종가로 넘은 완성 봉(하루 1번, 거래량 배수 entry.minVolumeX 선택). 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래됐으면 안 삼. (day-trader-skill-kr 진입 타이머)
 - 팔기: 목표 이익 %, 손절 %, 최고가 대비 하락 %(트레일링), 정한 시각 정리(단타) 또는 최대 보유일. 보유 종목은 5분 판단 사이에도 1분마다 확인.
 - 항상 지키는 것: 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않음(장 전·어제 자료로 안 삼), 그날 손해 보고 판 종목은 그날 다시 안 삼.
 - 모의매매: 직원별 모의 장부(현금·보유·손익), 수수료·매도세 반영, 주 단위, 호가 단위.
 - 실제 주문: 사장님이 화면에서 누른 서명된 명령만 (시장가·지정가, 매수·매도, 취소). 노트북 .env 의 TOSS_LIVE_ENABLED=true 일 때만,
   한 번 주문 금액 한도 TOSS_LIVE_MAX_ORDER_KRW 안에서만. 직원(전략)은 실제 주문을 내지 않는다.
-못 하는 일: 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
+못 하는 일: 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), 시가 범위 저가 손절·호가 단위 손익비(아직),
+  VI·거래정지 실시간 확인(유의사항만 봄), 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
 
 // ---------------------------------------------------------------- 기본 직원 (처음 열 때 만든다)
 
@@ -256,6 +291,19 @@ export const PRESETS = [
       entry: { windowStart: '09:05', windowEnd: '11:00', maxNewPerDay: 2 },
       sizing: { perTradeKrw: 2_500_000, maxPositions: 2 },
       exit: { takeProfitPct: 5, stopLossPct: 2, trailingStopPct: 2, closeAt: '15:10', maxHoldDays: 1 },
+    },
+  },
+  {
+    id: 'stk-orb',
+    name: '시가 범위 돌파 단타',
+    desc: '시장 현황판 후보 중, 개장 뒤 15분 고가를 5분봉 종가로 처음 넘은 순간에 사서 그날 정리해요 (day-trader-skill-kr 진입 타이머). 꺼진 채 시작.',
+    startActive: false,
+    rules: {
+      universe: { source: 'market_candidates', max: 5 },
+      filters: { stockMoodMin: null, minChangePct: 0, maxChangePct: 15, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90 },
+      entry: { windowStart: '09:15', windowEnd: '13:30', maxNewPerDay: 3, setup: 'orb', orMinutes: 15, minVolumeX: 0 },
+      sizing: { perTradeKrw: 2_000_000, maxPositions: 3 },
+      exit: { takeProfitPct: 4, stopLossPct: 2.5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: 0 },
     },
   },
 ];

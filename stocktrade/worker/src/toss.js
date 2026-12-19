@@ -36,6 +36,7 @@ export function createToss({ clientId, clientSecret, tokenPath, fetchImpl = fetc
   let token = null;
   const last = {};
   let accountSeq = null;
+  const barCache = { date: null, map: new Map() };
 
   function loadToken() {
     if (token && token.expires_at - now() > TOKEN_MARGIN_S) return token;
@@ -167,6 +168,46 @@ export function createToss({ clientId, clientSecret, tokenPath, fetchImpl = fetc
         if (day && day < todayDate) return num(c.closePrice);
       }
       return null;
+    },
+    // 오늘 1분봉 (시가 범위 돌파용): [{ t: 봉 시작 유닉스 초, o, h, l, c, v }] 오래된 것부터.
+    // day-trader-skill-kr krcommon/bars.py 처럼 받은 봉은 메모리에 쌓고, 끝난 지 60초 지난 봉까지는 다시 받지 않는다
+    // (5분마다 종목당 보통 1번 호출, 처음엔 최대 3쪽). 날이 바뀌면 비운다. 파일·Firestore 에는 안 쓴다.
+    async minuteBars(symbol, dateStr, nowMs = Date.now()) {
+      if (barCache.date !== dateStr) {
+        barCache.date = dateStr;
+        barCache.map = new Map();
+      }
+      let c = barCache.map.get(symbol);
+      if (!c) barCache.map.set(symbol, (c = { rows: new Map(), settled: null }));
+      const d0 = (Date.parse(`${dateStr}T00:00:00Z`) - 9 * 3600_000) / 1000;
+      const keepFrom = d0 + (9 * 60 + 1) * 60; // 봉 끝 시각 09:01 ~ 15:20
+      const keepTo = d0 + (15 * 60 + 20) * 60;
+      const stop = c.settled ?? keepFrom;
+      const gapMin = Math.ceil((Math.floor(nowMs / 1000) - stop) / 60) + 3;
+      let before = null;
+      for (let page = 0; page < 4; page += 1) {
+        const res = (await request('GET', '/api/v1/candles', { params: { symbol, interval: '1m', count: Math.max(5, Math.min(200, gapMin)), before, adjusted: 'true' }, group: 'MARKET_DATA_CHART' })) || {};
+        const list = res.candles || [];
+        let oldest = null;
+        for (const k of list) {
+          const end = Date.parse(String(k.timestamp || '')) / 1000;
+          const o = num(k.openPrice);
+          const h = num(k.highPrice);
+          const l = num(k.lowPrice);
+          const cl = num(k.closePrice);
+          if (!Number.isFinite(end) || !o || !h || !l || !cl) continue;
+          oldest = oldest == null ? end : Math.min(oldest, end);
+          if (end < keepFrom || end > keepTo) continue;
+          c.rows.set(end, { t: end - 60, o, h, l, c: cl, v: num(k.volume) || 0 });
+        }
+        if (!list.length || !res.nextBefore || oldest == null || oldest <= stop) break;
+        if (before && String(res.nextBefore) >= String(before)) break; // 커서가 과거로 안 가면 멈춤
+        before = res.nextBefore;
+      }
+      const settledNow = Math.floor(nowMs / 1000) - 60;
+      const ends = [...c.rows.keys()].filter((e) => e <= settledNow);
+      if (ends.length) c.settled = Math.max(c.settled ?? 0, Math.max(...ends));
+      return [...c.rows.keys()].sort((a, b) => a - b).map((e) => c.rows.get(e));
     },
     // 오늘 장 운영 (토스 장 운영 정보). { date, open, startMin, endMin }
     async today(dateStr) {

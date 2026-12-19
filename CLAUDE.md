@@ -36,6 +36,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 국내 주식 매매: `stocktrade/` (별도 모듈, `/stocks`). 노트북 프로그램 `stocktrade/worker` (pm2 `mpc-stock`, Node)가 장 운영일 09:05~15:15 5분마다
   직원(전략 = 주식 규칙표, `stocktrade/protocol.mjs` 한 곳에서 검사·설명)별로 시장 현황판(`mpc_mw_latest/stock·brief`)을 보고 토스 현재가로 **모의매매**.
   실제 주문은 `/stocks` 의 사장님 버튼 → 확인창 → `COMMAND_SIGNING_SECRET` 서명 명령만. 노트북 `.env` `TOSS_LIVE_ENABLED`(기본 false)·`TOSS_LIVE_MAX_ORDER_KRW`(기본 50만 원)로 한 번 더 막는다.
+  사는 순간(선택) `entry.setup: orb` = 시가 범위 돌파 (토스 1분봉 → 5분봉, day-trader-skill-kr 진입 타이머를 옮긴 `stocktrade/setups.mjs`, 출처 `stocktrade/THIRD_PARTY_NOTICES.md`).
   직원은 실제 주문을 내지 않는다. 테스트 `npm run test:stocktrade`.
 
 - 매일 개선 루프: `improve/` (별도 모듈, `/improve`). **계산은 노트북 프로그램 `improve/agent` (pm2 `mpc-improve`)** 가 장 운영일 15:40 에 한다

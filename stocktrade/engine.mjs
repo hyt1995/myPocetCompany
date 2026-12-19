@@ -1,7 +1,8 @@
 // 국내 주식 판단·모의 체결 (순수 함수, 외부 의존 없음). 노트북 프로그램이 5분마다 부른다.
 // 숫자는 여기서 계산한다. 시장조사(시장 현황판·AI 분석)는 종목 고르기·거르기에만 쓴다.
 
-import { PAPER_SLIPPAGE, ceilTick, floorTick, kst, minutesOf, tradeCosts } from './protocol.mjs';
+import { ORB_MAX_SIGNAL_AGE_MIN, PAPER_SLIPPAGE, ceilTick, floorTick, kst, minutesOf, setupOf, tradeCosts } from './protocol.mjs';
+import { hhmm } from './setups.mjs';
 
 const round2 = (x) => Math.round(x * 100) / 100;
 
@@ -126,7 +127,26 @@ export function decideExits({ rules, positions, quotes, nowMs }) {
   return out;
 }
 
-export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) {
+// 사는 순간 확인 (entry.setup). sig = setups.mjs orbSignal() 결과 (노트북은 토스 1분봉으로, 다시 돌려 보기는 하루 기록으로 만든다)
+// 반환: { ok: true, reason, setup } | { ok: false, why }
+export function setupGate(rules, sig, nowMs) {
+  const so = setupOf(rules);
+  if (so.setup === 'none') return { ok: true, reason: '', setup: null };
+  if (!sig) return { ok: false, why: '분봉 자료 없음 (시가 범위 돌파 판단 불가)' };
+  if (sig.status !== 'triggered') return { ok: false, why: sig.status === 'waiting' ? sig.reason || '시가 범위 고가 아직 안 넘음' : `시가 범위: ${sig.reason || sig.status}` };
+  const t = sig.trigger;
+  const age = kst(nowMs).minutes - t.endMin;
+  if (age > ORB_MAX_SIGNAL_AGE_MIN) return { ok: false, why: `돌파 신호(${hhmm(t.barStartMin)} 봉)가 ${age}분 지남 (늦은 진입 안 함)` };
+  const over = t.pctOver != null ? `, 범위 고가 +${t.pctOver}%` : '';
+  return {
+    ok: true,
+    reason: `시가 범위 돌파 (${hhmm(t.barStartMin)} 봉${over}), `,
+    setup: { kind: so.key, level: sig.level ?? null, barStartMin: t.barStartMin, ageMin: age, volumeX: t.volumeX ?? null },
+  };
+}
+
+// signals: Map(setupKey → Map(symbol → 신호)) — entry.setup 이 있는 직원만 쓴다 (없으면 그 직원은 '분봉 자료 없음'으로 안 삼)
+export function decideTick({ rules, ledger, positions, quotes, market, nowMs, signals = null }) {
   const ex = decideExits({ rules, positions, quotes, nowMs });
   const out = { sells: ex.sells, buys: [], skipped: [], notes: ex.notes };
   const now = kst(nowMs);
@@ -209,6 +229,11 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) 
       skip(`등락률 ${chg}% (범위 ${f.minChangePct}~${f.maxChangePct}% 밖)`);
       continue;
     }
+    const gate = setupGate(rules, signals?.get(setupOf(rules).key)?.get(u.symbol), nowMs);
+    if (!gate.ok) {
+      skip(gate.why);
+      continue;
+    }
     const fill = paperBuyPrice(q.price);
     let qty = Math.floor(rules.sizing.perTradeKrw / fill);
     while (qty > 0 && fill * qty + tradeCosts('buy', fill, qty).fee > cash) qty -= 1;
@@ -216,7 +241,7 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) 
       skip('모의 현금 부족');
       continue;
     }
-    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, reason: `${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
+    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, setup: gate.setup, reason: `${gate.reason}${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
     cash -= fill * qty + tradeCosts('buy', fill, qty).fee;
     slots -= 1;
     left -= 1;
@@ -226,7 +251,7 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs }) 
 
 // 산 그때의 판단 재료 (체결 context 에 붙인다 → 개선 루프 improve/ 가 손실 원인을 나눌 때 쓴다)
 export function entryContext(ctx, buy, source) {
-  return { ...ctx, why: buy.reason, changePct: buy.changePct ?? null, inWatch: Boolean(buy.inWatch), candRank: buy.candRank ?? null, source: source || null };
+  return { ...ctx, why: buy.reason, changePct: buy.changePct ?? null, inWatch: Boolean(buy.inWatch), candRank: buy.candRank ?? null, source: source || null, ...(buy.setup ? { setup: buy.setup } : {}) };
 }
 
 // 하루 동안 '못 산 이유'·'안 산 이유' 횟수 (장부에 붙인다. 쓰기가 늘지 않는다 — 장부는 어차피 판단마다 저장)

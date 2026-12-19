@@ -31,7 +31,7 @@ async function ensureMembers() {
   const db = requireDb();
   const batch = writeBatch(db);
   const now = Date.now();
-  const made = PRESETS.map((p) => ({ id: p.id, name: p.name, desc: p.desc, presetId: p.id, rules: p.rules, rulesVersion: 1, active: true, paperCash: DEFAULT_PAPER_CASH, createdAt: now }));
+  const made = PRESETS.map((p) => ({ id: p.id, name: p.name, desc: p.desc, presetId: p.id, rules: p.rules, rulesVersion: 1, active: p.startActive !== false, paperCash: DEFAULT_PAPER_CASH, createdAt: now }));
   for (const m of made) {
     const { id, ...data } = m;
     batch.set(doc(db, COLLECTIONS.members, id), data);

@@ -8,7 +8,8 @@
 // 실행: npm start (계속), npm run check (토스 연결만 확인하고 끝)
 
 import { resolve } from 'node:path';
-import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, kst, validateRules } from '../../protocol.mjs';
+import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
+import { orbSignal } from '../../setups.mjs';
 import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, resolveUniverse, tallyDay } from '../../engine.mjs';
 import { newDayRecord, recordTick, trackedSymbols } from '../../replay.mjs';
 import { KEEP_DAYS, appendFill, backfillReview, isBackfilled, keepFrom, loadDayFile, pruneReview, saveDayFile } from '../../review.mjs';
@@ -163,6 +164,7 @@ async function runTick(why = 'timer') {
       }
       q.base = baseCache.map.get(sym);
     }
+    const signals = await setupSignals(list, universes, nowMs);
     const ctx = marketContext(market, nowMs);
     let buys = 0;
     let sells = 0;
@@ -172,7 +174,7 @@ async function runTick(why = 'timer') {
       let ledger = ledgers.get(m.id) || newLedger(m.paperCash);
       let held = positions.get(m.id) || [];
       if (!m.active && !held.length) continue;
-      const d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs });
+      const d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs, signals });
       if (!m.active) d.buys = [];
       if (m.active) recorded.push({ id: m.id, v: m.rulesVersion || 1, rules: m.rules, universe: universes.get(m.id) || [], decision: d });
 
@@ -209,12 +211,12 @@ async function runTick(why = 'timer') {
       await saveLedger(m.id, ledger);
     }
     try {
-      recordTick(dayRec, { nowMs, market, quotes, names, members: recorded });
+      recordTick(dayRec, { nowMs, market, quotes, names, members: recorded, signals });
       saveDayFile(reviewDir, dayRec);
     } catch (err) {
       noteError('하루 기록 저장', err);
     }
-    lastTick = { at: nowMs, why, symbols: want.size, quotes: quotes.size, buys, sells };
+    lastTick = { at: nowMs, why, symbols: want.size, quotes: quotes.size, buys, sells, ...(signals.size ? { setupSymbols: [...signals.values()].reduce((n, m) => n + m.size, 0) } : {}) };
   } catch (err) {
     noteError('모의매매 판단', err);
     lastTick = { at: nowMs, why, error: String(err.message).slice(0, 200) };
@@ -222,6 +224,42 @@ async function runTick(why = 'timer') {
     ticking = false;
     saveStatus({ lastTick, session, live: liveStatus(), errors: recentErrors }).catch(() => {});
   }
+}
+
+// 사는 순간(entry.setup = orb) 신호: 켜진 orb 직원이 살펴볼 종목만 토스 1분봉을 받아 계산한다 (사는 시간 안, 범위가 끝난 뒤, 보유 안 한 종목).
+// 반환 Map(신호 이름 → Map(종목 → 신호)). 같은 범위 길이를 쓰는 직원끼리는 한 번만 계산한다. orb 직원이 없으면 토스를 더 부르지 않는다.
+async function setupSignals(list, universes, nowMs) {
+  const out = new Map();
+  const t = kst(nowMs);
+  const openMin = session.startMin || 9 * 60;
+  const want = new Map(); // 종목 → [setupOf]
+  for (const m of list) {
+    if (!m.active) continue;
+    const so = setupOf(m.rules);
+    if (so.setup !== 'orb') continue;
+    const ws = Math.max(openMin + so.orMinutes, minutesOf(m.rules.entry.windowStart));
+    const we = minutesOf(m.rules.entry.windowEnd);
+    if (t.minutes < ws || t.minutes > we) continue;
+    if (!out.has(so.key)) out.set(so.key, new Map());
+    const held = new Set((positions.get(m.id) || []).map((p) => p.symbol));
+    for (const u of universes.get(m.id) || []) {
+      if (held.has(u.symbol)) continue;
+      const arr = want.get(u.symbol) || [];
+      if (!arr.some((x) => x.key === so.key)) arr.push(so);
+      want.set(u.symbol, arr);
+    }
+  }
+  for (const [sym, sos] of want) {
+    let bars;
+    try {
+      bars = await toss.minuteBars(sym, t.date, nowMs);
+    } catch (err) {
+      noteError(`1분봉 ${sym}`, err);
+      continue;
+    }
+    for (const so of sos) out.get(so.key).set(sym, orbSignal({ bars, nowMs, openMin, orMinutes: so.orMinutes, minVolumeX: so.minVolumeX }));
+  }
+  return out;
 }
 
 // 보유 종목만 1분마다 팔지 확인 (새로 사기는 5분 판단에서만). 12/16 손절 −2.5% 가 5분 간격 때문에 −4.2%·−3.3% 로 체결된 문제.

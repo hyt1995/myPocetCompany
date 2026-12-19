@@ -7,6 +7,8 @@
 //
 // 한계 (카드·화면에 그대로 적는다): 5분 간격 가격이라 그 사이 움직임은 모른다. 모의 현금 한도는 무시한다.
 // 기록이 빠진 판단(노트북 꺼짐)은 건너뛴다. 산 날 이후 기록이 없으면 마지막 가격으로 계산한다.
+// 사는 순간(entry.setup = orb) 직원: 그날 노트북이 1분봉으로 본 시가 범위 고가·첫 돌파 시각을 setups[신호 이름][종목] = { l, t } 로 남기고,
+// 다시 돌려 볼 때 그 기록을 신호로 쓴다. 그날 계산 안 한 신호(다른 범위 길이·다른 종목)는 '분봉 자료 없음'으로 안 산다.
 
 import { applyBuy, applySell, briefForToday, decideTick, reasonKey } from './engine.mjs';
 import { TICK_MINUTES, kst, minutesOf } from './protocol.mjs';
@@ -26,7 +28,7 @@ export const dayStartMs = (day) => Date.parse(`${day}T00:00:00Z`) - KST_MS;
 export const tickMs = (day, i) => dayStartMs(day) + (DAY_T0 + i * TICK_MINUTES) * 60_000;
 
 export function newDayRecord(day) {
-  return { day, t0: DAY_T0, step: TICK_MINUTES, n: DAY_TICKS, tk: [], mood: [], age: [], brief: [], cand: [], watch: [], avoid: [], syms: {}, members: {} };
+  return { day, t0: DAY_T0, step: TICK_MINUTES, n: DAY_TICKS, tk: [], mood: [], age: [], brief: [], cand: [], watch: [], avoid: [], syms: {}, members: {}, setups: {} };
 }
 
 const put = (arr, i, v) => {
@@ -37,7 +39,8 @@ const symsOf = (list) => (list || []).map((x) => x?.symbol).filter(Boolean);
 
 // 노트북이 판단 1번마다 부른다. 다음에 가격을 받아 둘 종목(하루 동안 계속 기록) 목록에 쓰라고 trackedSymbols() 를 같이 둔다.
 // members: [{ id, v(규칙표 버전), rules, universe(resolveUniverse 결과), decision(decideTick 결과) }] — 켜진 직원만
-export function recordTick(rec, { nowMs, market, quotes, names = new Map(), members = [] }) {
+// signals: Map(신호 이름 → Map(종목 → orbSignal 결과)) — 범위 고가가 정해진 것만 남긴다 (첫 돌파 시각은 한 번 정해지면 그대로)
+export function recordTick(rec, { nowMs, market, quotes, names = new Map(), members = [], signals = null }) {
   const t = kst(nowMs);
   if (rec.day !== t.date) return rec;
   const i = tickIndex(t.minutes);
@@ -65,6 +68,16 @@ export function recordTick(rec, { nowMs, market, quotes, names = new Map(), memb
     }
     if (!s.b && q.base) s.b = q.base;
     put(s.px, i, q.price);
+  }
+
+  for (const [key, bySym] of signals || []) {
+    for (const [sym, sig] of bySym) {
+      if (sig?.level == null) continue;
+      const box = ((rec.setups ||= {})[key] ||= {});
+      if (!box[sym] && Object.keys(box).length >= MAX_DAY_SYMBOLS) continue;
+      const prevT = box[sym]?.t ?? null;
+      box[sym] = { l: sig.level, t: prevT ?? (sig.status === 'triggered' ? sig.trigger.endMin : null) };
+    }
   }
 
   for (const m of members) {
@@ -126,6 +139,22 @@ function marketAt(rec, i, nowMs) {
   return { stock, brief };
 }
 
+// 하루 기록의 시가 범위 기록 → 그 판단 시각의 신호 (돌파 시각이 아직 안 왔으면 대기). 미래를 보지 않는다.
+function signalsAt(rec, i) {
+  const out = new Map();
+  const nowMin = DAY_T0 + i * TICK_MINUTES;
+  for (const [key, bySym] of Object.entries(rec.setups || {})) {
+    const m = new Map();
+    for (const [sym, x] of Object.entries(bySym)) {
+      if (x?.l == null) continue;
+      if (x.t != null && x.t <= nowMin) m.set(sym, { status: 'triggered', level: x.l, trigger: { barStartMin: x.t - 5, endMin: x.t, price: null, pctOver: null, volumeX: null } });
+      else m.set(sym, { status: 'waiting', level: x.l, reason: '시가 범위 고가 아직 안 넘음' });
+    }
+    out.set(key, m);
+  }
+  return out;
+}
+
 function quotesAt(rec, i) {
   const q = new Map();
   for (const [sym, s] of Object.entries(rec.syms)) {
@@ -157,7 +186,7 @@ export function replayRules(rules, records) {
       const nowMs = tickMs(rec.day, i);
       const quotes = quotesAt(rec, i);
       for (const [s, q] of quotes) lastPx.set(s, q.price);
-      const d = decideTick({ rules, ledger, positions, quotes, market: marketAt(rec, i, nowMs), nowMs });
+      const d = decideTick({ rules, ledger, positions, quotes, market: marketAt(rec, i, nowMs), nowMs, signals: signalsAt(rec, i) });
       for (const s of d.sells) {
         const pos = positions.find((p) => p.symbol === s.symbol);
         sellOne(pos, s.price, nowMs, s.reason, rec.day);
