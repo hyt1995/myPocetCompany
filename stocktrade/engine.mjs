@@ -2,6 +2,7 @@
 // 숫자는 여기서 계산한다. 시장조사(시장 현황판·AI 분석)는 종목 고르기·거르기에만 쓴다.
 
 import { ORB_MAX_SIGNAL_AGE_MIN, PAPER_SLIPPAGE, ceilTick, floorTick, kst, minutesOf, setupOf, tradeCosts } from './protocol.mjs';
+import { riskBlockReason } from './risk.mjs';
 import { hhmm } from './setups.mjs';
 
 const round2 = (x) => Math.round(x * 100) / 100;
@@ -145,8 +146,22 @@ export function setupGate(rules, sig, nowMs) {
   };
 }
 
+// 사기 직전 위험 점검 (risk.mjs). risk = Map(symbol → { always, warn }) 이면 다른 살 조건을 다 통과한 종목마다 확인하고,
+// 그 종목이 Map 에 없으면 '종목 상태 확인 전'(needStatus)으로 안 산다 → 노트북이 그 종목만 토스에서 받아 한 번 더 판단한다.
+// risk = null 이면 점검하지 않는다 (예전 하루 기록 다시 돌려 보기 등).
+export const STATUS_PENDING = '종목 상태 확인 전';
+export function riskGate(rules, risk, symbol) {
+  if (!risk) return { ok: true };
+  const r = risk.get(symbol);
+  if (!r) return { ok: false, why: STATUS_PENDING, needStatus: true };
+  const why = riskBlockReason(rules, r);
+  return why ? { ok: false, why: `위험 점검: ${why}` } : { ok: true };
+}
+// 판단 결과에서 상태를 받아야 하는 종목
+export const pendingStatusSymbols = (decision) => (decision?.skipped || []).filter((s) => s.needStatus).map((s) => s.symbol);
+
 // signals: Map(setupKey → Map(symbol → 신호)) — entry.setup 이 있는 직원만 쓴다 (없으면 그 직원은 '분봉 자료 없음'으로 안 삼)
-export function decideTick({ rules, ledger, positions, quotes, market, nowMs, signals = null }) {
+export function decideTick({ rules, ledger, positions, quotes, market, nowMs, signals = null, risk = null }) {
   const ex = decideExits({ rules, positions, quotes, nowMs });
   const out = { sells: ex.sells, buys: [], skipped: [], notes: ex.notes };
   const now = kst(nowMs);
@@ -232,6 +247,11 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
     const gate = setupGate(rules, signals?.get(setupOf(rules).key)?.get(u.symbol), nowMs);
     if (!gate.ok) {
       skip(gate.why);
+      continue;
+    }
+    const rg = riskGate(rules, risk, u.symbol);
+    if (!rg.ok) {
+      out.skipped.push({ symbol: u.symbol, name: u.name, why: rg.why, ...(rg.needStatus ? { needStatus: true } : {}) });
       continue;
     }
     const fill = paperBuyPrice(q.price);

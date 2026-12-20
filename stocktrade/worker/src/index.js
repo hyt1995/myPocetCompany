@@ -10,7 +10,8 @@
 import { resolve } from 'node:path';
 import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
 import { orbSignal } from '../../setups.mjs';
-import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, resolveUniverse, tallyDay } from '../../engine.mjs';
+import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, pendingStatusSymbols, resolveUniverse, tallyDay } from '../../engine.mjs';
+import { RISK_STATUS_TTL_MS, RISK_WARN_TTL_MS, riskOfStatus } from '../../risk.mjs';
 import { newDayRecord, recordTick, trackedSymbols } from '../../replay.mjs';
 import { KEEP_DAYS, appendFill, backfillReview, isBackfilled, keepFrom, loadDayFile, pruneReview, saveDayFile } from '../../review.mjs';
 import { verify } from '../../signing.mjs';
@@ -45,6 +46,7 @@ let ticking = false;
 let exiting = false; // 1분 팔기 확인 중 (5분 판단과 겹치지 않게)
 let baseCache = { date: null, map: new Map() };
 let lastTick = null;
+const riskCache = { info: new Map(), warn: new Map() }; // 위험 점검: 종목 정보 10분·유의사항(VI 포함) 1분 기억 (메모리만)
 let dayRec = null; // 오늘 장중 기록 (노트북 파일 data/review/days/{날짜}.json) — 개선 루프(mpc-improve)가 '다시 돌려 보기'·'놓친 기회'에 쓴다
 const reviewDir = resolve(config.dataDir, 'review');
 const recentErrors = [];
@@ -166,6 +168,7 @@ async function runTick(why = 'timer') {
     }
     const signals = await setupSignals(list, universes, nowMs);
     const ctx = marketContext(market, nowMs);
+    const risk = new Map(); // 이번 판단의 위험 점검 결과 (종목 → { always, warn }) — 직원끼리 같이 쓴다
     let buys = 0;
     let sells = 0;
     const recorded = [];
@@ -174,7 +177,14 @@ async function runTick(why = 'timer') {
       let ledger = ledgers.get(m.id) || newLedger(m.paperCash);
       let held = positions.get(m.id) || [];
       if (!m.active && !held.length) continue;
-      const d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs, signals });
+      let d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs, signals, risk });
+      // 다른 살 조건을 다 통과한 종목만 토스에서 종목 상태(거래정지·VI·유의사항)를 받아 한 번 더 판단 (risk.mjs)
+      for (let pass = 0; pass < 2 && m.active; pass += 1) {
+        const pend = pendingStatusSymbols(d);
+        if (!pend.length) break;
+        await loadRisk(pend, t.date, nowMs, risk);
+        d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs, signals, risk });
+      }
       if (!m.active) d.buys = [];
       if (m.active) recorded.push({ id: m.id, v: m.rulesVersion || 1, rules: m.rules, universe: universes.get(m.id) || [], decision: d });
 
@@ -211,12 +221,12 @@ async function runTick(why = 'timer') {
       await saveLedger(m.id, ledger);
     }
     try {
-      recordTick(dayRec, { nowMs, market, quotes, names, members: recorded, signals });
+      recordTick(dayRec, { nowMs, market, quotes, names, members: recorded, signals, risk });
       saveDayFile(reviewDir, dayRec);
     } catch (err) {
       noteError('하루 기록 저장', err);
     }
-    lastTick = { at: nowMs, why, symbols: want.size, quotes: quotes.size, buys, sells, ...(signals.size ? { setupSymbols: [...signals.values()].reduce((n, m) => n + m.size, 0) } : {}) };
+    lastTick = { at: nowMs, why, symbols: want.size, quotes: quotes.size, buys, sells, ...(signals.size ? { setupSymbols: [...signals.values()].reduce((n, m) => n + m.size, 0) } : {}), ...(risk.size ? { riskChecked: risk.size } : {}) };
   } catch (err) {
     noteError('모의매매 판단', err);
     lastTick = { at: nowMs, why, error: String(err.message).slice(0, 200) };
@@ -260,6 +270,41 @@ async function setupSignals(list, universes, nowMs) {
     for (const so of sos) out.get(so.key).set(sym, orbSignal({ bars, nowMs, openMin, orMinutes: so.orMinutes, minVolumeX: so.minVolumeX }));
   }
   return out;
+}
+
+// 위험 점검 재료: 토스 종목 정보(거래정지·정리매매·상장 상태, 10분 기억)와 유의사항(투자경고·단기과열·VI 발동 중 등, 1분 기억).
+// 다른 살 조건을 다 통과한 종목만 묻는다 (보통 5분에 몇 종목). 못 받으면 그 종목은 '종목 상태를 못 받음'으로 안 산다 (원본과 같이 막는 쪽).
+// Firestore 읽기·쓰기는 늘지 않는다.
+async function loadRisk(symbols, date, nowMs, into) {
+  const fresh = (e, ttl) => e && nowMs - e.at < ttl;
+  const needInfo = symbols.filter((s) => !fresh(riskCache.info.get(s), RISK_STATUS_TTL_MS));
+  let infoErr = null;
+  if (needInfo.length) {
+    try {
+      const got = await toss.stockInfo(needInfo);
+      for (const s of needInfo) riskCache.info.set(s, { at: nowMs, v: got.get(s) || null });
+    } catch (err) {
+      infoErr = err;
+      noteError('위험 점검 종목 정보', err);
+    }
+  }
+  for (const s of symbols) {
+    const info = riskCache.info.get(s);
+    let w = riskCache.warn.get(s);
+    let err = info ? null : infoErr || new Error('종목 정보 없음');
+    if (!err && !fresh(w, RISK_WARN_TTL_MS)) {
+      try {
+        w = { at: nowMs, v: await toss.warnings(s) };
+        riskCache.warn.set(s, w);
+      } catch (e) {
+        err = e;
+        noteError(`위험 점검 유의사항 ${s}`, e);
+      }
+    }
+    into.set(s, riskOfStatus(err ? { error: err.message } : { stock: info.v, warnings: w.v }, date));
+  }
+  // 오래된 기억은 지운다 (하루 동안 종목이 쌓이지 않게)
+  for (const box of [riskCache.info, riskCache.warn]) for (const [k, e] of box) if (nowMs - e.at > RISK_STATUS_TTL_MS * 3) box.delete(k);
 }
 
 // 보유 종목만 1분마다 팔지 확인 (새로 사기는 5분 판단에서만). 12/16 손절 −2.5% 가 5분 간격 때문에 −4.2%·−3.3% 로 체결된 문제.

@@ -7,6 +7,7 @@ import { dirname } from 'node:path';
 
 const BASE = 'https://openapi.tossinvest.com';
 const UA = 'mpc-stock/1.0 (personal trading program)';
+// STOCK = 종목 정보·유의사항 (위험 점검)
 const TPS = { MARKET_DATA_CHART: 16, AUTH: 4, STOCK: 4, MARKET_INFO: 2, MARKET_DATA: 12, ACCOUNT: 0.8, ASSET: 4, ORDER: 2, ORDER_HISTORY: 4, ORDER_INFO: 2 };
 const MAX_RETRY = 4;
 const TOKEN_MARGIN_S = 300;
@@ -208,6 +209,21 @@ export function createToss({ clientId, clientSecret, tokenPath, fetchImpl = fetc
       const ends = [...c.rows.keys()].filter((e) => e <= settledNow);
       if (ends.length) c.settled = Math.max(c.settled ?? 0, Math.max(...ends));
       return [...c.rows.keys()].sort((a, b) => a - b).map((e) => c.rows.get(e));
+    },
+    // 위험 점검용 (day-trader-skill-kr krcommon/toss.py 의 stocks()·warnings() 그대로): 종목 정보 Map(symbol → 토스 종목 정보)
+    async stockInfo(symbols) {
+      const out = new Map();
+      const list = [...new Set(symbols)];
+      for (let i = 0; i < list.length; i += 200) {
+        const rows = (await request('GET', '/api/v1/stocks', { params: { symbols: list.slice(i, i + 200).join(',') }, group: 'STOCK' })) || [];
+        for (const s of Array.isArray(rows) ? rows : []) if (s?.symbol) out.set(String(s.symbol), s);
+      }
+      return out;
+    },
+    // 매수 유의사항 [{ warningType, startDate, endDate, exchange }] (투자경고·단기과열·VI 발동 중 등)
+    async warnings(symbol) {
+      const rows = await request('GET', `/api/v1/stocks/${encodeURIComponent(symbol)}/warnings`, { group: 'STOCK' });
+      return Array.isArray(rows) ? rows : [];
     },
     // 오늘 장 운영 (토스 장 운영 정보). { date, open, startMin, endMin }
     async today(dateStr) {

@@ -217,7 +217,7 @@ export function describeRules(r) {
   const cond = [];
   if (f.stockMoodMin != null) cond.push(`주식 분위기 점수 ${f.stockMoodMin} 이상`);
   cond.push(`전일 대비 ${pct(f.minChangePct)} ~ ${pct(f.maxChangePct)}`);
-  if (f.excludeWarnings) cond.push('유의사항 종목 제외');
+  if (f.excludeWarnings) cond.push('유의사항(투자주의·경고·위험·단기과열 등) 종목 제외');
   if (f.excludeAiAvoid) cond.push('AI "피할 종목" 제외');
   if (f.requireAiWatch) cond.push('AI "지켜볼 종목"에 있는 것만');
   cond.push(`시장 현황판 자료가 ${f.maxDataAgeMin}분 안의 것일 때만`);
@@ -237,6 +237,7 @@ export function describeRules(r) {
   else ex.push(`${r.exit.maxHoldDays}거래일 지난 뒤 첫 확인`);
   lines.push(`팔 조건 (먼저 닿는 것): ${ex.join(' / ')}.`);
   lines.push('보유 종목은 1분마다 팔 조건을 확인해요. 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않고, 그날 손해 보고 판 종목은 그날 다시 사지 않아요.');
+  lines.push('사기 직전 위험 점검: 토스증권에서 종목 상태를 받아 거래정지·정리매매·VI 발동 중·상태를 못 받은 종목은 항상 사지 않아요' + (f.excludeWarnings ? ' (유의사항도 이때 다시 확인).' : '.'));
   lines.push('모의 체결은 그때 토스 현재가에 ±0.1% 불리하게, 수수료 0.015%·매도세 0.20% 를 뺀 값이에요.');
   return lines;
 }
@@ -248,11 +249,13 @@ export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-sto
   처음 종가로 넘은 완성 봉(하루 1번, 거래량 배수 entry.minVolumeX 선택). 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래됐으면 안 삼. (day-trader-skill-kr 진입 타이머)
 - 팔기: 목표 이익 %, 손절 %, 최고가 대비 하락 %(트레일링), 정한 시각 정리(단타) 또는 최대 보유일. 보유 종목은 5분 판단 사이에도 1분마다 확인.
 - 항상 지키는 것: 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않음(장 전·어제 자료로 안 삼), 그날 손해 보고 판 종목은 그날 다시 안 삼.
+- 사기 직전 위험 점검 (day-trader-skill-kr trader-kr-risk): 다른 살 조건을 다 통과한 종목만 토스 종목 정보·유의사항을 받아
+  거래정지·정리매매·상장 상태 이상·VI 발동 중·상태를 못 받음 → 항상 안 삼, 오늘 걸린 투자주의·경고·위험·단기과열·신주인수권 등 → filters.excludeWarnings 일 때 안 삼.
 - 모의매매: 직원별 모의 장부(현금·보유·손익), 수수료·매도세 반영, 주 단위, 호가 단위.
 - 실제 주문: 사장님이 화면에서 누른 서명된 명령만 (시장가·지정가, 매수·매도, 취소). 노트북 .env 의 TOSS_LIVE_ENABLED=true 일 때만,
   한 번 주문 금액 한도 TOSS_LIVE_MAX_ORDER_KRW 안에서만. 직원(전략)은 실제 주문을 내지 않는다.
 못 하는 일: 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), 시가 범위 저가 손절·호가 단위 손익비(아직),
-  VI·거래정지 실시간 확인(유의사항만 봄), 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
+  ETF·우선주 거르기·상한가·호가창 밀림·DART 공시 점검(아직), 보유 종목 팔 때 VI 확인, 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
 
 // ---------------------------------------------------------------- 기본 직원 (처음 열 때 만든다)
 

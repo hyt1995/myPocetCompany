@@ -9,6 +9,8 @@
 // 기록이 빠진 판단(노트북 꺼짐)은 건너뛴다. 산 날 이후 기록이 없으면 마지막 가격으로 계산한다.
 // 사는 순간(entry.setup = orb) 직원: 그날 노트북이 1분봉으로 본 시가 범위 고가·첫 돌파 시각을 setups[신호 이름][종목] = { l, t } 로 남기고,
 // 다시 돌려 볼 때 그 기록을 신호로 쓴다. 그날 계산 안 한 신호(다른 범위 길이·다른 종목)는 '분봉 자료 없음'으로 안 산다.
+// 위험 점검(risk.mjs, 2026-12-20~): 그날 노트북이 토스에서 상태를 받아 막힌 종목만 risk[종목][판단 번호] = { a: 항상 막는 이유, w: 유의사항 } 로 남기고
+// (rv = 1 은 그날 위험 점검이 돌았다는 표시), 다시 돌려 볼 때 같은 판단 번호에서 막는다. 그날 상태를 안 받은 종목은 막히지 않은 것으로 본다.
 
 import { applyBuy, applySell, briefForToday, decideTick, reasonKey } from './engine.mjs';
 import { TICK_MINUTES, kst, minutesOf } from './protocol.mjs';
@@ -28,7 +30,7 @@ export const dayStartMs = (day) => Date.parse(`${day}T00:00:00Z`) - KST_MS;
 export const tickMs = (day, i) => dayStartMs(day) + (DAY_T0 + i * TICK_MINUTES) * 60_000;
 
 export function newDayRecord(day) {
-  return { day, t0: DAY_T0, step: TICK_MINUTES, n: DAY_TICKS, tk: [], mood: [], age: [], brief: [], cand: [], watch: [], avoid: [], syms: {}, members: {}, setups: {} };
+  return { day, t0: DAY_T0, step: TICK_MINUTES, n: DAY_TICKS, tk: [], mood: [], age: [], brief: [], cand: [], watch: [], avoid: [], syms: {}, members: {}, setups: {}, risk: {} };
 }
 
 const put = (arr, i, v) => {
@@ -40,7 +42,8 @@ const symsOf = (list) => (list || []).map((x) => x?.symbol).filter(Boolean);
 // 노트북이 판단 1번마다 부른다. 다음에 가격을 받아 둘 종목(하루 동안 계속 기록) 목록에 쓰라고 trackedSymbols() 를 같이 둔다.
 // members: [{ id, v(규칙표 버전), rules, universe(resolveUniverse 결과), decision(decideTick 결과) }] — 켜진 직원만
 // signals: Map(신호 이름 → Map(종목 → orbSignal 결과)) — 범위 고가가 정해진 것만 남긴다 (첫 돌파 시각은 한 번 정해지면 그대로)
-export function recordTick(rec, { nowMs, market, quotes, names = new Map(), members = [], signals = null }) {
+// risk: Map(종목 → { always, warn }) 이번 판단의 위험 점검 결과 — 막는 이유가 있는 것만 남긴다
+export function recordTick(rec, { nowMs, market, quotes, names = new Map(), members = [], signals = null, risk = null }) {
   const t = kst(nowMs);
   if (rec.day !== t.date) return rec;
   const i = tickIndex(t.minutes);
@@ -77,6 +80,19 @@ export function recordTick(rec, { nowMs, market, quotes, names = new Map(), memb
       if (!box[sym] && Object.keys(box).length >= MAX_DAY_SYMBOLS) continue;
       const prevT = box[sym]?.t ?? null;
       box[sym] = { l: sig.level, t: prevT ?? (sig.status === 'triggered' ? sig.trigger.endMin : null) };
+    }
+  }
+
+  if (risk) {
+    rec.rv = 1;
+    for (const [sym, r] of risk) {
+      if (!r?.always?.length && !r?.warn?.length) continue;
+      const box = ((rec.risk ||= {})[sym] ||= {});
+      if (Object.keys(rec.risk).length > MAX_DAY_SYMBOLS) {
+        delete rec.risk[sym];
+        continue;
+      }
+      box[i] = { a: (r.always || []).slice(0, 2).map((x) => String(x).slice(0, 40)), w: (r.warn || []).slice(0, 2).map((x) => String(x).slice(0, 40)) };
     }
   }
 
@@ -155,6 +171,17 @@ function signalsAt(rec, i) {
   return out;
 }
 
+// 그 판단 시각의 위험 점검 (그날 점검이 돈 기록만). 막힌 기록이 없는 종목은 통과로 본다.
+function riskAt(rec, i, quotes) {
+  if (!rec.rv) return null;
+  const out = new Map();
+  for (const sym of quotes.keys()) {
+    const x = rec.risk?.[sym]?.[i];
+    out.set(sym, x ? { always: x.a || [], warn: x.w || [] } : { always: [], warn: [] });
+  }
+  return out;
+}
+
 function quotesAt(rec, i) {
   const q = new Map();
   for (const [sym, s] of Object.entries(rec.syms)) {
@@ -186,7 +213,7 @@ export function replayRules(rules, records) {
       const nowMs = tickMs(rec.day, i);
       const quotes = quotesAt(rec, i);
       for (const [s, q] of quotes) lastPx.set(s, q.price);
-      const d = decideTick({ rules, ledger, positions, quotes, market: marketAt(rec, i, nowMs), nowMs, signals: signalsAt(rec, i) });
+      const d = decideTick({ rules, ledger, positions, quotes, market: marketAt(rec, i, nowMs), nowMs, signals: signalsAt(rec, i), risk: riskAt(rec, i, quotes) });
       for (const s of d.sells) {
         const pos = positions.find((p) => p.symbol === s.symbol);
         sellOne(pos, s.price, nowMs, s.reason, rec.day);

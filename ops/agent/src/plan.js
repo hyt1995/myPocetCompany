@@ -25,6 +25,7 @@ export const APP_DEPS = {
     'stocktrade/replay.mjs',
     'stocktrade/engine.mjs',
     'stocktrade/setups.mjs',
+    'stocktrade/risk.mjs',
     'stocktrade/review.mjs',
     'marketwatch/laptop.mjs',
     'marketwatch/protocol.mjs',
