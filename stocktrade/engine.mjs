@@ -2,6 +2,7 @@
 // 숫자는 여기서 계산한다. 시장조사(시장 현황판·AI 분석)는 종목 고르기·거르기에만 쓴다.
 
 import { ORB_MAX_SIGNAL_AGE_MIN, PAPER_SLIPPAGE, ceilTick, floorTick, kst, minutesOf, setupOf, tradeCosts } from './protocol.mjs';
+import { exitPlan, planExitReason } from './exits.mjs';
 import { riskBlockReason } from './risk.mjs';
 import { hhmm } from './setups.mjs';
 
@@ -99,8 +100,14 @@ function bumpRisk(ledger, date, symbol, pnl) {
 export function exitReason(pos, price, rules, nowMs) {
   const e = pos.avgPrice;
   const x = rules.exit;
-  if (price >= e * (1 + x.takeProfitPct / 100)) return `목표 이익 ${x.takeProfitPct}% 도달`;
-  if (price <= e * (1 - x.stopLossPct / 100)) return `손절 ${x.stopLossPct}%`;
+  // 살 때 정한 청산 계획이 있으면 그 손절가·목표가 (규칙표가 바뀌어도 산 뒤에는 안 바꿈). 없으면 예전처럼 %
+  if (pos.plan) {
+    const why = planExitReason(pos.plan, price);
+    if (why) return why;
+  } else {
+    if (price >= e * (1 + x.takeProfitPct / 100)) return `목표 이익 ${x.takeProfitPct}% 도달`;
+    if (price <= e * (1 - x.stopLossPct / 100)) return `손절 ${x.stopLossPct}%`;
+  }
   const peak = Math.max(pos.peak || e, price);
   if (x.trailingStopPct > 0 && peak > e && price <= peak * (1 - x.trailingStopPct / 100)) return `최고가(${peak.toLocaleString('ko-KR')})에서 ${x.trailingStopPct}% 내림`;
   const now = kst(nowMs);
@@ -244,9 +251,16 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
       skip(`등락률 ${chg}% (범위 ${f.minChangePct}~${f.maxChangePct}% 밖)`);
       continue;
     }
-    const gate = setupGate(rules, signals?.get(setupOf(rules).key)?.get(u.symbol), nowMs);
+    const sig = signals?.get(setupOf(rules).key)?.get(u.symbol);
+    const gate = setupGate(rules, sig, nowMs);
     if (!gate.ok) {
       skip(gate.why);
+      continue;
+    }
+    const fill = paperBuyPrice(q.price);
+    const xp = exitPlan(rules, { entry: fill, range: sig?.range, base });
+    if (!xp.ok) {
+      skip(xp.why);
       continue;
     }
     const rg = riskGate(rules, risk, u.symbol);
@@ -254,14 +268,13 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
       out.skipped.push({ symbol: u.symbol, name: u.name, why: rg.why, ...(rg.needStatus ? { needStatus: true } : {}) });
       continue;
     }
-    const fill = paperBuyPrice(q.price);
     let qty = Math.floor(rules.sizing.perTradeKrw / fill);
     while (qty > 0 && fill * qty + tradeCosts('buy', fill, qty).fee > cash) qty -= 1;
     if (qty < 1) {
       skip('모의 현금 부족');
       continue;
     }
-    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, setup: gate.setup, reason: `${gate.reason}${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
+    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, setup: gate.setup, ...(xp.plan ? { plan: xp.plan } : {}), reason: `${gate.reason}${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
     cash -= fill * qty + tradeCosts('buy', fill, qty).fee;
     slots -= 1;
     left -= 1;
@@ -271,7 +284,7 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
 
 // 산 그때의 판단 재료 (체결 context 에 붙인다 → 개선 루프 improve/ 가 손실 원인을 나눌 때 쓴다)
 export function entryContext(ctx, buy, source) {
-  return { ...ctx, why: buy.reason, changePct: buy.changePct ?? null, inWatch: Boolean(buy.inWatch), candRank: buy.candRank ?? null, source: source || null, ...(buy.setup ? { setup: buy.setup } : {}) };
+  return { ...ctx, why: buy.reason, changePct: buy.changePct ?? null, inWatch: Boolean(buy.inWatch), candRank: buy.candRank ?? null, source: source || null, ...(buy.setup ? { setup: buy.setup } : {}), ...(buy.plan ? { plan: buy.plan } : {}) };
 }
 
 // 하루 동안 '못 산 이유'·'안 산 이유' 횟수 (장부에 붙인다. 쓰기가 늘지 않는다 — 장부는 어차피 판단마다 저장)
@@ -294,7 +307,7 @@ export function tallyDay(prev, decision, date) {
 export const paperBuyPrice = (price) => ceilTick(price * (1 + PAPER_SLIPPAGE));
 export const paperSellPrice = (price) => floorTick(price * (1 - PAPER_SLIPPAGE));
 
-export function applyBuy(ledger, { symbol, name, price, qty }, nowMs, context = {}) {
+export function applyBuy(ledger, { symbol, name, price, qty, plan = null }, nowMs, context = {}) {
   const fill = paperBuyPrice(price);
   const { fee } = tradeCosts('buy', fill, qty);
   const now = kst(nowMs);
@@ -305,7 +318,7 @@ export function applyBuy(ledger, { symbol, name, price, qty }, nowMs, context = 
     day: now.date,
     newToday: (ledger.day === now.date ? ledger.newToday || 0 : 0) + 1,
   };
-  const position = { symbol, name, qty, avgPrice: fill, buyFee: fee, entryAt: nowMs, entryDay: now.date, peak: fill, lastPrice: price, context };
+  const position = { symbol, name, qty, avgPrice: fill, buyFee: fee, entryAt: nowMs, entryDay: now.date, peak: fill, lastPrice: price, context, ...(plan ? { plan } : {}) };
   const trade = { side: 'buy', symbol, name, qty, price: fill, amount: fill * qty, fee, tax: 0, at: nowMs, context };
   return { ledger: nextLedger, position, trade };
 }

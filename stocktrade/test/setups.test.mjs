@@ -124,7 +124,7 @@ test('하루 기록 → 다시 돌려 보기: 기록한 첫 돌파 시각에 사
     const signals = sigMap(orbSignal({ bars: DAYBARS, nowMs }));
     recordTick(rec, { nowMs, market: marketAt(nowMs), quotes: QUOTES, members: [], signals });
   }
-  assert.deepEqual(rec.setups.orb15['111111'], { l: 10300, t: 570 });
+  assert.deepEqual(rec.setups.orb15['111111'], { l: 10300, lo: 9900, t: 570 });
   const r = replayRules(ORB_RULES(), [rec]);
   assert.equal(r.buys.length, 1);
   assert.equal(r.trips[0].buyAt, tickMs(DAY, 5)); // 09:30 판단

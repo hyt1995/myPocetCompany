@@ -263,6 +263,8 @@ export function strategyProposals(trips, member, { minTrades = MIN_TRADES_FOR_ST
 const half = (x) => Math.round(x * 2) / 2;
 const uniq = (xs) => [...new Set(xs.map((x) => JSON.stringify(x)))].map((x) => JSON.parse(x));
 // 사기 조건은 양쪽(좁히기·넓히기), 팔 조건(목표·손절·트레일링)도 바꿔 본다 — 놓친 기회는 넓히는 쪽에서 잡힌다
+// 청산 계획(주식 규칙표 exit.stopRule·targetR)을 쓰는 직원은 같은 칸의 뜻이 달라서 when 으로 고른다
+const rangeStop = (r) => ['or_mid', 'or_low'].includes(r.exit?.stopRule);
 const REPLAY_TWEAKS = [
   {
     path: 'filters.stockMoodMin',
@@ -279,8 +281,10 @@ const REPLAY_TWEAKS = [
     show: (v) => v,
   },
   { path: 'entry.maxNewPerDay', label: '하루 새로 사는 최대 횟수', tries: (c) => [c - 1, c + 1].filter((t) => t >= 1 && t <= 20), show: (v) => `${v}번` },
-  { path: 'exit.takeProfitPct', label: '목표 이익', tries: (c) => [0.75, 1.25, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 50 && t !== c), show: (v) => `${v}%` },
-  { path: 'exit.stopLossPct', label: '손절', tries: (c) => [0.75, 1.25, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 30 && t !== c), show: (v) => `${v}%` },
+  { path: 'exit.takeProfitPct', label: '목표 이익', when: (r) => !r.exit?.targetR, tries: (c) => [0.75, 1.25, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 50 && t !== c), show: (v) => `${v}%` },
+  { path: 'exit.targetR', label: '목표 (위험의 몇 배)', when: (r) => Boolean(r.exit?.targetR), tries: (c) => [0.5, 0.75, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 10 && t !== c), show: (v) => `${v}배` },
+  { path: 'exit.stopLossPct', label: '손절', when: (r) => !rangeStop(r), tries: (c) => [0.75, 1.25, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 30 && t !== c), show: (v) => `${v}%` },
+  { path: 'exit.stopLossPct', label: '범위 손절 최대 폭 (이보다 멀면 안 삼)', when: rangeStop, tries: (c) => [0.75, 1.25, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 30 && t !== c), show: (v) => `${v}%` },
   {
     path: 'exit.trailingStopPct',
     label: '최고가 대비 하락 정리',
@@ -300,6 +304,7 @@ export function replayProposals(records, member, tools) {
   const daysList = base.days;
   let best = null;
   for (const tw of REPLAY_TWEAKS) {
+    if (tw.when && !tw.when(r0)) continue;
     const cur = getPath(r0, tw.path);
     for (const t of uniq(tw.tries(cur, r0))) {
       const v = validate(setPath(r0, tw.path, t));

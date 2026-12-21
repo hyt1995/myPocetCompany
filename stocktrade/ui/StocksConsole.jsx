@@ -115,6 +115,7 @@ function Member({ m, run, busy }) {
             return (
               <li key={p.symbol}>
                 {p.name} {p.qty}주 · 산 값 {won(p.avgPrice)} · 지금 {won(p.lastPrice)} <span className={cls(r)}>{pct(r)}</span>
+                {p.plan ? <span className="hint"> · 손절가 {won(p.plan.stop)} · 목표가 {won(p.plan.target)}</span> : null}
               </li>
             );
           })}

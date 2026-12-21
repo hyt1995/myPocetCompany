@@ -7,8 +7,9 @@
 //
 // 한계 (카드·화면에 그대로 적는다): 5분 간격 가격이라 그 사이 움직임은 모른다. 모의 현금 한도는 무시한다.
 // 기록이 빠진 판단(노트북 꺼짐)은 건너뛴다. 산 날 이후 기록이 없으면 마지막 가격으로 계산한다.
-// 사는 순간(entry.setup = orb) 직원: 그날 노트북이 1분봉으로 본 시가 범위 고가·첫 돌파 시각을 setups[신호 이름][종목] = { l, t } 로 남기고,
+// 사는 순간(entry.setup = orb) 직원: 그날 노트북이 1분봉으로 본 시가 범위 고가·저가·첫 돌파 시각을 setups[신호 이름][종목] = { l, lo, t } 로 남기고,
 // 다시 돌려 볼 때 그 기록을 신호로 쓴다. 그날 계산 안 한 신호(다른 범위 길이·다른 종목)는 '분봉 자료 없음'으로 안 산다.
+// 저가 lo 는 청산 계획(exits.mjs, 2026-12-21)부터 남긴다 → 그 전 날짜는 범위 손절(exit.stopRule or_mid·or_low) 규칙표를 다시 돌리면 '자료 없음'으로 안 산다.
 // 위험 점검(risk.mjs, 2026-12-20~): 그날 노트북이 토스에서 상태를 받아 막힌 종목만 risk[종목][판단 번호] = { a: 항상 막는 이유, w: 유의사항 } 로 남기고
 // (rv = 1 은 그날 위험 점검이 돌았다는 표시), 다시 돌려 볼 때 같은 판단 번호에서 막는다. 그날 상태를 안 받은 종목은 막히지 않은 것으로 본다.
 
@@ -79,7 +80,7 @@ export function recordTick(rec, { nowMs, market, quotes, names = new Map(), memb
       const box = ((rec.setups ||= {})[key] ||= {});
       if (!box[sym] && Object.keys(box).length >= MAX_DAY_SYMBOLS) continue;
       const prevT = box[sym]?.t ?? null;
-      box[sym] = { l: sig.level, t: prevT ?? (sig.status === 'triggered' ? sig.trigger.endMin : null) };
+      box[sym] = { l: sig.level, ...(sig.range?.low ? { lo: sig.range.low } : {}), t: prevT ?? (sig.status === 'triggered' ? sig.trigger.endMin : null) };
     }
   }
 
@@ -163,7 +164,8 @@ function signalsAt(rec, i) {
     const m = new Map();
     for (const [sym, x] of Object.entries(bySym)) {
       if (x?.l == null) continue;
-      if (x.t != null && x.t <= nowMin) m.set(sym, { status: 'triggered', level: x.l, trigger: { barStartMin: x.t - 5, endMin: x.t, price: null, pctOver: null, volumeX: null } });
+      const range = x.lo ? { high: x.l, low: x.lo } : null;
+      if (x.t != null && x.t <= nowMin) m.set(sym, { status: 'triggered', level: x.l, range, trigger: { barStartMin: x.t - 5, endMin: x.t, price: null, pctOver: null, volumeX: null } });
       else m.set(sym, { status: 'waiting', level: x.l, reason: '시가 범위 고가 아직 안 넘음' });
     }
     out.set(key, m);

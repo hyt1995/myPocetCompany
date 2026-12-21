@@ -84,6 +84,12 @@ export const SETUPS = {
 };
 export const ORB_MAX_SIGNAL_AGE_MIN = 10; // 돌파 신호가 이보다 오래됐으면 늦은 진입이라 안 삼 (5분 판단 2번 안)
 export const ORB_DEFAULT_MINUTES = 15;
+// 손절가를 정하는 방법 (exit.stopRule). day-trader-skill-kr(MIT) 청산 계획을 옮긴 것 — stocktrade/exits.mjs
+export const STOP_RULES = {
+  pct: '산 값 아래 %',
+  or_mid: '시가 범위 중간값',
+  or_low: '시가 범위 저가',
+};
 
 const int = (min, max) => ({ type: 'int', min, max });
 const num = (min, max) => ({ type: 'number', min, max });
@@ -120,11 +126,15 @@ export const RULE_FIELDS = {
     maxPositions: { ...int(1, 10), desc: '동시에 들고 있는 최대 종목 수' },
   },
   exit: {
-    takeProfitPct: { ...num(0.5, 50), desc: '산 값보다 이만큼 오르면 팖 (%)' },
-    stopLossPct: { ...num(0.5, 30), desc: '산 값보다 이만큼 내리면 팖 (%)' },
+    takeProfitPct: { ...num(0.5, 50), desc: '산 값보다 이만큼 오르면 팖 (%, targetR 이 있으면 안 씀)' },
+    stopLossPct: { ...num(0.5, 30), desc: '산 값보다 이만큼 내리면 팖 (%, stopRule 이 or_mid·or_low 면 손절 최대 폭 — 이보다 멀면 안 삼)' },
     trailingStopPct: { ...num(0, 30), desc: '산 뒤 최고가에서 이만큼 내리면 팖 (%, 0 = 안 씀)' },
     closeAt: { ...time(), nullable: true, desc: '이 시각에 정리 (maxHoldDays 를 채운 날만, null = 시각으로는 안 팖)' },
     maxHoldDays: { ...int(0, 20), desc: '최대 보유 거래일 (0 = 산 날 closeAt 에 정리 = 단타)' },
+    // 아래 셋은 없어도 됨. 하나라도 있으면 사기 전에 손절가·목표가를 호가 단위로 정해 두고 산 뒤에 안 바꾼다 (exits.mjs)
+    stopRule: { type: 'enum', values: Object.keys(STOP_RULES), optional: true, desc: '손절가 정하는 방법 (pct = 산 값 아래 stopLossPct%, or_mid = 시가 범위 중간값, or_low = 시가 범위 저가 — 둘은 entry.setup 이 orb 일 때만)' },
+    targetR: { ...num(0.5, 10), optional: true, desc: '목표가 = 산 값 + 이 값 × (산 값 − 손절가)' },
+    minRewardRisk: { ...num(0, 10), optional: true, desc: '수수료·매도세 뺀 손익비가 이보다 낮으면 안 삼 (0 = 안 봄)' },
   },
 };
 
@@ -193,6 +203,7 @@ export function validateRules(rules) {
       if (om % 5) problems.push('entry.orMinutes 는 5의 배수여야 해요 (5분봉으로 묶어요).');
       else if (minutesOf(e.windowStart) < 9 * 60 + om) problems.push(`시가 범위 돌파는 범위가 끝난 뒤에 사요: entry.windowStart 를 ${String(9 + Math.floor(om / 60)).padStart(2, '0')}:${String(om % 60).padStart(2, '0')} 이후로.`);
     } else if (e.orMinutes !== undefined || e.minVolumeX !== undefined) problems.push('entry.orMinutes·minVolumeX 는 entry.setup 이 orb 일 때만 써요.');
+    if (['or_mid', 'or_low'].includes(out.exit.stopRule) && e.setup !== 'orb') problems.push('exit.stopRule or_mid·or_low 는 시가 범위가 필요해요: entry.setup 이 orb 일 때만 써요.');
   }
   return { ok: !problems.length, problems, rules: problems.length ? null : out };
 }
@@ -204,6 +215,13 @@ export function setupOf(rules) {
   const orMinutes = e.orMinutes ?? ORB_DEFAULT_MINUTES;
   const minVolumeX = e.minVolumeX || 0;
   return { setup: 'orb', orMinutes, minVolumeX, key: `orb${orMinutes}${minVolumeX ? `v${minVolumeX}` : ''}` };
+}
+
+// 규칙표의 청산 계획 → { stopRule, targetR, minRewardRisk } | null (세 칸이 다 없으면 예전처럼 % 로만 판다)
+export function exitPlanOf(rules) {
+  const x = rules?.exit || {};
+  if (x.stopRule === undefined && x.targetR === undefined && x.minRewardRisk === undefined) return null;
+  return { stopRule: x.stopRule || 'pct', targetR: x.targetR || 0, minRewardRisk: x.minRewardRisk || 0 };
 }
 
 const pct = (x) => `${x > 0 ? '+' : ''}${x}%`;
@@ -230,12 +248,21 @@ export function describeRules(r) {
         `토스 1분봉으로 판단하고, 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래됐으면 늦은 진입이라 사지 않아요. 위 살 조건도 다 맞아야 해요.`,
     );
   lines.push(`금액: 한 번에 ${won(r.sizing.perTradeKrw)}어치 (주 단위로 내림), 동시에 최대 ${r.sizing.maxPositions}종목.`);
-  const ex = [`산 값 대비 ${pct(r.exit.takeProfitPct)} 이익`, `${pct(-r.exit.stopLossPct)} 손실`];
+  const po = exitPlanOf(r);
+  const ex = po
+    ? [`목표가(산 값 ${po.targetR ? `+ 위험의 ${po.targetR}배` : `대비 ${pct(r.exit.takeProfitPct)}`})`, `손절가(${po.stopRule === 'pct' ? `산 값 대비 ${pct(-r.exit.stopLossPct)}` : STOP_RULES[po.stopRule]})`]
+    : [`산 값 대비 ${pct(r.exit.takeProfitPct)} 이익`, `${pct(-r.exit.stopLossPct)} 손실`];
   if (r.exit.trailingStopPct > 0) ex.push(`산 뒤 최고가에서 ${r.exit.trailingStopPct}% 내림`);
   if (r.exit.maxHoldDays === 0) ex.push(`산 날 ${r.exit.closeAt}`);
   else if (r.exit.closeAt) ex.push(`${r.exit.maxHoldDays}거래일째 ${r.exit.closeAt}`);
   else ex.push(`${r.exit.maxHoldDays}거래일 지난 뒤 첫 확인`);
   lines.push(`팔 조건 (먼저 닿는 것): ${ex.join(' / ')}.`);
+  if (po) {
+    const no = ['손절 폭이 너무 좁음(호가 2칸 미만)', '목표가가 오늘 상한가보다 높음'];
+    if (po.stopRule !== 'pct') no.unshift(`손절가가 산 값보다 ${r.exit.stopLossPct}% 넘게 멂`);
+    if (po.minRewardRisk) no.push(`수수료·매도세를 뺀 손익비가 ${po.minRewardRisk} 보다 낮음`);
+    lines.push(`청산 계획: 사기 전에 손절가·목표가를 호가 단위로 정하고 산 뒤에는 바꾸지 않아요 (위험 = 산 값 − 손절가). 이럴 땐 안 사요: ${no.join(' / ')}. 급락 때는 손절가보다 나쁜 값에 팔릴 수 있어요.`);
+  }
   lines.push('보유 종목은 1분마다 팔 조건을 확인해요. 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않고, 그날 손해 보고 판 종목은 그날 다시 사지 않아요.');
   lines.push('사기 직전 위험 점검: 토스증권에서 종목 상태를 받아 거래정지·정리매매·VI 발동 중·상태를 못 받은 종목은 항상 사지 않아요' + (f.excludeWarnings ? ' (유의사항도 이때 다시 확인).' : '.'));
   lines.push('모의 체결은 그때 토스 현재가에 ±0.1% 불리하게, 수수료 0.015%·매도세 0.20% 를 뺀 값이에요.');
@@ -248,13 +275,16 @@ export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-sto
 - 사는 순간(선택, entry.setup): none = 조건이 맞으면 바로 / orb = 시가 범위 돌파 — 토스 1분봉을 5분봉으로 묶어 개장 뒤 N분(entry.orMinutes, 기본 15) 고가를
   처음 종가로 넘은 완성 봉(하루 1번, 거래량 배수 entry.minVolumeX 선택). 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래됐으면 안 삼. (day-trader-skill-kr 진입 타이머)
 - 팔기: 목표 이익 %, 손절 %, 최고가 대비 하락 %(트레일링), 정한 시각 정리(단타) 또는 최대 보유일. 보유 종목은 5분 판단 사이에도 1분마다 확인.
+- 청산 계획(선택, day-trader-skill-kr trader-kr-exit): exit.stopRule(pct / or_mid 시가 범위 중간값 / or_low 시가 범위 저가)·exit.targetR(위험의 몇 배에서 목표)·
+  exit.minRewardRisk(수수료·매도세 뺀 손익비 최소값) 중 하나라도 있으면 사기 전에 손절가·목표가를 호가 단위로 정하고 산 뒤에는 안 바꾼다.
+  범위 손절이 exit.stopLossPct 보다 멀거나, 손절 폭이 호가 2칸·0.05% 보다 좁거나, 목표가가 상한가(전일 종가로 추정)보다 높거나, 손익비가 모자라면 안 삼.
 - 항상 지키는 것: 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않음(장 전·어제 자료로 안 삼), 그날 손해 보고 판 종목은 그날 다시 안 삼.
 - 사기 직전 위험 점검 (day-trader-skill-kr trader-kr-risk): 다른 살 조건을 다 통과한 종목만 토스 종목 정보·유의사항을 받아
   거래정지·정리매매·상장 상태 이상·VI 발동 중·상태를 못 받음 → 항상 안 삼, 오늘 걸린 투자주의·경고·위험·단기과열·신주인수권 등 → filters.excludeWarnings 일 때 안 삼.
 - 모의매매: 직원별 모의 장부(현금·보유·손익), 수수료·매도세 반영, 주 단위, 호가 단위.
 - 실제 주문: 사장님이 화면에서 누른 서명된 명령만 (시장가·지정가, 매수·매도, 취소). 노트북 .env 의 TOSS_LIVE_ENABLED=true 일 때만,
   한 번 주문 금액 한도 TOSS_LIVE_MAX_ORDER_KRW 안에서만. 직원(전략)은 실제 주문을 내지 않는다.
-못 하는 일: 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), 시가 범위 저가 손절·호가 단위 손익비(아직),
+못 하는 일: 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
   ETF·우선주 거르기·상한가·호가창 밀림·DART 공시 점검(아직), 보유 종목 팔 때 VI 확인, 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
 
 // ---------------------------------------------------------------- 기본 직원 (처음 열 때 만든다)
@@ -307,6 +337,19 @@ export const PRESETS = [
       entry: { windowStart: '09:15', windowEnd: '13:30', maxNewPerDay: 3, setup: 'orb', orMinutes: 15, minVolumeX: 0 },
       sizing: { perTradeKrw: 2_000_000, maxPositions: 3 },
       exit: { takeProfitPct: 4, stopLossPct: 2.5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: 0 },
+    },
+  },
+  {
+    id: 'stk-orb-plan',
+    name: '시가 범위 돌파 단타 (범위 손절)',
+    desc: '"시가 범위 돌파 단타"와 똑같이 사고, 팔기만 달라요: 손절은 시가 범위 중간값, 목표는 위험의 2배, 비용 뺀 손익비 1 이상일 때만 (day-trader-skill-kr 기본값). 꺼진 채 시작.',
+    startActive: false,
+    rules: {
+      universe: { source: 'market_candidates', max: 5 },
+      filters: { stockMoodMin: null, minChangePct: 0, maxChangePct: 15, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90 },
+      entry: { windowStart: '09:15', windowEnd: '13:30', maxNewPerDay: 3, setup: 'orb', orMinutes: 15, minVolumeX: 0 },
+      sizing: { perTradeKrw: 2_000_000, maxPositions: 3 },
+      exit: { takeProfitPct: 4, stopLossPct: 5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: 0, stopRule: 'or_mid', targetR: 2, minRewardRisk: 1 },
     },
   },
 ];

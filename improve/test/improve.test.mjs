@@ -228,6 +228,22 @@ test('다시 돌려 보기 제안: 기록 5일 이상, 가장 많이 좋아지�
   assert.deepEqual(replayProposals(recs(5), m, noSix), [], '손절 3.5% 는 합이 2만 원 미만이라 안 냄');
 });
 
+test('다시 돌려 보기 제안: 청산 계획 직원은 목표를 위험의 배수로 바꿔 보고, 손절 칸은 최대 폭으로 부른다', () => {
+  const m = member();
+  m.rules = JSON.parse(JSON.stringify(m.rules));
+  Object.assign(m.rules.exit, { stopRule: 'or_mid', targetR: 2, stopLossPct: 5 });
+  const tried = [];
+  const gainWhen = (hit) => (rules, records) => {
+    tried.push([rules.exit.takeProfitPct, rules.exit.targetR, rules.exit.stopLossPct]);
+    const p = hit(rules.exit) ? 20_000 : 0;
+    return { days: records.map((r) => r.day), dayPnl: Object.fromEntries(records.map((r) => [r.day, p])), trades: 10, pnl: p * records.length, winRate: 50 };
+  };
+  const run = (hit) => replayProposals(recs(5), m, { replay: gainWhen(hit), validate: okValidate, minDays: 5 });
+  assert.match(run((x) => x.targetR === 3)[0].title, /목표 \(위험의 몇 배\) 2배 → 3배/);
+  assert.match(run((x) => x.stopLossPct === 7.5)[0].title, /범위 손절 최대 폭.* 5% → 7\.5%/);
+  assert.ok(tried.every(([tp]) => tp === m.rules.exit.takeProfitPct), '안 쓰는 목표 % 칸은 바꿔 보지 않는다');
+});
+
 test('개발 필요 제안: 장중 기록이 5일 모이면 팔 조건 비교 개발 카드는 안 낸다 (다시 돌려 보기로 계산)', () => {
   const s = [{ name: 'A', losses: 8, repeated: [], causes: [{ key: 'stop', count: 4, pnl: -40000 }, { key: 'time_exit', count: 3, pnl: -9000 }] }];
   assert.ok(devProposals(s, [], { replayDays: 2 }).some((p) => p.key === 'dev:exit-backtest'));
