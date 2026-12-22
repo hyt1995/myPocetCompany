@@ -9,6 +9,7 @@ import {
   COMMAND_TTL_MS,
   DEFAULT_PAPER_CASH,
   PRESETS,
+  rosterAdditions,
   WORKER_ONLINE_MS,
   checkLiveOrder,
   describeRules,
@@ -24,10 +25,22 @@ const one = async (col, id) => {
   return s.exists() ? { id: s.id, ...s.data() } : null;
 };
 
-// 처음 열 때 기본 직원 3명을 만든다
+// 처음 열 때 기본 직원을 만든다. 이미 있으면 지시로 정한 직원(protocol ROSTER_ADDITIONS) 중 없는 것만 한 번 만든다 (켠 채, 모의만).
 async function ensureMembers() {
   const list = await all(COLLECTIONS.members);
-  if (list.length) return list;
+  if (list.length) {
+    const add = rosterAdditions(list);
+    if (!add.length) return list;
+    const db = requireDb();
+    const batch = writeBatch(db);
+    for (const m of add) {
+      const { id, reason, ...data } = m;
+      batch.set(doc(db, COLLECTIONS.members, id), data);
+      batch.set(doc(db, COLLECTIONS.members, id, 'versions', 'v1'), { version: 1, rules: m.rules, reason, savedAt: m.createdAt });
+    }
+    await batch.commit();
+    return [...list, ...add.map(({ reason, ...m }) => m)];
+  }
   const db = requireDb();
   const batch = writeBatch(db);
   const now = Date.now();

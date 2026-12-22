@@ -75,10 +75,20 @@ function saveState(s) {
 
 // ---------------------------------------------------------------- 디지스트
 
+// stocklab report 가 만든 Q2-2 숫자 요약 (노트북 파일, 없으면 null). 읽기만 한다.
+function readQ2Summary() {
+  try {
+    return existsSync(config.q2Summary) ? JSON.parse(readFileSync(config.q2Summary, 'utf8')) : null;
+  } catch (e) {
+    log('Q2 요약 읽기 실패:', e.message);
+    return null;
+  }
+}
+
 async function writeDigest({ run, cards, why }) {
   const st = await loadStatuses();
   const now = Date.now();
-  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, now });
+  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), now });
   const secrets = secretValues();
   const markdown = scrubSecrets(digestMarkdown(data), secrets);
   await saveDigest({ at: now, why, markdown, data: JSON.parse(scrubSecrets(JSON.stringify(data), secrets)) });

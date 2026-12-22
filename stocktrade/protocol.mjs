@@ -354,6 +354,51 @@ export const PRESETS = [
   },
 ];
 
+// ---------------------------------------------------------------- 지시로 정한 모의 직원 (수정 지시서 #10 3-1, 2026-12-22)
+// 이미 직원이 있어도, 아래 직원이 없으면 사이트가 처음 열릴 때 한 번 만든다 (켠 채, 모의만).
+//   preset: PRESETS 를 그대로 (사장님이 [+ 직원 추가]로 이미 만들었으면 presetId 로 알아보고 안 만든다)
+//   twinOf: 그 직원의 '지금' 규칙표를 복사하고 분위기 조건만 뺀다 (분위기 조건이 돈을 지키는지·기회를 막는지 비교)
+// 테마 대장주 단타의 쌍둥이는 대조군(분위기 무시)이 이미 그 역할이라 만들지 않는다. 대조군은 분위기 조건이 원래 없다.
+export const ROSTER_ADDITIONS = [
+  { id: 'stk-orb', preset: 'stk-orb' },
+  { id: 'stk-orb-plan', preset: 'stk-orb-plan' },
+  { id: 'stk-ai-watch-nomood', twinOf: 'stk-ai-watch', name: 'AI 관심종목 스윙 (분위기 무시)' },
+  { id: 'stk-early-trend-nomood', twinOf: 'stk-early-trend', name: '강세장 초기 진입 (분위기 무시)' },
+];
+
+// 지금 직원 목록 → 새로 만들 직원 문서들 (순수 함수). 규칙표 검사를 통과한 것만.
+export function rosterAdditions(members, now = Date.now()) {
+  const has = (id) => members.some((m) => m.id === id || m.presetId === id);
+  const out = [];
+  for (const r of ROSTER_ADDITIONS) {
+    if (members.some((m) => m.id === r.id) || (r.preset && has(r.preset))) continue;
+    let base;
+    if (r.preset) {
+      const p = PRESETS.find((x) => x.id === r.preset);
+      if (!p) continue;
+      base = { name: p.name, desc: p.desc.replace(/\s*꺼진 채 시작\.?$/, ''), presetId: p.id, rules: p.rules, reason: '지시서 #10: 모의 직원으로 등록' };
+    } else {
+      const src = members.find((m) => m.id === r.twinOf) || null;
+      const p = PRESETS.find((x) => x.id === r.twinOf);
+      const rules = JSON.parse(JSON.stringify(src?.rules || p?.rules || null));
+      if (!rules?.filters) continue;
+      rules.filters.stockMoodMin = null;
+      base = {
+        name: r.name,
+        desc: `"${src?.name || p?.name}" 과 규칙표가 같고 분위기 조건만 뺐어요 (분위기 조건이 돈을 지키는지, 기회를 막는지 비교).`,
+        presetId: r.twinOf,
+        twinOf: r.twinOf,
+        rules,
+        reason: `지시서 #10: ${src?.name || p?.name} v${src?.rulesVersion || 1} 의 분위기 조건 없는 쌍둥이`,
+      };
+    }
+    const v = validateRules(base.rules);
+    if (!v.ok) continue;
+    out.push({ id: r.id, ...base, rules: v.rules, rulesVersion: 1, active: true, paperCash: DEFAULT_PAPER_CASH, createdAt: now, rosterAddedAt: now });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- 실제 주문 명령
 
 export const LIVE_SIDES = ['buy', 'sell'];

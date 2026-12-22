@@ -9,10 +9,11 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, now = Date.now() }) {
+export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, now = Date.now() }) {
   return {
     at: now,
     run,
+    q2: q2Data(q2),
     devApproved: cards.filter((c) => c.kind === 'dev' && c.status === 'approved'),
     open: cards.filter((c) => c.status === 'open'),
     decided: cards.filter((c) => c.status !== 'open').slice(0, 10),
@@ -36,9 +37,55 @@ export function scrubSecrets(text, secrets = []) {
     .replace(/((?:client_secret|secret|token|apikey|api_key|appkey|password)=)[^&\s"']+/gi, '$1***');
 }
 
+// stocklab 보고서의 q2_summary.json (노트북 파일) → 디지스트에 넣을 숫자만 (B·C 묶음, 판정)
+export function q2Data(doc) {
+  if (!doc || typeof doc !== 'object' || !doc.sets) return null;
+  const rows = (k) => (Array.isArray(doc.sets[k]) ? doc.sets[k] : []).map((r) => ({
+    delay: r.delay_min, n: r.n || 0, net: r.net_mean ?? null, win: r.win_pct ?? null, preRise: r.pre_rise ?? null,
+  }));
+  const v = (k) => (doc.verdict?.[k] ? { verdict: String(doc.verdict[k].verdict || ''), why: String(doc.verdict[k].why || '') } : null);
+  return {
+    madeAt: String(doc.made_at || ''), ourDelay: doc.our_delay, threshold: doc.threshold, laggardMax: doc.laggard_max,
+    tp: doc.tp, sl: doc.sl, cost: doc.cost, B: rows('B'), C: rows('C'), verdictB: v('B'), verdictC: v('C'),
+  };
+}
+
+// 직원별 마지막 장 운영일 거래 수 + 거래 0 이면 가장 많이 막은 이유 1줄 (맨 위 '오늘 거래')
+export function todayTrades(run) {
+  const list = run?.blockers || [];
+  return list.map((b) => {
+    const reasons = [...(b.notes || []), ...(b.skipped || [])].sort((x, y) => y.n - x.n);
+    const top = reasons[0];
+    return {
+      name: b.name, day: b.day, ticks: b.ticks || 0, buys: b.buys ?? null,
+      why: b.buys === 0 ? (top ? `${top.k} (${top.n}/${b.ticks}번)` : b.ticks ? '막은 이유 기록 없음' : '판단 기록 없음 (켠 뒤 아직 장 운영일 없음)') : null,
+    };
+  });
+}
+
 export function digestMarkdown(d) {
   const L = [];
   L.push(`# 투자운영 디지스트`, '', `요약 만든 시각: ${kstTime(d.at)} (한국 시간) · 개선 분석: ${d.run ? `${d.run.day} ${kstTime(d.run.at)}` : '아직 없음'}`, '');
+  const tt = todayTrades(d.run);
+  L.push(`## 0. 오늘 직원별 거래 (모의${tt[0]?.day ? `, ${tt[0].day}` : ''})`);
+  if (!tt.length) L.push('- 아직 하루 기록이 없어요.');
+  for (const t of tt) L.push(`- ${t.name}: 매수 ${t.buys ?? '-'}번 · 판단 ${t.ticks}번${t.why ? ` — 거래 0, 가장 많이 막은 이유: ${t.why}` : ''}`);
+  L.push('');
+
+  const q = d.q2;
+  L.push('## 0-1. 대장주 급등 → 같은 테마 덜 오른 종목 (stocklab Q2-2 C 묶음, 과거 분봉)');
+  if (!q) L.push('- 아직 없음: 노트북에서 `python3 -m stocklab report` 를 돌리면 `stocklab/data/report/q2_summary.json` 이 생기고, 다음 디지스트부터 보여요.');
+  else {
+    L.push(`- 보고서 ${q.madeAt} · 대장 +${q.threshold}% 도달 뒤 같은 테마 +${q.laggardMax}% 미만 종목을 샀다면 · 목표 +${q.tp}% / 손절 −${q.sl}% / 비용 ${q.cost}%`);
+    L.push(`- 판정 (지연 ${q.ourDelay}분): C **${q.verdictC?.verdict || '-'}** — ${q.verdictC?.why || '-'} · 참고 B(뉴스 난 모든 날) **${q.verdictB?.verdict || '-'}**`);
+    L.push('', '| 지연 | C 건수 | C 평균 순수익 | C 승률 | B 건수 | B 평균 순수익 |', '| --- | --- | --- | --- | --- | --- |');
+    for (const c of q.C) {
+      const b = q.B.find((x) => x.delay === c.delay) || {};
+      L.push(`| ${c.delay}분 | ${c.n} | ${c.net == null ? '-' : `${c.net}%`} | ${c.win == null ? '-' : `${c.win}%`} | ${b.n ?? 0} | ${b.net == null ? '-' : `${b.net}%`} |`);
+    }
+  }
+  L.push('');
+
   L.push('## 1. 승인된 개발 필요 카드 (다음 개발 세션이 만든다)');
   if (!d.devApproved.length) L.push('- 없음');
   for (const c of d.devApproved) {

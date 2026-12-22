@@ -248,6 +248,13 @@ class EndToEndTests(unittest.TestCase):
             self.assertIn("B,15,", q2e)  # 원인 뉴스가 난 모든 날
             self.assertIn("Q2 판정 (지연 15분", text)
             self.assertIn("**보류** — 건수 부족", text)
+            # 디지스트용 숫자 요약 (mpc-improve 가 읽음)
+            import json
+            qs = json.loads((Path(d) / "report" / "q2_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(qs["our_delay"], 15)
+            self.assertEqual(qs["verdict"]["C"]["verdict"], "보류")
+            self.assertEqual([r["delay_min"] for r in qs["sets"]["C"]], [0, 5, 10, 15, 30])
+            self.assertTrue(any(r["n"] > 0 for r in qs["sets"]["B"]))
             conn.close()
 
 

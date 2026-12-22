@@ -8,6 +8,8 @@ Q3 같은 테마 수혜주는 어떻게 움직였나 (사서 k일 들고 있으�
 from __future__ import annotations
 
 import csv
+import datetime
+import json
 import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -85,6 +87,25 @@ ENTRY_DEFAULTS = {
     "min_n": 30,                   # 이보다 적으면 판정 보류
     "laggard_max": 3.0,            # '덜 오른 종목' = 들어갈 때 전일 대비 +3% 미만
 }
+
+
+def _write_q2_summary(out_dir, o, threshold, by, verdicts) -> None:
+    """Q2-2 숫자만 작은 JSON 으로 (노트북 mpc-improve 가 읽어 디지스트에 넣는다. 종목명·기사 없음)."""
+    sets = {}
+    for kind in ("B", "C"):
+        rows = []
+        for d in o["delays"]:
+            s = ev.entry_summary(by.get((kind, d), []))
+            rows.append({"delay_min": d, **{k: (round(v, 2) if isinstance(v, float) else v) for k, v in s.items()}})
+        sets[kind] = rows
+    doc = {
+        "made_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "our_delay": o["our_delay"], "threshold": threshold, "laggard_max": o["laggard_max"],
+        "tp": o["tp"], "sl": o["sl"], "cost": o["cost"], "min_n": o["min_n"],
+        "sets": sets, "verdict": verdicts,
+    }
+    with (out_dir / "q2_summary.json").open("w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=1)
 
 
 def _entry_section(conn, out_dir, evs, names, members, daily, dates_of, cal, threshold, opt) -> list:
@@ -207,6 +228,7 @@ def _entry_section(conn, out_dir, evs, names, members, daily, dates_of, cal, thr
         out.append("")
     vb = ev.entry_verdict(by.get(("B", o["our_delay"]), []), o["min_n"])
     vc = ev.entry_verdict(by.get(("C", o["our_delay"]), []), o["min_n"])
+    _write_q2_summary(out_dir, o, threshold, by, {"B": vb, "C": vc})
     out += [f"### Q2 판정 (지연 {o['our_delay']}분, 프로그램 계산 — 참고용, 단계 E 를 만들지는 사장님이 결정)", "",
             f"- 뉴스 난 종목을 우리 속도로 사도 남나 (B): **{vb['verdict']}** — {vb['why']}",
             f"- 대장주 급등을 보고 덜 오른 같은 테마 종목 (C): **{vc['verdict']}** — {vc['why']}",

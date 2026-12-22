@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { analysisDue, freshRequest, msUntilKst, runAtMs } from '../agent/src/plan.js';
 import { MIN_REPLAY_DAYS, describeRules, missedReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
 import { planDaily } from '../daily.mjs';
-import { digestData, digestMarkdown, scrubSecrets, serveDigest } from '../digest.mjs';
+import { digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
 import { CARD_OPEN_DAYS, RUN_AT_MIN } from '../protocol.mjs';
 
 const KST = 9 * 3600_000;
@@ -58,6 +58,50 @@ test('planDaily: 노트북 파일 원자료로 요약·카드 계산 (예전 사
   assert.deepEqual(r.expire, ['c-old'], `${CARD_OPEN_DAYS}일 지난 열린 카드는 만료`);
   assert.ok(r.cards.length <= 3);
   for (const c of r.cards) assert.ok(c.kind && c.title);
+});
+
+test('#10 3-1c: 맨 위 직원별 오늘 거래 수, 거래 0 이면 가장 많이 막은 이유 1줄 (켜졌는데 기록 없는 새 직원도)', () => {
+  const now = at('2026-12-22', '15:40');
+  const members = reviewMembers(
+    [
+      { id: 'stk-control', name: '대조군', active: true, rules: RULES, rulesVersion: 2 },
+      { id: 'stk-ai', name: 'AI 관심종목 스윙', active: true, rules: RULES, rulesVersion: 1 },
+      { id: 'stk-new', name: '새 쌍둥이', active: true, rules: RULES, rulesVersion: 1 },
+      { id: 'stk-off', name: '꺼진 직원', active: false, rules: RULES, rulesVersion: 1 },
+    ],
+    [
+      { id: 'stk-control', dayStats: { day: '2026-12-22', ticks: 75, notes: {}, skipped: { '하루 최대': 50 } } },
+      { id: 'stk-ai', dayStats: { day: '2026-12-22', ticks: 75, notes: { '분위기 #': 61 }, skipped: { '등락률 범위 밖': 9 } } },
+    ],
+  );
+  const buy = (id, hhmm) => ({ id: `b${++n}`, side: 'buy', mode: 'paper', memberId: id, symbol: '1', name: 'x', at: at('2026-12-22', hhmm) });
+  const trades = [buy('stk-control', '09:10'), buy('stk-control', '09:20'), buy('stk-control', '09:20'), { ...buy('stk-control', '09:30'), at: at('2026-12-19', '09:30') }];
+  const r = planDaily({ review: { members, trades, days: [] }, settings: { stock: {} }, existing: [], now, trigger: 'laptop', tools });
+  const tt = todayTrades(r.record);
+  assert.deepEqual(tt.map((t) => [t.name, t.buys]), [['대조군', 3], ['AI 관심종목 스윙', 0], ['새 쌍둥이', 0]], '다른 날 매수·꺼진 직원은 안 셈');
+  assert.equal(tt[0].why, null);
+  assert.equal(tt[1].why, '분위기 # (61/75번)');
+  assert.match(tt[2].why, /판단 기록 없음/);
+  const md = digestMarkdown(digestData({ run: { ...r.record, at: now }, now }));
+  const i0 = md.indexOf('## 0. 오늘 직원별 거래');
+  assert.ok(i0 > 0 && i0 < md.indexOf('## 1.'), '맨 위');
+  assert.match(md, /AI 관심종목 스윙: 매수 0번 · 판단 75번 — 거래 0, 가장 많이 막은 이유: 분위기 # \(61\/75번\)/);
+});
+
+test('#10 3-1d: stocklab q2_summary.json 의 C 묶음을 디지스트에 (없으면 돌리는 방법 안내)', () => {
+  const none = digestMarkdown(digestData({ now: at('2026-12-22', '18:40') }));
+  assert.match(none, /python3 -m stocklab report/);
+  const doc = {
+    made_at: '2026-12-22 16:12', our_delay: 15, threshold: 5, laggard_max: 3, tp: 4, sl: 2.5, cost: 0.43, min_n: 30,
+    sets: { B: [{ delay_min: 15, n: 40, net_mean: -0.31, win_pct: 35 }], C: [{ delay_min: 0, n: 0 }, { delay_min: 15, n: 12, net_mean: 0.42, win_pct: 50, pre_rise: 1.1 }] },
+    verdict: { B: { verdict: '없음', why: '평균 -0.31%' }, C: { verdict: '보류', why: '건수 부족 (12/30건)' } },
+  };
+  const q = q2Data(doc);
+  assert.equal(q.C[1].net, 0.42);
+  assert.equal(q2Data({ nope: 1 }), null);
+  const md = digestMarkdown(digestData({ q2: doc, now: at('2026-12-22', '18:40') }));
+  assert.match(md, /판정 \(지연 15분\): C \*\*보류\*\* — 건수 부족 \(12\/30건\)/);
+  assert.match(md, /\| 15분 \| 12 \| 0.42% \| 50% \| 40 \| -0.31% \|/);
 });
 
 test('디지스트: 주소를 열 때마다 저장된 문서 1개만 읽는다 (DB 읽기 1번씩)', async () => {

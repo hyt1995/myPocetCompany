@@ -66,8 +66,15 @@ export function planDaily({ review, settings, existing = [], now = Date.now(), t
     .map((m) => {
       const d = m.ledger.dayStats;
       const top = (obj) => Object.entries(obj || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => ({ k, n }));
-      return { memberId: m.id, name: m.name, day: d.day, ticks: d.ticks, notes: top(d.notes), skipped: top(d.skipped) };
+      const buys = (review.trades || []).filter((t) => t.memberId === m.id && t.side === 'buy' && t.mode !== 'live' && kstDate(t.at) === d.day).length;
+      return { memberId: m.id, name: m.name, active: Boolean(m.active), day: d.day, ticks: d.ticks, buys, notes: top(d.notes), skipped: top(d.skipped) };
     });
+  // 켜져 있는데 그날 판단 기록이 없는 직원도 '오늘 거래'에 보이게 (새로 켠 직원 등)
+  const lastDay = blockers.map((b) => b.day).sort().at(-1) || null;
+  for (const m of review.members) {
+    if (!m.active || blockers.some((b) => b.memberId === m.id)) continue;
+    blockers.push({ memberId: m.id, name: m.name, active: true, day: lastDay, ticks: 0, buys: 0, notes: [], skipped: [] });
+  }
 
   const record = {
     day,
