@@ -15,7 +15,7 @@ export function newsMode() {
   return 'kskill-proxy';
 }
 
-async function search(query, display) {
+export async function search(query, display) {
   const mode = newsMode();
   const q = encodeURIComponent(query);
   if (mode === 'naver-legacy') {

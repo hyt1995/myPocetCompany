@@ -38,7 +38,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const toss = createToss({ ...config.toss, tokenPath: resolve(config.dataDir, 'token.json') });
 
 const members = new Map();
-const market = { stock: null, brief: null };
+const market = { stock: null, brief: null, news: null };
 let ledgers = new Map();
 let positions = new Map();
 let session = { date: null, open: null };
@@ -116,7 +116,8 @@ async function backfillOnce() {
   log(`개선 루프 원자료 처음 옮기기: 하루 기록 ${r.days}개 · 모의 체결 ${r.fills}건 → ${reviewDir}`);
 }
 
-async function runTick(why = 'timer') {
+// onlyIds: 뉴스 속보 신호가 바뀌었을 때 그 직원들만 바로 판단 (5분을 기다리지 않음)
+async function runTick(why = 'timer', onlyIds = null) {
   if (ticking) return;
   ticking = true;
   for (let i = 0; exiting && i < 100; i += 1) await new Promise((r) => setTimeout(r, 200)); // 1분 확인이 끝나길 잠깐 기다림
@@ -127,7 +128,7 @@ async function runTick(why = 'timer') {
     if (!s.open) return;
     if (t.minutes < 9 * 60 + 5 || t.minutes > 15 * 60 + 15) return;
 
-    const list = [...members.values()].filter((m) => m.rulesOk);
+    const list = [...members.values()].filter((m) => m.rulesOk && (!onlyIds || onlyIds.includes(m.id)));
     if (dayRec?.day !== t.date) dayRec = await openDay(t.date);
     const want = new Set();
     const names = new Map();
@@ -148,6 +149,7 @@ async function runTick(why = 'timer') {
     for (const s of trackedSymbols(dayRec, market, nowMs)) want.add(s);
     for (const c of market.stock?.candidates || []) if (c?.symbol && !names.has(c.symbol)) names.set(c.symbol, c.name);
     if (!decisionWant) {
+      if (why === 'news') return; // 뉴스 즉시 판단인데 살 만한 신호가 없음 → 상태는 그대로
       lastTick = { at: nowMs, why, note: '살펴볼 종목이 없어요 (시장 현황판 후보가 비었거나 켜진 직원이 없음)' };
       return;
     }
@@ -551,7 +553,13 @@ async function main() {
   );
   onMarket(
     (k, d) => {
+      const prevAt = market[k]?.at;
       market[k] = d;
+      // 새 뉴스 속보 신호 → 뉴스 직원만 바로 판단 (5분 판단과 겹치면 runTick 이 알아서 건너뜀)
+      if (k === 'news' && d?.at && d.at !== prevAt) {
+        const ids = [...members.values()].filter((m) => m.rulesOk && m.active && m.rules.universe.source === 'news_flash').map((m) => m.id);
+        if (ids.length) runTick('news', ids).catch((e) => noteError('뉴스 즉시 판단', e));
+      }
     },
     (err) => noteError('시장 현황판 리스너', err),
   );

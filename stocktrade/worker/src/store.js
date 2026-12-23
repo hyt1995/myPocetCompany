@@ -67,7 +67,7 @@ export function onMembers(handler, onError) {
 }
 
 export function onMarket(handler, onError) {
-  const subs = ['stock', 'brief'].map((k) =>
+  const subs = ['stock', 'brief', 'news'].map((k) =>
     onSnapshot(doc(db, MARKET_DOCS.col, MARKET_DOCS[k]), (snap) => handler(k, snap.exists() ? snap.data() : null), onError),
   );
   return () => subs.forEach((u) => u());

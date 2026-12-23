@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS = {
     newsKeywords: ['코스피', '코스닥', '특징주', '급등주', '외국인 순매수', '상한가'],
     moverNews: 8, // 후보 종목 중 뉴스를 찾아볼 개수
     intradayEveryMin: 10, // 장중(09:10~15:20) 후보·순위·뉴스 빠른 갱신 간격(분). 0 = 끔 (매시 전체 갱신만). AI 안 씀
+    flashEveryMin: 3, // 뉴스 속보(08:30~15:10): 속보형 검색어를 몇 분마다 최신순으로 검색할지. 0 = 끔. AI 안 씀 (newsflash.mjs)
   },
   news: {
     perQuery: 8, // 검색어 하나당 기사 수
@@ -53,6 +54,7 @@ const LIMITS = {
   'stock.topN': [10, 50],
   'stock.moverNews': [0, 12],
   'stock.intradayEveryMin': [0, 60],
+  'stock.flashEveryMin': [0, 30],
   'news.perQuery': [1, 20],
   'news.bodyFetch': [0, 30],
   'ai.perplexityQueries': [0, 15],
@@ -131,7 +133,7 @@ export const CAPABILITIES = `시장 현황판 수집기(노트북 mpc-market)가
 - 분위기 점수는 프로그램이 계산한다 (AI 아님): 코인 = 공포탐욕·BTC 변화·오른 코인 비율·시총 변화, 주식 = 지수 변화·오른 종목 비율·외국인+기관 순매수.
 사이트 AI 분석(하루 3번 + 버튼): 위 자료 + 퍼플렉시티 검색(후보 종목·코인의 오늘 소식 본문)으로 테마·후보 이유·주의할 것을 쓴다.
 못 하는 일: 호가창 실시간 감시, 체결 강도, 증권사 리포트 전문, 해외 주식, 유튜브·커뮤니티 글, 텔레그램 채널, 개별 종목 외국인 순매수(아직 안 받음).
-바꿀 수 있는 설정: coin.topN, coin.minQuoteVolumeUsdt, coin.newsKeywords, coin.moverNews, stock.topN, stock.newsKeywords, stock.moverNews, stock.intradayEveryMin,
+바꿀 수 있는 설정: coin.topN, coin.minQuoteVolumeUsdt, coin.newsKeywords, coin.moverNews, stock.topN, stock.newsKeywords, stock.moverNews, stock.intradayEveryMin, stock.flashEveryMin,
 news.perQuery, news.bodyFetch, ai.perplexityQueries, notes(조사 방향 메모).`;
 
 export function kstParts(ms = Date.now()) {

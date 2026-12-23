@@ -68,3 +68,10 @@ pm2 save
 ## 공개 입구
 - `client.js` (화면 링크), `index.js` (서버: 조사 설정 읽기·새 버전, 최신 문서, 수집기 상태 — 개선 루프 `improve/` 가 쓴다).
   `laptop.mjs` (노트북 프로그램용, Firebase 없음: 조사 설정·수집기 상태 문서 모양 — 노트북 mpc-improve 가 `improve/core/laptop.mjs` 로 읽기만).
+
+## 뉴스 속보 (2026-12-23, `newsflash.mjs` · `collector/src/flash.js` · `collector/py/corp_names.py`)
+- 장 운영일 08:30~15:10, `stock.flashEveryMin`(기본 3분)마다 속보형 검색어(특징주·단독·공급계약·수주·품목허가·임상·최대 실적·흑자전환·인수·기술이전·상한가·급등·유상증자)를 **최신순**으로 검색.
+  처음 본 기사만 → 제목에서 상장 종목 이름(DART 고유번호 파일, 하루 1번 `collector/data/corp_names.json`) + 호재/악재·강도(규칙, AI 안 씀).
+- 종목별 신호(첫 보도 시각·제목·강도·그날 악재 여부)를 `mpc_mw_latest/news` 에 쓴다 (새 신호가 생길 때만). 주식 매매 `news_flash` 직원이 읽는다.
+- 네이버 키가 없으면(무료 프록시) 10분마다·검색어 6개로 줄인다 → **빠르게 하려면 `collector/.env` 에 NAVER_CLIENT_ID·SECRET** (하루 2.5만 번 한도, 3분마다 14개 ≈ 1,900번).
+- 이름 찾기 한계: 제목에 종목 이름이 그대로 있어야 함. 흔한 두 글자 이름(대상 등)은 빼 둠(`AMBIGUOUS`). 잘못 산 게 보이면 거기에 더한다.

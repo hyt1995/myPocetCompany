@@ -40,8 +40,18 @@ export function briefForToday(brief, nowMs) {
   return kst(brief.at).date === kst(nowMs).date ? brief : null;
 }
 
+// 뉴스 속보 신호 (mpc_mw_latest/news) 중 지금 살 만한 호재: 첫 보도 후 maxAgeMin 안, 강도 minStrength 이상, 그날 악재 없음. 최신 먼저.
+export function freshNews(newsDoc, nowMs, { maxAgeMin = 20, minStrength = 1 } = {}) {
+  const today = kst(nowMs).date;
+  const list = Array.isArray(newsDoc?.signals) ? newsDoc.signals : [];
+  return list
+    .filter((s) => s && s.tone === 'good' && (s.date == null || s.date === today) && (s.strength || 0) >= minStrength && Number.isFinite(s.pubAt))
+    .filter((s) => nowMs - s.pubAt >= -5 * 60_000 && nowMs - s.pubAt <= maxAgeMin * 60_000)
+    .sort((a, b) => b.pubAt - a.pubAt);
+}
+
 // 규칙표의 종목 고르기 → [{ symbol, name, base, warnings, inWatch, inAvoid }]
-export function resolveUniverse(rules, { stock, brief }, nowMs) {
+export function resolveUniverse(rules, { stock, brief, news }, nowMs) {
   const today = briefForToday(brief, nowMs);
   const watch = new Map((today?.stock?.watch || []).map((w) => [w.symbol, w]));
   const avoid = new Set((today?.stock?.avoid || []).map((w) => w.symbol));
@@ -51,19 +61,24 @@ export function resolveUniverse(rules, { stock, brief }, nowMs) {
   const snapToday = Boolean(snapNow && snapNow.date === kst(nowMs).date && snapNow.minutes >= 9 * 60);
   const candRank = new Map((stock?.candidates || []).map((c, i) => [c.symbol, i + 1]));
   let list;
-  if (rules.universe.source === 'market_candidates') list = (stock?.candidates || []).map((c) => c.symbol);
+  const flash = new Map();
+  if (rules.universe.source === 'news_flash') {
+    for (const s of freshNews(news, nowMs, { maxAgeMin: rules.filters.newsMaxAgeMin, minStrength: rules.filters.newsMinStrength })) if (!flash.has(s.symbol)) flash.set(s.symbol, s);
+    list = [...flash.keys()];
+  } else if (rules.universe.source === 'market_candidates') list = (stock?.candidates || []).map((c) => c.symbol);
   else if (rules.universe.source === 'market_watch') list = [...watch.keys()];
   else list = rules.universe.symbols || [];
   return list.slice(0, rules.universe.max).map((symbol) => {
     const m = idx.get(symbol) || {};
     return {
       symbol,
-      name: m.name || watch.get(symbol)?.name || symbol,
+      name: m.name || watch.get(symbol)?.name || flash.get(symbol)?.name || symbol,
       base: snapToday ? m.base || null : null,
       warnings: m.warnings || [],
       inWatch: watch.has(symbol),
       inAvoid: avoid.has(symbol),
       candRank: candRank.get(symbol) || null, // 현황판 후보 순위 (뉴스는 위에서부터 moverNews 개만 찾아본다)
+      ...(flash.has(symbol) ? { news: { title: flash.get(symbol).title, pubAt: flash.get(symbol).pubAt, strength: flash.get(symbol).strength, tags: flash.get(symbol).tags || [], link: flash.get(symbol).link || null } } : {}),
     };
   });
 }
@@ -186,16 +201,22 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
     return out;
   }
   const stock = market.stock;
-  if (!stock?.at || (nowMs - stock.at) / 60000 > f.maxDataAgeMin) {
+  // 뉴스 속보 직원은 현황판 후보가 아니라 뉴스 신호·토스 현재가로 산다 → 현황판 자료 나이는 안 본다 (09:05 장 초반 뉴스를 놓치지 않게)
+  const newsOnly = rules.universe.source === 'news_flash';
+  if (newsOnly && !market.news?.at) {
+    out.notes.push('뉴스 속보 신호가 아직 없어서 새로 사지 않음 (수집기 확인)');
+    return out;
+  }
+  if (!newsOnly && (!stock?.at || (nowMs - stock.at) / 60000 > f.maxDataAgeMin)) {
     out.notes.push(`시장 현황판 자료가 ${f.maxDataAgeMin}분보다 오래돼서 새로 사지 않음`);
     return out;
   }
-  if (!isIntradayToday(stock, nowMs)) {
+  if (!newsOnly && !isIntradayToday(stock, nowMs)) {
     out.notes.push('오늘 장중 시장 현황판 자료가 아직 없어서(장 전 자료) 새로 사지 않음');
     return out;
   }
   if (f.stockMoodMin != null) {
-    const mood = stock.mood?.score;
+    const mood = stock?.mood?.score;
     if (mood == null || mood < f.stockMoodMin) {
       out.notes.push(`주식 분위기 ${mood ?? '모름'} < ${f.stockMoodMin} 이라 새로 사지 않음`);
       return out;
@@ -274,7 +295,8 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
       skip('모의 현금 부족');
       continue;
     }
-    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, setup: gate.setup, ...(xp.plan ? { plan: xp.plan } : {}), reason: `${gate.reason}${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
+    const newsWhy = u.news ? `호재 보도 ${Math.max(0, Math.round((nowMs - u.news.pubAt) / 60000))}분 뒤 (${u.news.tags.join('·') || '호재'}): ${u.news.title.slice(0, 40)}, ` : '';
+    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, setup: gate.setup, ...(u.news ? { news: { ...u.news, delayMin: Math.round((nowMs - u.news.pubAt) / 60000) } } : {}), ...(xp.plan ? { plan: xp.plan } : {}), reason: `${gate.reason}${newsWhy}${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
     cash -= fill * qty + tradeCosts('buy', fill, qty).fee;
     slots -= 1;
     left -= 1;
@@ -284,7 +306,7 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
 
 // 산 그때의 판단 재료 (체결 context 에 붙인다 → 개선 루프 improve/ 가 손실 원인을 나눌 때 쓴다)
 export function entryContext(ctx, buy, source) {
-  return { ...ctx, why: buy.reason, changePct: buy.changePct ?? null, inWatch: Boolean(buy.inWatch), candRank: buy.candRank ?? null, source: source || null, ...(buy.setup ? { setup: buy.setup } : {}), ...(buy.plan ? { plan: buy.plan } : {}) };
+  return { ...ctx, why: buy.reason, changePct: buy.changePct ?? null, inWatch: Boolean(buy.inWatch), candRank: buy.candRank ?? null, source: source || null, ...(buy.setup ? { setup: buy.setup } : {}), ...(buy.news ? { news: buy.news } : {}), ...(buy.plan ? { plan: buy.plan } : {}) };
 }
 
 // 하루 동안 '못 산 이유'·'안 산 이유' 횟수 (장부에 붙인다. 쓰기가 늘지 않는다 — 장부는 어차피 판단마다 저장)

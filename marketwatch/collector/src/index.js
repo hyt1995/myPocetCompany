@@ -13,6 +13,8 @@ import { markFirstSeen, nextRunAt, nextStockRun } from '../../compute.mjs';
 import { collectCoin } from './coins.js';
 import { checkConfig, config, keyStatus } from './config.js';
 import { collectNews, newsMode } from './news.js';
+import { FlashNews } from './flash.js';
+import { FLASH_KEYWORDS, inFlashHours } from '../../newsflash.mjs';
 import { collectStock } from './stocks.js';
 import { initDb, onRefreshRequest, onSettings, saveLatest, saveSnapshot, saveStatus } from './store.js';
 
@@ -26,6 +28,10 @@ const timers = {};
 const lastRuns = {};
 const startedAt = Date.now();
 const handled = { coin: startedAt, stock: startedAt };
+// 뉴스 속보 (newsflash.mjs): 장중 몇 분마다 속보형 검색어 → 종목별 호재/악재 신호 → mpc_mw_latest/news
+const flash = new FlashNews({ save: (kind, data) => saveLatest(kind, data), log: (...a) => log(...a) });
+let flashRunning = false;
+let lastFlash = null;
 let lastFullStock = null; // 마지막 전체 갱신 결과 (빠른 갱신이 공시·KRX·휴장일 정보를 빌려 씀)
 let firstSeen = null; // 후보가 오늘 처음 후보가 된 시각
 const SUBJECT_REFRESH_MS = 30 * 60_000; // 같은 후보 뉴스는 30분 안에 다시 검색하지 않음
@@ -82,6 +88,10 @@ async function run(kind, why, mode = 'full') {
     if (kind === 'stock' && !fast && data.rankings) lastFullStock = { calendar: data.calendar, dart: data.dart, krx: data.krx, keys: data.keys, notes: data.notes, fullAt: data.fullAt };
     data.settingsVersion = settingsVersion;
     data.tookMs = Date.now() - t0;
+    if (kind === 'stock') {
+      const r = data.rankings || {};
+      flash.addNames([...(data.candidates || []), ...(r.amount || []), ...(r.gainers || [])].map((x) => [x.symbol, x.name]));
+    }
     await saveLatest(kind, data);
     await saveSnapshot(kind, data);
     lastRuns[kind] = { at: Date.now(), ok: !data.errors.length, errors: data.errors.slice(0, 8), tookMs: data.tookMs, why, mode: fast ? 'fast' : 'full' };
@@ -97,6 +107,35 @@ async function run(kind, why, mode = 'full') {
     await saveStatus({ lastRuns }).catch(() => {});
   } finally {
     running[kind] = false;
+  }
+}
+
+// 뉴스 속보: 1분마다 시각만 보고, 간격이 된 분에만 검색 (휴장일·장 밖은 안 함). 무료 프록시면 10분·검색어 6개로 줄인다.
+async function flashTick() {
+  const every = settings.stock.flashEveryMin ?? 3;
+  if (!every || flashRunning) return;
+  const nowMs = Date.now();
+  const k = new Date(nowMs + 9 * 3600_000);
+  const minutes = k.getUTCHours() * 60 + k.getUTCMinutes();
+  const day = k.getUTCDay();
+  if (day === 0 || day === 6 || !inFlashHours(minutes)) return;
+  const cal = lastFullStock?.calendar;
+  if (cal?.open === false && cal.date === kstDate(nowMs)) return;
+  const proxy = newsMode() === 'kskill-proxy';
+  const step = proxy ? Math.max(every, 10) : every;
+  if (minutes % step !== 0) return;
+  flashRunning = true;
+  try {
+    const r = await flash.cycle(proxy ? FLASH_KEYWORDS.slice(0, 6) : FLASH_KEYWORDS);
+    lastFlash = { at: nowMs, ok: !r.errors.length, fresh: r.fresh, matched: r.matched, names: r.names, changed: r.changed, errors: r.errors, every: step, proxy };
+    if (r.fresh || r.errors.length) log(`[속보] 새 기사 ${r.fresh} · 종목 찾음 ${r.matched}${r.changed ? ' · 신호 갱신' : ''}${r.errors.length ? ` · 오류 ${r.errors.length}` : ''}`);
+    await saveStatus({ flash: lastFlash });
+  } catch (err) {
+    lastFlash = { at: nowMs, ok: false, errors: [String(err.message).slice(0, 200)] };
+    log('[속보] 실패:', err.message);
+    await saveStatus({ flash: lastFlash }).catch(() => {});
+  } finally {
+    flashRunning = false;
   }
 }
 
@@ -155,6 +194,7 @@ async function main() {
 
   schedule('coin');
   schedule('stock');
+  setInterval(() => flashTick().catch((e) => log('[속보] 오류:', e.message)), 60_000);
   // 켜자마자 한 번 모아서 화면이 비어 있지 않게
   run('coin', 'start');
   setTimeout(() => run('stock', 'start'), 20_000);

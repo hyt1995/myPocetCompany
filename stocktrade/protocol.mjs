@@ -28,7 +28,7 @@ export const COLLECTIONS = {
   status: 'mpc_stk_status',
   days: 'mpc_stk_days',
 };
-export const MARKET_DOCS = { col: 'mpc_mw_latest', stock: 'stock', brief: 'brief' };
+export const MARKET_DOCS = { col: 'mpc_mw_latest', stock: 'stock', brief: 'brief', news: 'news' }; // news = 뉴스 속보 신호 (marketwatch/newsflash.mjs, 수집기가 씀)
 
 export const WORKER_ONLINE_MS = 12 * 60_000;
 export const COMMAND_TTL_MS = 5 * 60_000; // 실제 주문 명령은 5분 지나면 실행 안 함
@@ -75,6 +75,7 @@ export const RULES_VERSION = 1;
 export const SOURCES = {
   market_candidates: '시장 현황판 후보 (상승률 상위 ∩ 거래대금 상위, 점수 순)',
   market_watch: 'AI 분석의 "지켜볼 종목" (오늘 분석만)',
+  news_flash: '뉴스 속보 호재 종목 (수집기가 몇 분마다 속보형 검색어를 최신순으로 읽고 제목에서 종목·호재를 찾은 것, 최근 보도 먼저)',
   fixed: '정해 둔 종목',
 };
 // 사는 순간 (entry.setup, 없으면 none). orb 는 day-trader-skill-kr(MIT) 진입 타이머를 옮긴 것 — stocktrade/setups.mjs
@@ -111,6 +112,9 @@ export const RULE_FIELDS = {
     excludeAiAvoid: { ...bool(), desc: 'AI 분석의 "피할 종목" 제외' },
     requireAiWatch: { ...bool(), desc: 'AI 분석의 "지켜볼 종목"에 있는 것만' },
     maxDataAgeMin: { ...int(15, 240), desc: '시장 현황판 자료가 이보다 오래되면 새로 사지 않음 (분)' },
+    // 아래 둘은 universe.source 가 news_flash 일 때만
+    newsMaxAgeMin: { ...int(3, 120), optional: true, desc: 'news_flash: 호재 첫 보도 뒤 이 분 안에만 산다 (늦으면 남들이 이미 삼)' },
+    newsMinStrength: { ...int(1, 3), optional: true, desc: 'news_flash: 호재 강도 최소 (1 특징주·급등 / 2 수주·계약·승인 / 3 상한가·최대 실적·품목허가)' },
   },
   entry: {
     windowStart: { ...time(), desc: '새로 사기 시작 시각 (한국 시간)' },
@@ -197,6 +201,9 @@ export function validateRules(rules) {
     if (out.exit.maxHoldDays === 0 && !out.exit.closeAt) problems.push('단타(maxHoldDays 0)는 exit.closeAt 이 있어야 해요.');
     if (out.universe.source === 'fixed' && !out.universe.symbols?.length) problems.push('fixed 는 universe.symbols 가 있어야 해요.');
     if (out.universe.source !== 'fixed' && out.universe.symbols?.length) problems.push('universe.symbols 는 fixed 일 때만 써요.');
+    const nf = out.universe.source === 'news_flash';
+    if (nf && (out.filters.newsMaxAgeMin === undefined || out.filters.newsMinStrength === undefined)) problems.push('news_flash 는 filters.newsMaxAgeMin·newsMinStrength 가 있어야 해요.');
+    if (!nf && (out.filters.newsMaxAgeMin !== undefined || out.filters.newsMinStrength !== undefined)) problems.push('filters.newsMaxAgeMin·newsMinStrength 는 universe.source 가 news_flash 일 때만 써요.');
     const e = out.entry;
     if (e.setup === 'orb') {
       const om = e.orMinutes ?? ORB_DEFAULT_MINUTES;
@@ -238,6 +245,7 @@ export function describeRules(r) {
   if (f.excludeWarnings) cond.push('유의사항(투자주의·경고·위험·단기과열 등) 종목 제외');
   if (f.excludeAiAvoid) cond.push('AI "피할 종목" 제외');
   if (f.requireAiWatch) cond.push('AI "지켜볼 종목"에 있는 것만');
+  if (u.source === 'news_flash') cond.push(`호재 첫 보도 후 ${f.newsMaxAgeMin}분 안, 호재 강도 ${f.newsMinStrength} 이상, 그날 같은 종목 악재 기사 없음`);
   cond.push(`시장 현황판 자료가 ${f.maxDataAgeMin}분 안의 것일 때만`);
   lines.push(`살 조건: ${cond.join(', ')}.`);
   lines.push(`사는 시간: ${r.entry.windowStart}~${r.entry.windowEnd}, 하루 최대 ${r.entry.maxNewPerDay}번. 5분마다 확인해요.`);
@@ -271,7 +279,9 @@ export function describeRules(r) {
 
 export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-stock)이 할 수 있는 일:
 - 장 운영일(토스 장 운영 정보)의 09:05~15:15 사이 5분마다 직원(전략)별로 판단. 시세는 토스증권 현재가.
-- 종목 고르기: 시장 현황판 후보 / AI 분석 지켜볼 종목 / 정해 둔 종목. 거르기: 주식 분위기 점수, 전일 대비 등락률 범위, 유의사항, AI 피할 종목.
+- 종목 고르기: 시장 현황판 후보 / AI 분석 지켜볼 종목 / 정해 둔 종목 / 뉴스 속보 호재 종목(news_flash: 수집기가 장중 몇 분마다 '특징주·수주·공급계약·품목허가…' 를
+  최신순으로 검색해 제목에서 상장 종목·호재/악재·강도를 규칙으로 찾음, AI 안 씀. 첫 보도 후 filters.newsMaxAgeMin 분 안·강도 filters.newsMinStrength 이상·그날 악재 기사 없는 것만.
+  새 신호가 오면 5분을 기다리지 않고 그 직원만 바로 판단). 거르기: 주식 분위기 점수, 전일 대비 등락률 범위, 유의사항, AI 피할 종목.
 - 사는 순간(선택, entry.setup): none = 조건이 맞으면 바로 / orb = 시가 범위 돌파 — 토스 1분봉을 5분봉으로 묶어 개장 뒤 N분(entry.orMinutes, 기본 15) 고가를
   처음 종가로 넘은 완성 봉(하루 1번, 거래량 배수 entry.minVolumeX 선택). 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래됐으면 안 삼. (day-trader-skill-kr 진입 타이머)
 - 팔기: 목표 이익 %, 손절 %, 최고가 대비 하락 %(트레일링), 정한 시각 정리(단타) 또는 최대 보유일. 보유 종목은 5분 판단 사이에도 1분마다 확인.
@@ -284,7 +294,7 @@ export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-sto
 - 모의매매: 직원별 모의 장부(현금·보유·손익), 수수료·매도세 반영, 주 단위, 호가 단위.
 - 실제 주문: 사장님이 화면에서 누른 서명된 명령만 (시장가·지정가, 매수·매도, 취소). 노트북 .env 의 TOSS_LIVE_ENABLED=true 일 때만,
   한 번 주문 금액 한도 TOSS_LIVE_MAX_ORDER_KRW 안에서만. 직원(전략)은 실제 주문을 내지 않는다.
-못 하는 일: 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
+못 하는 일: 기사 본문·AI 로 호재 판단(news_flash 는 제목 규칙만), 같은 테마 수혜주 찾기(아직), 장중 종목별 외국인·기관 수급 보고 사기, 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
   ETF·우선주 거르기·상한가·호가창 밀림·DART 공시 점검(아직), 보유 종목 팔 때 VI 확인, 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
 
 // ---------------------------------------------------------------- 기본 직원 (처음 열 때 만든다)
@@ -354,6 +364,31 @@ export const PRESETS = [
   },
 ];
 
+// 뉴스 속보 직원 (2026-12-23 사장님 지시 "뉴스를 최대한 빨리 읽고 남들보다 먼저 산다"). 팔기는 다른 단타와 같게 (+4% / -2.5% / 15:10) → 사는 근거만 비교.
+const NEWS_FLASH_RULES = (minStrength) => ({
+  universe: { source: 'news_flash', max: 5 },
+  filters: { stockMoodMin: null, minChangePct: -3, maxChangePct: 5, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90, newsMaxAgeMin: 20, newsMinStrength: minStrength },
+  entry: { windowStart: '09:05', windowEnd: '14:30', maxNewPerDay: 3 },
+  sizing: { perTradeKrw: 1_000_000, maxPositions: 3 },
+  exit: { takeProfitPct: 4, stopLossPct: 2.5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: 0 },
+});
+PRESETS.push(
+  {
+    id: 'stk-news-flash',
+    name: '뉴스 속보 단타',
+    desc: '호재 기사(특징주·수주·계약·승인…)가 처음 난 뒤 20분 안에, 아직 +5% 안 오른 종목을 바로 사서 그날 정리해요. 분위기 안 봄.',
+    startActive: false,
+    rules: NEWS_FLASH_RULES(1),
+  },
+  {
+    id: 'stk-news-flash-strong',
+    name: '뉴스 속보 단타 (센 호재만)',
+    desc: '"뉴스 속보 단타" 와 같고, 수주·계약·승인 이상(강도 2+) 호재만 사요. 약한 기사(특징주·급등)를 빼면 나아지는지 비교.',
+    startActive: false,
+    rules: NEWS_FLASH_RULES(2),
+  },
+);
+
 // ---------------------------------------------------------------- 지시로 정한 모의 직원 (수정 지시서 #10 3-1, 2026-12-22)
 // 이미 직원이 있어도, 아래 직원이 없으면 사이트가 처음 열릴 때 한 번 만든다 (켠 채, 모의만).
 //   preset: PRESETS 를 그대로 (사장님이 [+ 직원 추가]로 이미 만들었으면 presetId 로 알아보고 안 만든다)
@@ -364,6 +399,8 @@ export const ROSTER_ADDITIONS = [
   { id: 'stk-orb-plan', preset: 'stk-orb-plan' },
   { id: 'stk-ai-watch-nomood', twinOf: 'stk-ai-watch', name: 'AI 관심종목 스윙 (분위기 무시)' },
   { id: 'stk-early-trend-nomood', twinOf: 'stk-early-trend', name: '강세장 초기 진입 (분위기 무시)' },
+  { id: 'stk-news-flash', preset: 'stk-news-flash' }, // 2026-12-23
+  { id: 'stk-news-flash-strong', preset: 'stk-news-flash-strong' },
 ];
 
 // 지금 직원 목록 → 새로 만들 직원 문서들 (순수 함수). 규칙표 검사를 통과한 것만.
