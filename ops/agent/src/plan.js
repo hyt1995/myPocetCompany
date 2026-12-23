@@ -105,3 +105,19 @@ export function tailLines(text, n) {
   if (lines.length && lines[lines.length - 1] === '') lines.pop();
   return lines.slice(-n).join('\n');
 }
+
+// git status --porcelain 줄 → 파일 경로
+export const porcelainPath = (line) => line.slice(3).replace(/^"|"$/g, '').split(' -> ').pop();
+// npm install 이 다시 써서 바뀐 package-lock.json 은 '직접 고친 파일'이 아니다 (GitHub 버전으로 되돌려도 안전).
+// 내용만 바뀐 것(M)만. 지우거나 새로 만든 건 사람이 한 일일 수 있어 그대로 둔다.
+export function splitDirty(lines) {
+  const locks = [];
+  const others = [];
+  for (const l of lines) {
+    const st = l.slice(0, 2);
+    const path = porcelainPath(l);
+    if (/(^|\/)package-lock\.json$/.test(path) && /^( M|M |MM)$/.test(st)) locks.push(path);
+    else others.push(l);
+  }
+  return { locks, others };
+}

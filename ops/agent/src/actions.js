@@ -2,7 +2,7 @@
 // createRunner 에 exec 등을 넣어 만들기 때문에 테스트에서는 가짜로 바꿔 끼울 수 있다.
 
 import { DEPLOY_BRANCH } from '../../protocol.mjs';
-import { changedApps, needsInstall, selfChanged, selfCheckFiles, summarizePm2, tailLines } from './plan.js';
+import { changedApps, needsInstall, selfChanged, selfCheckFiles, splitDirty, summarizePm2, tailLines } from './plan.js';
 
 export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const repo = config.repoDir;
@@ -23,7 +23,7 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
     }
     if (!fs.existsSync(`${dir}/node_modules`)) {
       lines.push(`[${app.name}] 처음이라 npm install …`);
-      const r = await sh(npm, ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: dir, timeoutMs: 300_000 });
+      const r = await npmInstall(app.dir);
       if (r.code !== 0) {
         lines.push(`[${app.name}] npm install 실패:\n${tailLines(r.stdout + r.stderr, 15)}`);
         return 'failed';
@@ -59,6 +59,24 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
     const r = await sh(git, ['status', '--porcelain', '--untracked-files=no']);
     if (r.code !== 0) throw new Error(`git status 실패: ${(r.stderr || r.stdout).trim()}`);
     return r.stdout.split('\n').filter((l) => l.trim());
+  }
+
+  // npm install 이 다시 쓴 package-lock.json 만 GitHub 버전으로 되돌린다 → 남은 '직접 고친 파일' 목록을 돌려준다
+  async function cleanLocks(lines) {
+    const { locks, others } = splitDirty(await dirtyFiles());
+    if (locks.length) {
+      const r = await sh(git, ['checkout', '--', ...locks]);
+      if (r.code !== 0) return [...others, ...locks.map((f) => ` M ${f}`)];
+      lines?.push(`npm install 이 고친 package-lock.json ${locks.length}개는 GitHub 버전으로 되돌렸어요 (설치된 패키지는 그대로): ${locks.join(', ')}`);
+    }
+    return others;
+  }
+
+  // npm install 뒤: 그 폴더 package-lock.json 이 바뀌었으면 되돌려 다음 업데이트가 막히지 않게
+  async function npmInstall(dir) {
+    const r = await sh(npm, ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: `${repo}/${dir}`, timeoutMs: 300_000 });
+    await sh(git, ['checkout', '--', `${dir}/package-lock.json`]); // 파일이 없거나 안 바뀌었으면 아무 일 없음
+    return r;
   }
 
   async function pm2List() {
@@ -107,7 +125,7 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
       if (reg === 'started') continue;
       if (needsInstall(files, app.dir)) {
         lines.push(`[${app.name}] 패키지가 바뀌어 npm install …`);
-        const r = await sh(npm, ['install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: `${repo}/${app.dir}`, timeoutMs: 300_000 });
+        const r = await npmInstall(app.dir);
         lines.push(tailLines(r.stdout + r.stderr, 15));
         if (r.code !== 0) {
           ok = false;
@@ -169,7 +187,8 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
       } else {
         lines.push(`GitHub 확인 실패: ${(f.stderr || f.stdout).trim()}`);
       }
-      const dirty = await dirtyFiles();
+      const { locks, others: dirty } = splitDirty(await dirtyFiles());
+      if (locks.length) lines.push(`npm install 이 고친 package-lock.json ${locks.length}개 → [업데이트] 때 GitHub 버전으로 자동 되돌림 (막지 않음)`);
       if (dirty.length) lines.push(`노트북에서 직접 고친 파일 ${dirty.length}개 (업데이트가 막혀요):\n${dirty.join('\n')}`);
       const apps = await appsSummary();
       for (const a of apps) lines.push(`[${a.name}] ${a.status}${a.memoryMb != null ? ` · ${a.memoryMb}MB` : ''}${a.restarts != null ? ` · 재시작 ${a.restarts}회` : ''}`);
@@ -179,7 +198,8 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
     async update() {
       const b = await branch();
       if (b !== DEPLOY_BRANCH) return fail(`노트북이 ${DEPLOY_BRANCH} 가 아니라 '${b}' 에 있어요. [main 으로 바꾸기] 를 먼저 눌러 주세요.`);
-      const dirty = await dirtyFiles();
+      const cleaned = [];
+      const dirty = await cleanLocks(cleaned);
       if (dirty.length) return fail('노트북에서 직접 고친 파일이 있어 업데이트를 멈췄어요.', dirty.join('\n'));
       const f = await sh(git, ['fetch', 'origin', DEPLOY_BRANCH], { timeoutMs: 120_000 });
       if (f.code !== 0) return fail('GitHub 에서 받아 오지 못했어요.', f.stderr || f.stdout);
@@ -187,9 +207,9 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
       const m = await sh(git, ['merge', '--ff-only', `origin/${DEPLOY_BRANCH}`]);
       if (m.code !== 0) return fail('업데이트를 합치지 못했어요 (노트북에만 있는 커밋이 있을 수 있어요).', m.stderr || m.stdout);
       const newRev = await head();
-      if (newRev === oldRev) return { ok: true, summary: '이미 최신 버전이에요.', output: await subject() };
+      if (newRev === oldRev) return { ok: true, summary: '이미 최신 버전이에요.', output: [...cleaned, await subject()].join('\n') };
       writeState({ ...readState(), previous: oldRev, updatedTo: newRev, at: Date.now() });
-      const lines = [`업데이트: ${oldRev.slice(0, 7)} → ${await subject()}`];
+      const lines = [...cleaned, `업데이트: ${oldRev.slice(0, 7)} → ${await subject()}`];
       const r = await applyChanges(oldRev, newRev, lines);
       return { ok: r.ok, summary: r.ok ? '업데이트 완료' : '업데이트는 받았지만 문제가 있어요', output: lines.join('\n'), selfRestart: r.selfRestart };
     },
@@ -197,19 +217,21 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
     async rollback() {
       const state = readState();
       if (!state.previous) return fail('되돌릴 이전 버전 기록이 없어요. (업데이트 버튼으로 받은 적이 있어야 해요)');
-      const dirty = await dirtyFiles();
+      const cleaned = [];
+      const dirty = await cleanLocks(cleaned);
       if (dirty.length) return fail('노트북에서 직접 고친 파일이 있어 되돌리기를 멈췄어요.', dirty.join('\n'));
       const oldRev = await head();
       const r0 = await sh(git, ['reset', '--hard', state.previous]);
       if (r0.code !== 0) return fail('되돌리지 못했어요.', r0.stderr || r0.stdout);
       writeState({ ...state, previous: null, rolledBackFrom: oldRev, at: Date.now() });
-      const lines = [`되돌리기: ${oldRev.slice(0, 7)} → ${await subject()}`, '다음 [업데이트] 를 누르면 다시 최신 버전을 받아요.'];
+      const lines = [...cleaned, `되돌리기: ${oldRev.slice(0, 7)} → ${await subject()}`, '다음 [업데이트] 를 누르면 다시 최신 버전을 받아요.'];
       const r = await applyChanges(oldRev, await head(), lines);
       return { ok: r.ok, summary: r.ok ? '되돌리기 완료' : '되돌렸지만 문제가 있어요', output: lines.join('\n'), selfRestart: r.selfRestart };
     },
 
     async switch_main() {
-      const dirty = await dirtyFiles();
+      const cleaned = [];
+      const dirty = await cleanLocks(cleaned);
       if (dirty.length) return fail('노트북에서 직접 고친 파일이 있어 브랜치를 바꾸지 않았어요.', dirty.join('\n'));
       const f = await sh(git, ['fetch', 'origin', DEPLOY_BRANCH], { timeoutMs: 120_000 });
       if (f.code !== 0) return fail('GitHub 에서 받아 오지 못했어요.', f.stderr || f.stdout);
@@ -221,7 +243,7 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
       const m = await sh(git, ['merge', '--ff-only', `origin/${DEPLOY_BRANCH}`]);
       if (m.code !== 0) return fail(`${DEPLOY_BRANCH} 를 최신으로 맞추지 못했어요.`, m.stderr || m.stdout);
       writeState({ ...readState(), previous: null, switchedFrom: before, at: Date.now() });
-      const lines = [`브랜치: ${before} → ${DEPLOY_BRANCH}`, `지금 버전: ${await subject()}`];
+      const lines = [...cleaned, `브랜치: ${before} → ${DEPLOY_BRANCH}`, `지금 버전: ${await subject()}`];
       const r = await applyChanges(oldRev, await head(), lines);
       return { ok: r.ok, summary: r.ok ? `${DEPLOY_BRANCH} 로 바꿨어요` : '바꿨지만 문제가 있어요', output: lines.join('\n'), selfRestart: r.selfRestart };
     },

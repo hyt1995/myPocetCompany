@@ -73,3 +73,9 @@ Vercel 에는 이미 실제 주문용 `COMMAND_SIGNING_SECRET` 이 있으니 같
 - [업데이트]: 바뀐 프로그램만 재시작. 모듈 맨 위 공용 파일(예: `marketwatch/compute.mjs`, `stocktrade/engine.mjs`)이 바뀌어도 그 모듈 프로그램을 재시작한다.
   다른 모듈의 노트북 공개 입구를 쓰는 프로그램은 `APP_DEPS` 에 적은 파일이 바뀌어도 재시작한다 (mpc-improve: `improve/core/laptop.mjs`, `stocktrade/laptop.mjs`·그 안 파일, `marketwatch/laptop.mjs`·`protocol.mjs`).
 - pm2 에 아직 없는 프로그램: 그 폴더에 `.env` 가 있으면 [켜기]·[재시작]·[업데이트] 때 처음 켠다 (`npm install` → `pm2 start npm --name … --cwd … -- start` → `pm2 save`). `.env` 가 없으면 안내만 한다.
+
+## package-lock.json (2026-12-23)
+- 노트북에서 `npm install` 을 하면 npm 버전 차이로 `package-lock.json` 이 다시 써질 수 있어요. 이건 사람이 고친 게 아니라서
+  [업데이트]·[되돌리기]·[main 으로 바꾸기] 는 **내용만 바뀐 package-lock.json 을 GitHub 버전으로 되돌리고 계속** 해요 (설치된 패키지는 그대로).
+- 관리 프로그램이 직접 npm install 한 뒤에도 그 폴더의 package-lock.json 을 되돌려서 다음 업데이트가 막히지 않게 해요.
+- 다른 추적 파일을 노트북에서 고쳤으면 지금처럼 멈춰요.

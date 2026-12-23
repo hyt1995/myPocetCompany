@@ -100,6 +100,7 @@ function setup(opts = {}) {
   fs.mkdirSync(join(seed, 'ops/agent/src'), { recursive: true });
   writeFileSync(join(seed, 'worker/src/index.js'), 'console.log(1)\n');
   writeFileSync(join(seed, 'worker/package.json'), '{"name":"w"}\n');
+  writeFileSync(join(seed, 'worker/package-lock.json'), '{"lockfileVersion":3}\n');
   writeFileSync(join(seed, 'ops/agent/src/index.js'), 'console.log("agent")\n');
   writeFileSync(join(seed, 'README.md'), 'v1\n');
   git(seed, 'add', '.');
@@ -117,7 +118,7 @@ function setup(opts = {}) {
     join(bin, 'pm2'),
     `#!/bin/sh\necho "pm2 $*" >> ${calls}\nif [ "$1" = "jlist" ]; then\n  STATUS=$(cat ${root}/status 2>/dev/null || echo online)\n  echo '[{"name":"mpc-worker","pm2_env":{"status":"'$STATUS'","restart_time":1,"pm_err_log_path":"${errLog}","pm_out_log_path":"${errLog}"},"monit":{"memory":1048576}},{"name":"mpc-ops","pm2_env":{"status":"online"},"monit":{}}]'\nfi\nif [ "$1" = "stop" ]; then echo stopped > ${root}/status; fi\nif [ "$1" = "start" ] || [ "$1" = "restart" ]; then echo online > ${root}/status; fi\n`,
   );
-  writeFileSync(join(bin, 'npm'), `#!/bin/sh\necho "npm $* @ $(pwd)" >> ${calls}\necho installed\n`);
+  writeFileSync(join(bin, 'npm'), `#!/bin/sh\necho "npm $* @ $(pwd)" >> ${calls}\n[ -f package-lock.json ] && echo '{"lockfileVersion":3,"rewritten":true}' > package-lock.json\necho installed\n`);
   fs.chmodSync(join(bin, 'pm2'), 0o755);
   fs.chmodSync(join(bin, 'npm'), 0o755);
 
@@ -216,6 +217,30 @@ test('노트북에서 직접 고친 파일이 있거나 main 이 아니면 업�
   assert.equal(r.ok, true, r.output);
   assert.equal(git(t.laptop, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
   assert.match(git(t.laptop, 'log', '-1', '--format=%s'), /v9/);
+});
+
+test('npm install 이 다시 쓴 package-lock.json 은 업데이트를 막지 않는다 (GitHub 버전으로 되돌림), 다른 파일은 그대로 막는다', async () => {
+  const t = setup();
+  // 사장님이 노트북에서 npm install 을 직접 돌려 lock 이 바뀐 상황
+  writeFileSync(join(t.laptop, 'worker/package-lock.json'), '{"lockfileVersion":3,"byHand":true}\n');
+  let r = await t.runner.run('status');
+  assert.match(r.output, /package-lock\.json 1개 → \[업데이트\] 때 GitHub 버전으로 자동 되돌림/);
+  assert.ok(!/업데이트가 막혀요/.test(r.output));
+  t.push({ 'worker/src/index.js': 'console.log(5)\n', 'worker/package.json': '{"name":"w","v":5}\n' }, 'v5 worker');
+  r = await t.runner.run('update');
+  assert.equal(r.ok, true, r.output);
+  assert.match(r.output, /package-lock\.json 1개는 GitHub 버전으로 되돌렸어요/);
+  assert.match(git(t.laptop, 'log', '-1', '--format=%s'), /v5 worker/);
+  // 업데이트 중 npm install 이 lock 을 또 고쳐도 끝나면 깨끗해서 다음 업데이트가 안 막힌다
+  assert.match(t.readCalls(), /npm install --omit=dev/);
+  assert.equal(git(t.laptop, 'status', '--porcelain', '--untracked-files=no'), '');
+  // lock 과 다른 파일이 같이 바뀌면: lock 은 되돌리고 다른 파일 때문에 막는다
+  writeFileSync(join(t.laptop, 'worker/package-lock.json'), '{"x":1}\n');
+  writeFileSync(join(t.laptop, 'worker/src/index.js'), 'console.log("hand")\n');
+  r = await t.runner.run('update');
+  assert.equal(r.ok, false);
+  assert.match(r.output, /worker\/src\/index\.js/);
+  assert.ok(!r.output.includes('package-lock'));
 });
 
 test('켜기·끄기·재시작·에러 보기는 관리 대상만, 로그의 키는 가린다', async () => {
