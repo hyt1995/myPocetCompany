@@ -9,12 +9,13 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, now = Date.now() }) {
+export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, now = Date.now() }) {
   return {
     at: now,
     run,
     q2: q2Data(q2),
     bt: btData(bt),
+    coinBt: coinBtData(coinBt),
     devApproved: cards.filter((c) => c.kind === 'dev' && c.status === 'approved'),
     open: cards.filter((c) => c.status === 'open'),
     decided: cards.filter((c) => c.status !== 'open').slice(0, 10),
@@ -65,6 +66,18 @@ export function btData(doc) {
   };
 }
 
+// 코인 규칙표 과거 시험 (worker/data/backtest/coin_summary.json, 노트북 `cd worker && npm run backtest`) → 디지스트 숫자만
+export function coinBtData(doc) {
+  const base = btData(doc);
+  if (!base || doc.kind !== 'coin') return null;
+  const tf = (id) => String(doc.strategies[id]?.timeframe || '');
+  return {
+    madeAt: base.madeAt, source: String(doc.source || ''), periodDays: typeof doc.period_days === 'number' ? doc.period_days : null,
+    coins: Array.isArray(doc.coins) ? doc.coins.map(String).slice(0, 20) : [], cost: base.cost,
+    rows: base.rows.map((r) => ({ ...r, timeframe: tf(r.id) })),
+  };
+}
+
 // 직원별 마지막 장 운영일 거래 수 + 거래 0 이면 가장 많이 막은 이유 1줄 (맨 위 '오늘 거래')
 export function todayTrades(run) {
   const list = run?.blockers || [];
@@ -109,6 +122,17 @@ export function digestMarkdown(d) {
     L.push(`- 시험 ${bt.madeAt} · 분봉 있는 날 ${bt.minuteDays ?? '-'}일 · +${bt.tp}% / -${bt.sl}% / 15:10 · 비용 ${bt.cost}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스`);
     L.push('', '| 직원 | 시험한 날 | 거래 | 승률 | 비용 뺀 평균 | 앞 절반 | 뒤 절반 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- |');
     for (const r of bt.rows) L.push(`| ${r.name} | ${r.days} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.first)} | ${p(r.second)} | **${r.verdict || '-'}** ${r.why} |`);
+  }
+  L.push('');
+
+  const cb = d.coinBt;
+  L.push('## 0-3. 코인 규칙표 과거 시험 (업비트 공개 캔들, 아직 직원 아님)');
+  if (!cb) L.push('- 아직 없음: 노트북에서 `cd worker && npm run backtest` 를 돌리면 `worker/data/backtest/coin_summary.json` 이 생기고, 다음 디지스트부터 보여요.');
+  else {
+    const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x * 100) / 100}%`);
+    L.push(`- 시험 ${cb.madeAt} · ${cb.source || '업비트'} ${cb.periodDays ?? '-'}일 · 코인 ${cb.coins.length}개 · 왕복 비용 ${cb.cost ?? '-'}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스 → 통과한 규칙표만 코인 모의 직원 후보`);
+    L.push('', '| 규칙표 | 봉 | 거래 | 승률 | 비용 뺀 평균 | 앞 절반 | 뒤 절반 | 최대 낙폭 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const r of cb.rows) L.push(`| ${r.name} | ${r.timeframe || '-'} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.first)} | ${p(r.second)} | ${r.dd == null ? '-' : `${r.dd}%p`} | **${r.verdict || '-'}** ${r.why} |`);
   }
   L.push('');
 

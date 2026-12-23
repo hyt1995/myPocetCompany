@@ -97,7 +97,7 @@ function readJsonFile(path, what) {
 async function writeDigest({ run, cards, why }) {
   const st = await loadStatuses();
   const now = Date.now();
-  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), bt: readJsonFile(config.strategiesSummary, '과거 시험 요약'), now });
+  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), bt: readJsonFile(config.strategiesSummary, '과거 시험 요약'), coinBt: readJsonFile(config.coinSummary, '코인 과거 시험 요약'), now });
   const secrets = secretValues();
   const markdown = scrubSecrets(digestMarkdown(data), secrets);
   await saveDigest({ at: now, why, markdown, data: JSON.parse(scrubSecrets(JSON.stringify(data), secrets)) });

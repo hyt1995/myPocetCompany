@@ -29,8 +29,9 @@ function valueAt(candles, spec, cache) {
 }
 
 // 조건 하나 확인. 결과와 함께 화면에 보여줄 설명을 돌려준다.
-export function checkCondition(candles, cond, cache = new Map()) {
-  const t = candles.length - 1;
+// t: 판단할 봉 번호 (기본 = 마지막 봉). 과거 시험(backtest.js)이 지표를 한 번만 계산하고 봉마다 다시 쓰려고 넘긴다.
+//    지표는 앞쪽 봉만 써서 계산되므로 candles.slice(0, t + 1) 로 확인한 것과 같은 결과 (테스트로 확인).
+export function checkCondition(candles, cond, cache = new Map(), t = candles.length - 1) {
   const left = valueAt(candles, cond, cache);
   const right =
     typeof cond.value === 'number' ? null : valueAt(candles, cond.value, cache);
@@ -63,10 +64,9 @@ export function checkCondition(candles, cond, cache = new Map()) {
   return { ok, label, detail: `${fmt(l0)} ${cond.op} ${fmt(r0)}` };
 }
 
-export function checkConditions(candles, conditions = [], logic = 'all') {
+export function checkConditions(candles, conditions = [], logic = 'all', cache = new Map(), t = candles.length - 1) {
   if (conditions.length === 0) return { ok: false, results: [] };
-  const cache = new Map();
-  const results = conditions.map((c) => checkCondition(candles, c, cache));
+  const results = conditions.map((c) => checkCondition(candles, c, cache, t));
   const ok = logic === 'any' ? results.some((r) => r.ok) : results.every((r) => r.ok);
   return { ok, results };
 }

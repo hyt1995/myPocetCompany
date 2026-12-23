@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { analysisDue, freshRequest, msUntilKst, runAtMs } from '../agent/src/plan.js';
 import { MIN_REPLAY_DAYS, describeRules, missedReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
 import { planDaily } from '../daily.mjs';
-import { btData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
+import { btData, coinBtData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
 import { CARD_OPEN_DAYS, RUN_AT_MIN } from '../protocol.mjs';
 
 const KST = 9 * 3600_000;
@@ -115,6 +115,21 @@ test('과거 시험 요약(strategies_summary.json)을 디지스트에 (없으�
   assert.equal(btData({ x: 1 }), null);
   const md = digestMarkdown(digestData({ bt: doc, now: at('2026-12-24', '18:40') }));
   assert.match(md, /\| 수혜주 A \(대장 \+5%\) \| 140 \| 212 \| 42% \| \+0.18% \| \+0.1% \| \+0.26% \| \*\*통과\*\* 평균 \+0.18% \|/);
+});
+
+test('코인 규칙표 과거 시험(worker coin_summary.json)을 디지스트 0-3 에 (없으면 돌리는 방법 안내)', () => {
+  const none = digestMarkdown(digestData({ now: at('2026-12-24', '05:50') }));
+  assert.match(none, /## 0-3\. 코인 규칙표 과거 시험/);
+  assert.match(none, /cd worker && npm run backtest/);
+  const doc = { kind: 'coin', made_at: '2026-12-24 07:10', source: '업비트 원화 마켓 공개 캔들', period_days: 365, coins: ['KRW-BTC', 'KRW-ETH'], fee_pct: 0.05, slip_pct: 0.05, cost: 0.2, strategies: {
+    coin_rsi_rebound: { name: 'RSI 과매도 반등 (1시간봉)', timeframe: '1h', days: 364, n: 310, win_pct: 52.3, net_mean: 0.12, first_half: 0.05, second_half: 0.2, max_dd: -14.2, verdict: { verdict: '통과', why: '평균 +0.12%, 앞 +0.05% · 뒤 +0.2%' } },
+    coin_macd_trend_4h: { name: 'MACD 추세 (4시간봉, EMA200 위)', timeframe: '4h', days: 364, n: 41, win_pct: 30, net_mean: -0.4, first_half: -0.2, second_half: -0.6, max_dd: -20, verdict: { verdict: '보류', why: '거래 41번 (100번 필요)' } },
+  } };
+  assert.equal(coinBtData(doc).rows.length, 2);
+  assert.equal(coinBtData({ strategies: {} }), null, '주식 요약(kind 없음)은 코인 칸에 안 넣는다');
+  const md = digestMarkdown(digestData({ coinBt: doc, now: at('2026-12-24', '18:40') }));
+  assert.match(md, /업비트 원화 마켓 공개 캔들 365일 · 코인 2개 · 왕복 비용 0.2%/);
+  assert.match(md, /\| RSI 과매도 반등 \(1시간봉\) \| 1h \| 310 \| 52% \| \+0.12% \| \+0.05% \| \+0.2% \| -14.2%p \| \*\*통과\*\* 평균 \+0.12%, 앞 \+0.05% · 뒤 \+0.2% \|/);
 });
 
 test('디지스트: 주소를 열 때마다 저장된 문서 1개만 읽는다 (DB 읽기 1번씩)', async () => {

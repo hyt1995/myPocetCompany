@@ -9,6 +9,19 @@
 
 연결 규격: 저장소 루트의 `WORKER_PROTOCOL.md`
 
+## 코인 규칙표 과거 시험 (업비트 공개 캔들, 2026-12-24)
+
+```bash
+cd ~/myPocetCompany/worker
+npm run backtest            # 1년, 코인 8개, 후보 규칙표 5개 (1~2분). --days 180 처럼 기간 바꾸기 가능
+```
+
+- 업비트 **공개 캔들**만 받는다 (키·계좌·주문 없음, Firebase·AI 안 씀). 받은 캔들은 `worker/data/candles/` 에 두고 다음엔 모자란 부분만.
+- 후보 규칙표: `src/coinPresets.js` (지금 규칙 검사 통과, 아직 직원 아님). 판단은 `src/strategy.js` 그대로, 시험 방법은 `src/backtest.js` 맨 위 설명.
+- 비용: 업비트 원화 마켓 수수료 0.05% + 체결 손해 0.05% 가정 (한쪽) = 왕복 약 0.2%. `--fee`·`--slip` 으로 바꿈.
+- 결과: `worker/data/backtest/coin_summary.json` → 노트북 mpc-improve 가 다음 디지스트 "0-3" 에 표로.
+  판정 '통과'(거래 100번 이상 + 비용 뺀 평균·앞 절반·뒤 절반 모두 플러스)만 코인 모의 직원 후보가 된다.
+
 ## 처음 설치 (Ubuntu 20.04)
 
 ```bash
