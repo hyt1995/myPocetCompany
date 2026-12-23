@@ -12,7 +12,8 @@
   daily           최근 일봉·공시·분봉·네이버 뉴스 → 이벤트 다시 계산 → 보고서
 
 보기:
-  report          보고서 다시 만들기 (stocklab/data/report/summary.md)
+  report          보고서 다시 만들기 (stocklab/data/report/summary.md) + 직원 규칙 과거 시험
+  backtest        직원 규칙 과거 시험만 (stocklab/data/report/strategies.md)
   status          저장된 데이터 양
 """
 from __future__ import annotations
@@ -20,7 +21,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import collect, config, report
+from . import backtest, collect, config, report
 from .db import connect
 
 
@@ -67,6 +68,7 @@ def cmd_backfill(args, conn):
     collect.build_events(conn, args.threshold, args.gap)  # 분봉으로 '처음 +기준% 넘은 분' 채우기
     collect.label_unlabeled(conn)
     report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost, _entry(args))
+    backtest.build(conn, config.DATA_DIR / "report")
 
 
 def cmd_daily(args, conn):
@@ -80,6 +82,7 @@ def cmd_daily(args, conn):
     collect.label_unlabeled(conn)
     collect.build_events(conn, args.threshold, args.gap)
     report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost, _entry(args))
+    backtest.build(conn, config.DATA_DIR / "report")
 
 
 def cmd_minutes(args, conn):
@@ -105,6 +108,11 @@ def cmd_report(args, conn):
     collect.label_unlabeled(conn)
     collect.build_events(conn, args.threshold, args.gap)
     report.build(conn, config.DATA_DIR / "report", args.threshold, args.cost, _entry(args))
+    backtest.build(conn, config.DATA_DIR / "report")
+
+
+def cmd_backtest(args, conn):
+    backtest.build(conn, config.DATA_DIR / "report")
 
 
 def cmd_relabel(args, conn):
@@ -136,7 +144,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="python3 -m stocklab", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd")
-    for name in ["init", "stocks", "backfill", "daily", "minutes", "news", "events", "report", "relabel", "status"]:
+    for name in ["init", "stocks", "backfill", "daily", "minutes", "news", "events", "report", "backtest", "relabel", "status"]:
         sub.add_parser(name, parents=[common])
     b = sub.add_parser("bigkinds", parents=[common])
     b.add_argument("files", nargs="+")

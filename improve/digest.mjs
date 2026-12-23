@@ -9,11 +9,12 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, now = Date.now() }) {
+export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, now = Date.now() }) {
   return {
     at: now,
     run,
     q2: q2Data(q2),
+    bt: btData(bt),
     devApproved: cards.filter((c) => c.kind === 'dev' && c.status === 'approved'),
     open: cards.filter((c) => c.status === 'open'),
     decided: cards.filter((c) => c.status !== 'open').slice(0, 10),
@@ -50,6 +51,20 @@ export function q2Data(doc) {
   };
 }
 
+// stocklab 직원 규칙 과거 시험 (strategies_summary.json) → 디지스트에 넣을 숫자만
+export function btData(doc) {
+  if (!doc || typeof doc !== 'object' || !doc.strategies || typeof doc.strategies !== 'object') return null;
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  return {
+    madeAt: String(doc.made_at || ''), minuteDays: num(doc.minute_days), tp: num(doc.tp), sl: num(doc.sl), cost: num(doc.cost),
+    rows: Object.entries(doc.strategies).map(([id, s]) => ({
+      id, name: String(s?.name || id), days: num(s?.days) ?? 0, n: num(s?.n) ?? 0, win: num(s?.win_pct), net: num(s?.net_mean),
+      first: num(s?.first_half), second: num(s?.second_half), dd: num(s?.max_dd),
+      verdict: String(s?.verdict?.verdict || ''), why: String(s?.verdict?.why || ''),
+    })),
+  };
+}
+
 // 직원별 마지막 장 운영일 거래 수 + 거래 0 이면 가장 많이 막은 이유 1줄 (맨 위 '오늘 거래')
 export function todayTrades(run) {
   const list = run?.blockers || [];
@@ -83,6 +98,17 @@ export function digestMarkdown(d) {
       const b = q.B.find((x) => x.delay === c.delay) || {};
       L.push(`| ${c.delay}분 | ${c.n} | ${c.net == null ? '-' : `${c.net}%`} | ${c.win == null ? '-' : `${c.win}%`} | ${b.n ?? 0} | ${b.net == null ? '-' : `${b.net}%`} |`);
     }
+  }
+  L.push('');
+
+  const bt = d.bt;
+  L.push('## 0-2. 직원 규칙 과거 시험 (stocklab 분봉, 같은 팔기·비용)');
+  if (!bt) L.push('- 아직 없음: 노트북에서 `python3 -m stocklab backtest` (또는 report·daily) 를 돌리면 `stocklab/data/report/strategies_summary.json` 이 생기고, 다음 디지스트부터 보여요.');
+  else {
+    const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x * 100) / 100}%`);
+    L.push(`- 시험 ${bt.madeAt} · 분봉 있는 날 ${bt.minuteDays ?? '-'}일 · +${bt.tp}% / -${bt.sl}% / 15:10 · 비용 ${bt.cost}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스`);
+    L.push('', '| 직원 | 시험한 날 | 거래 | 승률 | 비용 뺀 평균 | 앞 절반 | 뒤 절반 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const r of bt.rows) L.push(`| ${r.name} | ${r.days} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.first)} | ${p(r.second)} | **${r.verdict || '-'}** ${r.why} |`);
   }
   L.push('');
 

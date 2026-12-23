@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { analysisDue, freshRequest, msUntilKst, runAtMs } from '../agent/src/plan.js';
 import { MIN_REPLAY_DAYS, describeRules, missedReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
 import { planDaily } from '../daily.mjs';
-import { digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
+import { btData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
 import { CARD_OPEN_DAYS, RUN_AT_MIN } from '../protocol.mjs';
 
 const KST = 9 * 3600_000;
@@ -102,6 +102,19 @@ test('#10 3-1d: stocklab q2_summary.json 의 C 묶음을 디지스트에 (없으
   const md = digestMarkdown(digestData({ q2: doc, now: at('2026-12-22', '18:40') }));
   assert.match(md, /판정 \(지연 15분\): C \*\*보류\*\* — 건수 부족 \(12\/30건\)/);
   assert.match(md, /\| 15분 \| 12 \| 0.42% \| 50% \| 40 \| -0.31% \|/);
+});
+
+test('과거 시험 요약(strategies_summary.json)을 디지스트에 (없으면 돌리는 방법 안내)', () => {
+  const none = digestMarkdown(digestData({ now: at('2026-12-24', '05:50') }));
+  assert.match(none, /python3 -m stocklab backtest/);
+  const doc = { made_at: '2026-12-24 16:20', minute_days: 180, tp: 4, sl: 2.5, cost: 0.43, strategies: {
+    follow_a: { name: '수혜주 A (대장 +5%)', days: 140, n: 212, win_pct: 41.5, net_mean: 0.18, first_half: 0.1, second_half: 0.26, max_dd: -9.1, verdict: { verdict: '통과', why: '평균 +0.18%' } },
+    leader_follow: { name: '대장 추종', days: 160, n: 40, win_pct: 30, net_mean: -0.5, first_half: -0.2, second_half: -0.8, verdict: { verdict: '보류', why: '거래 40번 (100번 필요)' } },
+  } };
+  assert.equal(btData(doc).rows.length, 2);
+  assert.equal(btData({ x: 1 }), null);
+  const md = digestMarkdown(digestData({ bt: doc, now: at('2026-12-24', '18:40') }));
+  assert.match(md, /\| 수혜주 A \(대장 \+5%\) \| 140 \| 212 \| 42% \| \+0.18% \| \+0.1% \| \+0.26% \| \*\*통과\*\* 평균 \+0.18% \|/);
 });
 
 test('디지스트: 주소를 열 때마다 저장된 문서 1개만 읽는다 (DB 읽기 1번씩)', async () => {

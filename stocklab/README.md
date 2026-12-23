@@ -128,3 +128,15 @@ CSV 는 엑셀·LibreOffice 로 바로 열려요 (한글 깨짐 방지 처리됨
 - 지금 테마 목록을 과거에 그대로 쓰기 때문에, 그때는 테마가 아니던 종목이 섞일 수 있어요.
 - 분봉 시각은 증권사가 주는 체결 시각 그대로예요 (`YYYYMMDDHHMM`).
 - 테스트: `python3 -m unittest discover -s stocklab/tests -t .`
+
+## 직원 규칙 과거 시험 (2026-12-24, `strategies.py` · `backtest.py`)
+
+```bash
+python3 -m stocklab backtest          # 시험만 (report·daily 끝에도 자동으로 돌아요)
+python3 -m stocklab minutes --all-members   # 수혜주 분봉까지 받기 → 수혜주 규칙 시험 건수가 늘어요 (오래 걸림)
+```
+
+- 주식 모의 직원과 같은 사는 조건·팔기(+4% / -2.5% / 15:10, 비용 0.43%)를 저장된 분봉에 적용: 대장 추종, 수혜주 A·B·C(거래량 3배)·D(2일 보유), 참고용 테마 추격.
+- 미래를 미리 보지 않게: 대장 = **전 거래일** 거래대금 1위, 5분마다 그 시각 전에 끝난 분봉으로 판단, 산 값 = 다음 분봉 시가.
+- 결과: `data/report/strategies.md` · `strategies_trades.csv` · `strategies_summary.json` (노트북 mpc-improve 가 읽어 디지스트 "0-2" 에 넣음).
+- 판정: 거래 100번 이상 + 비용 뺀 평균·앞 절반·뒤 절반 모두 플러스 (지시서 3-4). 수급·뉴스 속보·AI 분석 조건은 과거 자료가 없어 빠짐.

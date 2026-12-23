@@ -85,10 +85,19 @@ function readQ2Summary() {
   }
 }
 
+function readJsonFile(path, what) {
+  try {
+    return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null;
+  } catch (e) {
+    log(`${what} 읽기 실패:`, e.message);
+    return null;
+  }
+}
+
 async function writeDigest({ run, cards, why }) {
   const st = await loadStatuses();
   const now = Date.now();
-  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), now });
+  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), bt: readJsonFile(config.strategiesSummary, '과거 시험 요약'), now });
   const secrets = secretValues();
   const markdown = scrubSecrets(digestMarkdown(data), secrets);
   await saveDigest({ at: now, why, markdown, data: JSON.parse(scrubSecrets(JSON.stringify(data), secrets)) });
