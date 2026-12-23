@@ -1,7 +1,7 @@
 // 국내 주식 판단·모의 체결 (순수 함수, 외부 의존 없음). 노트북 프로그램이 5분마다 부른다.
 // 숫자는 여기서 계산한다. 시장조사(시장 현황판·AI 분석)는 종목 고르기·거르기에만 쓴다.
 
-import { ORB_MAX_SIGNAL_AGE_MIN, PAPER_SLIPPAGE, ceilTick, floorTick, kst, minutesOf, setupOf, tradeCosts } from './protocol.mjs';
+import { ORB_MAX_SIGNAL_AGE_MIN, PAPER_SLIPPAGE, flowBlockReason, ceilTick, floorTick, kst, minutesOf, setupOf, tradeCosts } from './protocol.mjs';
 import { exitPlan, planExitReason } from './exits.mjs';
 import { riskBlockReason } from './risk.mjs';
 import { hhmm } from './setups.mjs';
@@ -65,6 +65,15 @@ export function resolveUniverse(rules, { stock, brief, news }, nowMs) {
   if (rules.universe.source === 'news_flash') {
     for (const s of freshNews(news, nowMs, { maxAgeMin: rules.filters.newsMaxAgeMin, minStrength: rules.filters.newsMinStrength })) if (!flash.has(s.symbol)) flash.set(s.symbol, s);
     list = [...flash.keys()];
+  } else if (rules.universe.source === 'theme_followers' || rules.universe.source === 'theme_leaders') {
+    // AI 분석 오늘의 테마 → 수혜주(대장 정보를 붙여서) 또는 대장주. 같은 종목이 여러 테마에 있으면 처음 것.
+    for (const t of today?.stock?.themes || []) {
+      if (!t?.leader?.symbol) continue;
+      const pick = rules.universe.source === 'theme_leaders' ? [t.leader] : t.followers || [];
+      for (const x of pick) if (x?.symbol && x.symbol !== t.leader.symbol && !flash.has(x.symbol)) flash.set(x.symbol, { theme: t.name, name: x.name, leader: { symbol: t.leader.symbol, name: t.leader.name } });
+      if (rules.universe.source === 'theme_leaders' && !flash.has(t.leader.symbol)) flash.set(t.leader.symbol, { theme: t.name, name: t.leader.name, leader: null });
+    }
+    list = [...flash.keys()];
   } else if (rules.universe.source === 'market_candidates') list = (stock?.candidates || []).map((c) => c.symbol);
   else if (rules.universe.source === 'market_watch') list = [...watch.keys()];
   else list = rules.universe.symbols || [];
@@ -78,7 +87,8 @@ export function resolveUniverse(rules, { stock, brief, news }, nowMs) {
       inWatch: watch.has(symbol),
       inAvoid: avoid.has(symbol),
       candRank: candRank.get(symbol) || null, // 현황판 후보 순위 (뉴스는 위에서부터 moverNews 개만 찾아본다)
-      ...(flash.has(symbol) ? { news: { title: flash.get(symbol).title, pubAt: flash.get(symbol).pubAt, strength: flash.get(symbol).strength, tags: flash.get(symbol).tags || [], link: flash.get(symbol).link || null } } : {}),
+      ...(flash.get(symbol)?.theme ? { theme: flash.get(symbol).theme, ...(flash.get(symbol).leader ? { leader: flash.get(symbol).leader } : {}) } : {}),
+      ...(flash.get(symbol)?.pubAt ? { news: { title: flash.get(symbol).title, pubAt: flash.get(symbol).pubAt, strength: flash.get(symbol).strength, tags: flash.get(symbol).tags || [], link: flash.get(symbol).link || null } } : {}),
     };
   });
 }
@@ -155,6 +165,14 @@ export function decideExits({ rules, positions, quotes, nowMs }) {
 export function setupGate(rules, sig, nowMs) {
   const so = setupOf(rules);
   if (so.setup === 'none') return { ok: true, reason: '', setup: null };
+  if (so.setup === 'vol') {
+    if (!sig) return { ok: false, why: '분봉 자료 없음 (거래량 급증 판단 불가)' };
+    if (sig.status !== 'triggered') return { ok: false, why: `거래량: ${sig.reason || sig.status}` };
+    const vt = sig.trigger;
+    const vage = kst(nowMs).minutes - vt.endMin;
+    if (vage > ORB_MAX_SIGNAL_AGE_MIN) return { ok: false, why: `거래량 급증 봉(${hhmm(vt.barStartMin)})이 ${vage}분 지남` };
+    return { ok: true, reason: `거래량 급증 (${hhmm(vt.barStartMin)} 봉 ${vt.volumeX}배), `, setup: { kind: so.key, barStartMin: vt.barStartMin, ageMin: vage, volumeX: vt.volumeX } };
+  }
   if (!sig) return { ok: false, why: '분봉 자료 없음 (시가 범위 돌파 판단 불가)' };
   if (sig.status !== 'triggered') return { ok: false, why: sig.status === 'waiting' ? sig.reason || '시가 범위 고가 아직 안 넘음' : `시가 범위: ${sig.reason || sig.status}` };
   const t = sig.trigger;
@@ -183,7 +201,7 @@ export function riskGate(rules, risk, symbol) {
 export const pendingStatusSymbols = (decision) => (decision?.skipped || []).filter((s) => s.needStatus).map((s) => s.symbol);
 
 // signals: Map(setupKey → Map(symbol → 신호)) — entry.setup 이 있는 직원만 쓴다 (없으면 그 직원은 '분봉 자료 없음'으로 안 삼)
-export function decideTick({ rules, ledger, positions, quotes, market, nowMs, signals = null, risk = null }) {
+export function decideTick({ rules, ledger, positions, quotes, market, nowMs, signals = null, risk = null, flows = null }) {
   const ex = decideExits({ rules, positions, quotes, nowMs });
   const out = { sells: ex.sells, buys: [], skipped: [], notes: ex.notes };
   const now = kst(nowMs);
@@ -222,7 +240,7 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
       return out;
     }
   }
-  if (rules.universe.source === 'market_watch' && !briefForToday(market.brief, nowMs)) {
+  if (['market_watch', 'theme_followers', 'theme_leaders'].includes(rules.universe.source) && !briefForToday(market.brief, nowMs)) {
     out.notes.push('오늘 AI 분석이 아직 없어서 새로 사지 않음');
     return out;
   }
@@ -272,6 +290,29 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
       skip(`등락률 ${chg}% (범위 ${f.minChangePct}~${f.maxChangePct}% 밖)`);
       continue;
     }
+    let lead = null;
+    if (u.leader) {
+      const lq = quotes.get(u.leader.symbol);
+      const lb = lq?.base;
+      if (!lq?.price || !lb) {
+        skip(`대장 ${u.leader.name} 현재가·전일 종가 모름`);
+        continue;
+      }
+      const lchg = round2((lq.price / lb - 1) * 100);
+      if (lchg < f.leaderMinPct) {
+        skip(`대장 ${u.leader.name} ${lchg}% < +${f.leaderMinPct}% (테마에 돈이 아직 안 들어옴)`);
+        continue;
+      }
+      lead = { symbol: u.leader.symbol, name: u.leader.name, changePct: lchg };
+    }
+    // 수급 (flows = Map(종목 → 오늘 잠정 외국인·기관 순매수), null 이면 안 봄 — 예전 하루 기록 다시 돌려 보기 등)
+    if (f.requireNetBuy && flows) {
+      const fw = flowBlockReason(f.requireNetBuy, flows.get(u.symbol));
+      if (fw) {
+        skip(fw);
+        continue;
+      }
+    }
     const sig = signals?.get(setupOf(rules).key)?.get(u.symbol);
     const gate = setupGate(rules, sig, nowMs);
     if (!gate.ok) {
@@ -295,8 +336,9 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
       skip('모의 현금 부족');
       continue;
     }
+    const themeWhy = u.theme ? `테마 ${u.theme}${lead ? ` (대장 ${lead.name} ${lead.changePct}%)` : ' 대장'}, ` : '';
     const newsWhy = u.news ? `호재 보도 ${Math.max(0, Math.round((nowMs - u.news.pubAt) / 60000))}분 뒤 (${u.news.tags.join('·') || '호재'}): ${u.news.title.slice(0, 40)}, ` : '';
-    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, setup: gate.setup, ...(u.news ? { news: { ...u.news, delayMin: Math.round((nowMs - u.news.pubAt) / 60000) } } : {}), ...(xp.plan ? { plan: xp.plan } : {}), reason: `${gate.reason}${newsWhy}${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
+    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, setup: gate.setup, ...(u.news ? { news: { ...u.news, delayMin: Math.round((nowMs - u.news.pubAt) / 60000) } } : {}), ...(u.theme ? { theme: { name: u.theme, leader: lead } } : {}), ...(f.requireNetBuy && flows?.get(u.symbol) ? { flow: { foreignNet: flows.get(u.symbol).foreignNet, instNet: flows.get(u.symbol).instNet } } : {}), ...(xp.plan ? { plan: xp.plan } : {}), reason: `${gate.reason}${themeWhy}${newsWhy}${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
     cash -= fill * qty + tradeCosts('buy', fill, qty).fee;
     slots -= 1;
     left -= 1;
@@ -306,7 +348,7 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
 
 // 산 그때의 판단 재료 (체결 context 에 붙인다 → 개선 루프 improve/ 가 손실 원인을 나눌 때 쓴다)
 export function entryContext(ctx, buy, source) {
-  return { ...ctx, why: buy.reason, changePct: buy.changePct ?? null, inWatch: Boolean(buy.inWatch), candRank: buy.candRank ?? null, source: source || null, ...(buy.setup ? { setup: buy.setup } : {}), ...(buy.news ? { news: buy.news } : {}), ...(buy.plan ? { plan: buy.plan } : {}) };
+  return { ...ctx, why: buy.reason, changePct: buy.changePct ?? null, inWatch: Boolean(buy.inWatch), candRank: buy.candRank ?? null, source: source || null, ...(buy.setup ? { setup: buy.setup } : {}), ...(buy.news ? { news: buy.news } : {}), ...(buy.theme ? { theme: buy.theme } : {}), ...(buy.flow ? { flow: buy.flow } : {}), ...(buy.plan ? { plan: buy.plan } : {}) };
 }
 
 // 하루 동안 '못 산 이유'·'안 산 이유' 횟수 (장부에 붙인다. 쓰기가 늘지 않는다 — 장부는 어차피 판단마다 저장)

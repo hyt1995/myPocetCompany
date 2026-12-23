@@ -8,7 +8,7 @@ import { dirname } from 'node:path';
 const BASE = 'https://openapi.tossinvest.com';
 const UA = 'mpc-stock/1.0 (personal trading program)';
 // STOCK = 종목 정보·유의사항 (위험 점검)
-const TPS = { MARKET_DATA_CHART: 16, AUTH: 4, STOCK: 4, MARKET_INFO: 2, MARKET_DATA: 12, ACCOUNT: 0.8, ASSET: 4, ORDER: 2, ORDER_HISTORY: 4, ORDER_INFO: 2 };
+const TPS = { MARKET_DATA_CHART: 16, AUTH: 4, STOCK: 4, MARKET_INFO: 2, MARKET_DATA: 12, ACCOUNT: 0.8, ASSET: 4, ORDER: 2, ORDER_HISTORY: 4, ORDER_INFO: 2, STOCK_TRADING_TREND: 2 };
 const MAX_RETRY = 4;
 const TOKEN_MARGIN_S = 300;
 
@@ -219,6 +219,15 @@ export function createToss({ clientId, clientSecret, tokenPath, fetchImpl = fetc
         for (const s of Array.isArray(rows) ? rows : []) if (s?.symbol) out.set(String(s.symbol), s);
       }
       return out;
+    },
+    // 종목별 투자자 매매동향 (2026-12-24): 오늘 잠정치의 외국인·기관 순매수 수량. 장중엔 이 둘만 채워진다(개인·세부는 null).
+    // { date, updatedAt, foreignNet, instNet } | null (오늘 기록이 없으면 null)
+    async investorToday(symbol, todayDate) {
+      const res = (await request('GET', `/api/v1/stocks/${encodeURIComponent(symbol)}/investor-trading`, { params: { count: 1 }, group: 'STOCK_TRADING_TREND' })) || {};
+      const r = (res.records || [])[0];
+      if (!r || String(r.date || '').slice(0, 10) !== todayDate) return null;
+      const n = (x) => (x == null || x === '' ? null : Number(x));
+      return { date: todayDate, updatedAt: r.updatedAt || null, foreignNet: n(r.foreigner?.netBuyVolume), instNet: n(r.institution?.netBuyVolume) };
     },
     // 매수 유의사항 [{ warningType, startDate, endDate, exchange }] (투자경고·단기과열·VI 발동 중 등)
     async warnings(symbol) {

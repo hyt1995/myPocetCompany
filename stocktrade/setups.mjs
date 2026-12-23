@@ -114,3 +114,23 @@ export function orbSignal({ bars, nowMs, openMin = 9 * 60, orMinutes = 15, minVo
 }
 
 export { hhmm };
+
+// 거래량 급증 (2026-12-24, 사장님 지시 "거래량 등 고려해서 매매"): 가장 최근에 끝난 5분봉 거래량이 그날 그 앞 완성 봉 평균의 surgeX 배 이상이고
+// 오른 봉(종가 ≥ 시가)이면 신호. 앞 봉이 2개 이상 있어야 판단 (장 시작 직후 거래량은 원래 많다). 엔진이 신호 나이(ORB_MAX_SIGNAL_AGE_MIN)를 본다.
+// 반환: { status: 'pre-open'|'forming'|'no-data'|'waiting'|'triggered', trigger: { barStartMin, endMin, price, volumeX } | null, reason }
+export function volSignal({ bars, nowMs, openMin = 9 * 60, surgeX = 3 }) {
+  const nowMin = kst(nowMs).minutes;
+  if (nowMin < openMin) return { status: 'pre-open', trigger: null, reason: `개장(${hhmm(openMin)}) 전` };
+  const done = fiveMinuteSlots(bars, { nowMs, openMin }).filter((b) => b.complete);
+  if (!done.length) return { status: 'no-data', trigger: null, reason: '오늘 완성된 5분봉 없음' };
+  if (done.length < 3) return { status: 'forming', trigger: null, reason: `5분봉 ${done.length}개 — 3개부터 판단` };
+  const last = done[done.length - 1];
+  const prev = done.slice(0, -1);
+  const avg = prev.reduce((s, b) => s + b.v, 0) / prev.length;
+  const vx = avg > 0 ? last.v / avg : null;
+  if (vx == null) return { status: 'no-data', trigger: null, reason: '앞 봉 거래량 0' };
+  if (vx >= surgeX && last.c >= last.o) {
+    return { status: 'triggered', trigger: { barStartMin: last.startMin, endMin: last.endMin, price: last.c, volumeX: round2(vx) }, reason: `${hhmm(last.startMin)} 봉 거래량이 앞 평균의 ${round2(vx)}배 (오른 봉)` };
+  }
+  return { status: 'waiting', trigger: null, reason: last.c < last.o ? `${hhmm(last.startMin)} 봉 거래량 ${round2(vx)}배지만 내린 봉` : `거래량 ${round2(vx)}배 < ${surgeX}배` };
+}

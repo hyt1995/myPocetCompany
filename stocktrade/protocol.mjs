@@ -75,6 +75,8 @@ export const RULES_VERSION = 1;
 export const SOURCES = {
   market_candidates: '시장 현황판 후보 (상승률 상위 ∩ 거래대금 상위, 점수 순)',
   market_watch: 'AI 분석의 "지켜볼 종목" (오늘 분석만)',
+  theme_followers: 'AI 분석 오늘의 테마의 수혜주 (그 테마 대장주가 기준 이상 오른 것을 확인한 뒤, 아직 덜 오른 수혜주)',
+  theme_leaders: 'AI 분석 오늘의 테마의 대장주 자체',
   news_flash: '뉴스 속보 호재 종목 (수집기가 몇 분마다 속보형 검색어를 최신순으로 읽고 제목에서 종목·호재를 찾은 것, 최근 보도 먼저)',
   fixed: '정해 둔 종목',
 };
@@ -82,6 +84,7 @@ export const SOURCES = {
 export const SETUPS = {
   none: '조건이 맞으면 바로 (5분 판단 때 현재가)',
   orb: '시가 범위 돌파 (토스 1분봉 → 5분봉, 개장 뒤 N분 고가를 처음 종가로 넘은 봉)',
+  vol: '거래량 급증 (토스 1분봉 → 5분봉, 가장 최근 완성 봉 거래량이 그날 앞 봉 평균의 entry.surgeX 배 이상인 오른 봉)',
 };
 export const ORB_MAX_SIGNAL_AGE_MIN = 10; // 돌파 신호가 이보다 오래됐으면 늦은 진입이라 안 삼 (5분 판단 2번 안)
 export const ORB_DEFAULT_MINUTES = 15;
@@ -91,6 +94,24 @@ export const STOP_RULES = {
   or_mid: '시가 범위 중간값',
   or_low: '시가 범위 저가',
 };
+
+// 외국인·기관 수급 조건 (filters.requireNetBuy, 2026-12-24). 토스 종목별 투자자 매매동향의 오늘 잠정치(장중엔 외국인·기관 합계만 나옴).
+export const NET_BUY = {
+  foreign: '외국인 순매수',
+  institution: '기관 순매수',
+  either: '외국인 또는 기관 순매수',
+  both: '외국인과 기관 둘 다 순매수',
+};
+export const FLOW_TTL_MS = 5 * 60_000;
+export function flowBlockReason(rule, flow) {
+  if (!rule) return null;
+  if (!flow) return '오늘 수급(외국인·기관) 자료 없음';
+  const f = flow.foreignNet;
+  const i = flow.instNet;
+  const fmt = (x) => (x == null ? '모름' : `${x > 0 ? '+' : ''}${Number(x).toLocaleString('ko-KR')}주`);
+  const ok = { foreign: f > 0, institution: i > 0, either: f > 0 || i > 0, both: f > 0 && i > 0 }[rule];
+  return ok ? null : `수급: ${NET_BUY[rule]} 아님 (외국인 ${fmt(f)}, 기관 ${fmt(i)})`;
+}
 
 const int = (min, max) => ({ type: 'int', min, max });
 const num = (min, max) => ({ type: 'number', min, max });
@@ -114,6 +135,8 @@ export const RULE_FIELDS = {
     maxDataAgeMin: { ...int(15, 240), desc: '시장 현황판 자료가 이보다 오래되면 새로 사지 않음 (분)' },
     // 아래 둘은 universe.source 가 news_flash 일 때만
     newsMaxAgeMin: { ...int(3, 120), optional: true, desc: 'news_flash: 호재 첫 보도 뒤 이 분 안에만 산다 (늦으면 남들이 이미 삼)' },
+    requireNetBuy: { type: 'enum', values: Object.keys(NET_BUY), optional: true, desc: '오늘(잠정) 순매수여야 사는 투자자 (토스 종목별 투자자 매매동향)' },
+    leaderMinPct: { ...num(0, 30), optional: true, desc: 'theme_followers: 그 테마 대장주가 전일 대비 이만큼(%) 이상 올라 있어야 수혜주를 산다' },
     newsMinStrength: { ...int(1, 3), optional: true, desc: 'news_flash: 호재 강도 최소 (1 특징주·급등 / 2 수주·계약·승인 / 3 상한가·최대 실적·품목허가)' },
   },
   entry: {
@@ -124,6 +147,7 @@ export const RULE_FIELDS = {
     setup: { type: 'enum', values: Object.keys(SETUPS), optional: true, desc: '사는 순간 (none = 조건 맞으면 바로, orb = 시가 범위 돌파)' },
     orMinutes: { ...int(5, 60), optional: true, desc: 'orb 시가 범위 길이 (분, 5의 배수, 기본 15)' },
     minVolumeX: { ...num(0, 10), optional: true, desc: 'orb 신호 봉 거래량 ≥ 범위 봉 평균 × 이 값 (0 = 안 봄)' },
+    surgeX: { ...num(1.5, 20), optional: true, desc: 'vol: 최근 완성 5분봉 거래량 ≥ 그날 앞 봉 평균 × 이 값' },
   },
   sizing: {
     perTradeKrw: { ...int(100_000, 50_000_000), desc: '한 번에 사는 금액 (원)' },
@@ -148,6 +172,7 @@ export const minutesOf = (hhmm) => {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 };
 
+const e0 = (r) => r.entry || {};
 export function validateRules(rules) {
   const problems = [];
   if (!rules || typeof rules !== 'object') return { ok: false, problems: ['규칙표가 비어 있어요.'], rules: null };
@@ -203,6 +228,11 @@ export function validateRules(rules) {
     if (out.universe.source !== 'fixed' && out.universe.symbols?.length) problems.push('universe.symbols 는 fixed 일 때만 써요.');
     const nf = out.universe.source === 'news_flash';
     if (nf && (out.filters.newsMaxAgeMin === undefined || out.filters.newsMinStrength === undefined)) problems.push('news_flash 는 filters.newsMaxAgeMin·newsMinStrength 가 있어야 해요.');
+    const th = out.universe.source === 'theme_followers';
+    if (th && out.filters.leaderMinPct === undefined) problems.push('theme_followers 는 filters.leaderMinPct 가 있어야 해요.');
+    if (!th && out.filters.leaderMinPct !== undefined) problems.push('filters.leaderMinPct 는 universe.source 가 theme_followers 일 때만 써요.');
+    if (e0(out).setup === 'vol' && out.entry.surgeX === undefined) problems.push('entry.setup vol 은 entry.surgeX 가 있어야 해요.');
+    if (e0(out).setup !== 'vol' && out.entry.surgeX !== undefined) problems.push('entry.surgeX 는 entry.setup 이 vol 일 때만 써요.');
     if (!nf && (out.filters.newsMaxAgeMin !== undefined || out.filters.newsMinStrength !== undefined)) problems.push('filters.newsMaxAgeMin·newsMinStrength 는 universe.source 가 news_flash 일 때만 써요.');
     const e = out.entry;
     if (e.setup === 'orb') {
@@ -218,6 +248,7 @@ export function validateRules(rules) {
 // 규칙표의 사는 순간 → { setup, orMinutes, minVolumeX, key } (key 는 같은 신호를 직원끼리 나눠 쓰고 하루 기록에 남길 때 이름)
 export function setupOf(rules) {
   const e = rules?.entry || {};
+  if (e.setup === 'vol') return { setup: 'vol', surgeX: e.surgeX, key: `vol${e.surgeX}` };
   if (e.setup !== 'orb') return { setup: 'none', key: null };
   const orMinutes = e.orMinutes ?? ORB_DEFAULT_MINUTES;
   const minVolumeX = e.minVolumeX || 0;
@@ -245,6 +276,8 @@ export function describeRules(r) {
   if (f.excludeWarnings) cond.push('유의사항(투자주의·경고·위험·단기과열 등) 종목 제외');
   if (f.excludeAiAvoid) cond.push('AI "피할 종목" 제외');
   if (f.requireAiWatch) cond.push('AI "지켜볼 종목"에 있는 것만');
+  if (f.requireNetBuy) cond.push(`오늘(잠정) ${NET_BUY[f.requireNetBuy]}일 때만 (토스 종목별 투자자 매매동향, 5분 기억)`);
+  if (u.source === 'theme_followers') cond.push(`그 테마 대장주가 전일 대비 ${pct(f.leaderMinPct)} 이상일 때 (수혜주 자신의 등락률은 위 범위)`);
   if (u.source === 'news_flash') cond.push(`호재 첫 보도 후 ${f.newsMaxAgeMin}분 안, 호재 강도 ${f.newsMinStrength} 이상, 그날 같은 종목 악재 기사 없음`);
   cond.push(`시장 현황판 자료가 ${f.maxDataAgeMin}분 안의 것일 때만`);
   lines.push(`살 조건: ${cond.join(', ')}.`);
@@ -255,6 +288,8 @@ export function describeRules(r) {
       `사는 순간: 시가 범위 돌파 — 개장 뒤 ${so.orMinutes}분의 고가를 5분봉 종가가 처음 넘은 봉(하루 1번)${so.minVolumeX ? `, 그 봉 거래량이 범위 봉 평균의 ${so.minVolumeX}배 이상` : ''}. ` +
         `토스 1분봉으로 판단하고, 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래됐으면 늦은 진입이라 사지 않아요. 위 살 조건도 다 맞아야 해요.`,
     );
+  if (so.setup === 'vol')
+    lines.push(`사는 순간: 거래량 급증 — 가장 최근 완성된 5분봉 거래량이 그날 앞 봉 평균의 ${so.surgeX}배 이상이고 오른 봉일 때 (5분봉 3개부터, 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래되면 안 삼). 위 살 조건도 다 맞아야 해요.`);
   lines.push(`금액: 한 번에 ${won(r.sizing.perTradeKrw)}어치 (주 단위로 내림), 동시에 최대 ${r.sizing.maxPositions}종목.`);
   const po = exitPlanOf(r);
   const ex = po
@@ -279,11 +314,14 @@ export function describeRules(r) {
 
 export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-stock)이 할 수 있는 일:
 - 장 운영일(토스 장 운영 정보)의 09:05~15:15 사이 5분마다 직원(전략)별로 판단. 시세는 토스증권 현재가.
-- 종목 고르기: 시장 현황판 후보 / AI 분석 지켜볼 종목 / 정해 둔 종목 / 뉴스 속보 호재 종목(news_flash: 수집기가 장중 몇 분마다 '특징주·수주·공급계약·품목허가…' 를
+- 종목 고르기: 시장 현황판 후보 / AI 분석 지켜볼 종목 / 정해 둔 종목 / AI 분석 오늘의 테마 수혜주(theme_followers: 대장주가 filters.leaderMinPct 이상 오른 뒤 덜 오른 수혜주) /
+  AI 분석 오늘의 테마 대장주(theme_leaders) / 뉴스 속보 호재 종목(news_flash: 수집기가 장중 몇 분마다 '특징주·수주·공급계약·품목허가…' 를
   최신순으로 검색해 제목에서 상장 종목·호재/악재·강도를 규칙으로 찾음, AI 안 씀. 첫 보도 후 filters.newsMaxAgeMin 분 안·강도 filters.newsMinStrength 이상·그날 악재 기사 없는 것만.
   새 신호가 오면 5분을 기다리지 않고 그 직원만 바로 판단). 거르기: 주식 분위기 점수, 전일 대비 등락률 범위, 유의사항, AI 피할 종목.
 - 사는 순간(선택, entry.setup): none = 조건이 맞으면 바로 / orb = 시가 범위 돌파 — 토스 1분봉을 5분봉으로 묶어 개장 뒤 N분(entry.orMinutes, 기본 15) 고가를
   처음 종가로 넘은 완성 봉(하루 1번, 거래량 배수 entry.minVolumeX 선택). 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래됐으면 안 삼. (day-trader-skill-kr 진입 타이머)
+  / vol = 거래량 급증 — 최근 완성 5분봉 거래량이 그날 앞 봉 평균의 entry.surgeX 배 이상인 오른 봉 (5분봉 3개부터).
+- 수급 거르기(선택, filters.requireNetBuy): 토스 종목별 투자자 매매동향의 오늘 잠정 순매수 수량으로 외국인 / 기관 / 둘 중 하나 / 둘 다 순매수일 때만 산다.
 - 팔기: 목표 이익 %, 손절 %, 최고가 대비 하락 %(트레일링), 정한 시각 정리(단타) 또는 최대 보유일. 보유 종목은 5분 판단 사이에도 1분마다 확인.
 - 청산 계획(선택, day-trader-skill-kr trader-kr-exit): exit.stopRule(pct / or_mid 시가 범위 중간값 / or_low 시가 범위 저가)·exit.targetR(위험의 몇 배에서 목표)·
   exit.minRewardRisk(수수료·매도세 뺀 손익비 최소값) 중 하나라도 있으면 사기 전에 손절가·목표가를 호가 단위로 정하고 산 뒤에는 안 바꾼다.
@@ -294,7 +332,7 @@ export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-sto
 - 모의매매: 직원별 모의 장부(현금·보유·손익), 수수료·매도세 반영, 주 단위, 호가 단위.
 - 실제 주문: 사장님이 화면에서 누른 서명된 명령만 (시장가·지정가, 매수·매도, 취소). 노트북 .env 의 TOSS_LIVE_ENABLED=true 일 때만,
   한 번 주문 금액 한도 TOSS_LIVE_MAX_ORDER_KRW 안에서만. 직원(전략)은 실제 주문을 내지 않는다.
-못 하는 일: 기사 본문·AI 로 호재 판단(news_flash 는 제목 규칙만), 같은 테마 수혜주 찾기(아직), 장중 종목별 외국인·기관 수급 보고 사기, 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
+못 하는 일: 기사 본문·AI 로 호재 판단(news_flash 는 제목 규칙만), 테마·대장·수혜 목록은 AI 분석(하루 2~3번)에 있는 것만(장중 새 테마는 다음 분석 때), 개인·기관 세부(연기금 등) 수급(장중엔 안 나옴), 순매수 금액(수량만 나옴), 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
   ETF·우선주 거르기·상한가·호가창 밀림·DART 공시 점검(아직), 보유 종목 팔 때 VI 확인, 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
 
 // ---------------------------------------------------------------- 기본 직원 (처음 열 때 만든다)
@@ -389,6 +427,27 @@ PRESETS.push(
   },
 );
 
+// 테마 대장 → 수혜주 직원 (지시서 #10 3-4, 사장님 가설 "대장이 오른 걸 확인한 뒤 같은 테마 덜 오른 수혜주") + 거래량 급증 (2026-12-24).
+// 테마·대장·수혜 목록은 AI 분석(오늘의 테마). 분위기 안 봄, 하루 3번, 손절 -2.5%, 목표 +4% — 판정(거래 20번 또는 2주) 전에 안 바꾼다.
+const THEME_RULES = ({ source = 'theme_followers', leaderMinPct = 5, min = -2, max = 3, hold = 0, surgeX = null, windowStart = '09:15', windowEnd = '14:00', maxN = 6 } = {}) => ({
+  universe: { source, max: maxN },
+  filters: { stockMoodMin: null, minChangePct: min, maxChangePct: max, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90, ...(source === 'theme_followers' ? { leaderMinPct } : {}) },
+  entry: { windowStart, windowEnd, maxNewPerDay: 3, ...(surgeX ? { setup: 'vol', surgeX } : {}) },
+  sizing: { perTradeKrw: 1_000_000, maxPositions: 3 },
+  exit: { takeProfitPct: 4, stopLossPct: 2.5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: hold },
+});
+PRESETS.push(
+  { id: 'stk-follow-a', name: '수혜주 A (대장 +5%)', startActive: false, desc: '오늘의 테마 대장주가 +5% 넘게 오른 걸 확인한 뒤, 같은 테마 수혜주 중 아직 +3% 안 오른 것을 사서 그날 정리해요.', rules: THEME_RULES({ leaderMinPct: 5 }) },
+  { id: 'stk-follow-b', name: '수혜주 B (대장 +10%)', startActive: false, desc: '수혜주 A 와 같고, 대장주가 +10% 넘게 올랐을 때만 (테마가 더 확실할 때).', rules: THEME_RULES({ leaderMinPct: 10 }) },
+  { id: 'stk-follow-c', name: '수혜주 C (+거래량 급증)', startActive: false, desc: '대장 +5% 이상, 수혜주 0~+2% 이고 그 수혜주 5분봉 거래량이 앞 평균의 3배 넘게 터질 때 (돈이 막 들어오는 순간).', rules: THEME_RULES({ leaderMinPct: 5, min: 0, max: 2, surgeX: 3 }) },
+  { id: 'stk-follow-d', name: '수혜주 D (2일 보유)', startActive: false, desc: '수혜주 A 와 같이 사고, 그날 팔지 않고 2거래일째 15:10 까지 들고 가요 (수혜주가 늦게 따라오는지).', rules: THEME_RULES({ leaderMinPct: 5, hold: 2 }) },
+  { id: 'stk-leader-follow', name: '대장 추종', startActive: false, desc: '오늘의 테마 대장주 자체가 +5~8% 구간일 때 사서 그날 정리해요 (대장에 올라타기 vs 수혜주 비교용).', rules: THEME_RULES({ source: 'theme_leaders', min: 5, max: 8, windowEnd: '13:30' }) },
+  { id: 'stk-follow-a-flow', name: '수혜주 A + 외국인·기관 순매수', startActive: false, desc: '수혜주 A 와 같고, 그 수혜주를 오늘 외국인이나 기관이 순매수하고 있을 때만 (큰손이 같이 사는지).', rules: { ...THEME_RULES({ leaderMinPct: 5 }), filters: { ...THEME_RULES({ leaderMinPct: 5 }).filters, requireNetBuy: 'either' } } },
+  { id: 'stk-news-flow', name: '뉴스 속보 + 외국인·기관 순매수', startActive: false, desc: '"뉴스 속보 단타" 와 같은 호재 종목을, 오늘 외국인이나 기관이 순매수하고 있을 때만 사요.', rules: { ...NEWS_FLASH_RULES(1), filters: { ...NEWS_FLASH_RULES(1).filters, requireNetBuy: 'either' } } },
+  { id: 'stk-news-volume', name: '뉴스 속보 + 거래량 확인', startActive: false, desc: '"뉴스 속보 단타" 와 같은 호재 종목을, 5분봉 거래량이 앞 평균의 2배 넘게 터진 걸 확인하고 사요 (뉴스가 진짜 돈을 끌어오는지).',
+    rules: { ...NEWS_FLASH_RULES(1), entry: { windowStart: '09:15', windowEnd: '14:30', maxNewPerDay: 3, setup: 'vol', surgeX: 2 } } },
+);
+
 // ---------------------------------------------------------------- 지시로 정한 모의 직원 (수정 지시서 #10 3-1, 2026-12-22)
 // 이미 직원이 있어도, 아래 직원이 없으면 사이트가 처음 열릴 때 한 번 만든다 (켠 채, 모의만).
 //   preset: PRESETS 를 그대로 (사장님이 [+ 직원 추가]로 이미 만들었으면 presetId 로 알아보고 안 만든다)
@@ -401,6 +460,14 @@ export const ROSTER_ADDITIONS = [
   { id: 'stk-early-trend-nomood', twinOf: 'stk-early-trend', name: '강세장 초기 진입 (분위기 무시)' },
   { id: 'stk-news-flash', preset: 'stk-news-flash' }, // 2026-12-23
   { id: 'stk-news-flash-strong', preset: 'stk-news-flash-strong' },
+  { id: 'stk-follow-a', preset: 'stk-follow-a' }, // 2026-12-24 테마 대장 → 수혜주 + 거래량
+  { id: 'stk-follow-b', preset: 'stk-follow-b' },
+  { id: 'stk-follow-c', preset: 'stk-follow-c' },
+  { id: 'stk-follow-d', preset: 'stk-follow-d' },
+  { id: 'stk-leader-follow', preset: 'stk-leader-follow' },
+  { id: 'stk-news-volume', preset: 'stk-news-volume' },
+  { id: 'stk-follow-a-flow', preset: 'stk-follow-a-flow' },
+  { id: 'stk-news-flow', preset: 'stk-news-flow' },
 ];
 
 // 지금 직원 목록 → 새로 만들 직원 문서들 (순수 함수). 규칙표 검사를 통과한 것만.

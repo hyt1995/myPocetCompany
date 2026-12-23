@@ -8,8 +8,8 @@
 // 실행: npm start (계속), npm run check (토스 연결만 확인하고 끝)
 
 import { resolve } from 'node:path';
-import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
-import { orbSignal } from '../../setups.mjs';
+import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, FLOW_TTL_MS, TICK_MINUTES, checkLiveOrder, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
+import { orbSignal, volSignal } from '../../setups.mjs';
 import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, pendingStatusSymbols, resolveUniverse, tallyDay } from '../../engine.mjs';
 import { RISK_STATUS_TTL_MS, RISK_WARN_TTL_MS, riskOfStatus } from '../../risk.mjs';
 import { newDayRecord, recordTick, trackedSymbols } from '../../replay.mjs';
@@ -141,6 +141,10 @@ async function runTick(why = 'timer', onlyIds = null) {
       for (const x of u) {
         want.add(x.symbol);
         names.set(x.symbol, x.name);
+        if (x.leader) {
+          want.add(x.leader.symbol); // 수혜주 직원: 대장 등락률을 봐야 한다 (전일 종가도 같이)
+          names.set(x.leader.symbol, x.leader.name);
+        }
       }
     }
     // 하루 기록용: 후보 위 10개·AI 지켜볼 종목·오늘 이미 기록 중인 종목도 같이 묻는다 (토스 현재가 한 번에, 판단에는 영향 없음)
@@ -169,6 +173,7 @@ async function runTick(why = 'timer', onlyIds = null) {
       q.base = baseCache.map.get(sym);
     }
     const signals = await setupSignals(list, universes, nowMs);
+    const flows = await loadFlows(list, universes, t.date, nowMs);
     const ctx = marketContext(market, nowMs);
     const risk = new Map(); // 이번 판단의 위험 점검 결과 (종목 → { always, warn }) — 직원끼리 같이 쓴다
     let buys = 0;
@@ -179,13 +184,13 @@ async function runTick(why = 'timer', onlyIds = null) {
       let ledger = ledgers.get(m.id) || newLedger(m.paperCash);
       let held = positions.get(m.id) || [];
       if (!m.active && !held.length) continue;
-      let d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs, signals, risk });
+      let d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs, signals, risk, flows });
       // 다른 살 조건을 다 통과한 종목만 토스에서 종목 상태(거래정지·VI·유의사항)를 받아 한 번 더 판단 (risk.mjs)
       for (let pass = 0; pass < 2 && m.active; pass += 1) {
         const pend = pendingStatusSymbols(d);
         if (!pend.length) break;
         await loadRisk(pend, t.date, nowMs, risk);
-        d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs, signals, risk });
+        d = decideTick({ rules: m.rules, ledger, positions: held, quotes, market, nowMs, signals, risk, flows });
       }
       if (!m.active) d.buys = [];
       if (m.active) recorded.push({ id: m.id, v: m.rulesVersion || 1, rules: m.rules, universe: universes.get(m.id) || [], decision: d });
@@ -248,8 +253,8 @@ async function setupSignals(list, universes, nowMs) {
   for (const m of list) {
     if (!m.active) continue;
     const so = setupOf(m.rules);
-    if (so.setup !== 'orb') continue;
-    const ws = Math.max(openMin + so.orMinutes, minutesOf(m.rules.entry.windowStart));
+    if (so.setup !== 'orb' && so.setup !== 'vol') continue;
+    const ws = Math.max(openMin + (so.setup === 'orb' ? so.orMinutes : 15), minutesOf(m.rules.entry.windowStart));
     const we = minutesOf(m.rules.entry.windowEnd);
     if (t.minutes < ws || t.minutes > we) continue;
     if (!out.has(so.key)) out.set(so.key, new Map());
@@ -269,8 +274,37 @@ async function setupSignals(list, universes, nowMs) {
       noteError(`1분봉 ${sym}`, err);
       continue;
     }
-    for (const so of sos) out.get(so.key).set(sym, orbSignal({ bars, nowMs, openMin, orMinutes: so.orMinutes, minVolumeX: so.minVolumeX }));
+    for (const so of sos)
+      out.get(so.key).set(sym, so.setup === 'vol' ? volSignal({ bars, nowMs, openMin, surgeX: so.surgeX }) : orbSignal({ bars, nowMs, openMin, orMinutes: so.orMinutes, minVolumeX: so.minVolumeX }));
   }
+  return out;
+}
+
+// 수급 (filters.requireNetBuy 직원만): 그 직원이 살펴볼 종목의 오늘 잠정 외국인·기관 순매수를 토스에서 (종목마다 5분 기억).
+// 그런 직원이 없으면 토스를 더 부르지 않는다. 못 받은 종목은 Map 에 없음 → 엔진이 '자료 없음'으로 안 산다.
+const flowCache = new Map();
+async function loadFlows(list, universes, date, nowMs) {
+  const syms = new Set();
+  for (const m of list) {
+    if (!m.active || !m.rules.filters.requireNetBuy) continue;
+    const held = new Set((positions.get(m.id) || []).map((p) => p.symbol));
+    for (const u of universes.get(m.id) || []) if (!held.has(u.symbol)) syms.add(u.symbol);
+  }
+  const out = new Map();
+  for (const s of syms) {
+    let e = flowCache.get(s);
+    if (!e || nowMs - e.at > FLOW_TTL_MS || e.date !== date) {
+      try {
+        e = { at: nowMs, date, v: await toss.investorToday(s, date) };
+        flowCache.set(s, e);
+      } catch (err) {
+        noteError(`수급 ${s}`, err);
+        continue;
+      }
+    }
+    if (e.v) out.set(s, e.v);
+  }
+  for (const [k, e] of flowCache) if (nowMs - e.at > FLOW_TTL_MS * 6) flowCache.delete(k);
   return out;
 }
 

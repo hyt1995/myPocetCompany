@@ -40,6 +40,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   직원(전략 = 주식 규칙표, `stocktrade/protocol.mjs` 한 곳에서 검사·설명)별로 시장 현황판(`mpc_mw_latest/stock·brief`)을 보고 토스 현재가로 **모의매매**.
   실제 주문은 `/stocks` 의 사장님 버튼 → 확인창 → `COMMAND_SIGNING_SECRET` 서명 명령만. 노트북 `.env` `TOSS_LIVE_ENABLED`(기본 false)·`TOSS_LIVE_MAX_ORDER_KRW`(기본 50만 원)로 한 번 더 막는다.
   뉴스 속보 직원(`universe.source: news_flash`, 12/23): 시장 현황판 수집기가 장중 3분마다 속보형 검색어를 최신순으로 읽어 `mpc_mw_latest/news`(종목·호재/악재·첫 보도 시각, AI 안 씀)에 쓰면, 첫 보도 후 20분 안·아직 덜 오른 종목을 바로 산다 (모의).
+  테마 수혜주(`theme_followers`, 대장이 X% 오른 뒤 덜 오른 수혜주)·대장 추종(`theme_leaders`)·거래량 급증(`entry.setup: vol`)·외국인·기관 순매수(`filters.requireNetBuy`, 토스 종목별 투자자 매매동향 잠정치) — 12/24, 모의 직원 8명.
   사는 순간(선택) `entry.setup: orb` = 시가 범위 돌파 (토스 1분봉 → 5분봉, day-trader-skill-kr 진입 타이머를 옮긴 `stocktrade/setups.mjs`, 출처 `stocktrade/THIRD_PARTY_NOTICES.md`).
   직원은 실제 주문을 내지 않는다. 테스트 `npm run test:stocktrade`.
 
