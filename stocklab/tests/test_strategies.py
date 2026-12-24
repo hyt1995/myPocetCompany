@@ -80,6 +80,15 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual([t["entry_ts"] for t in r["follow_c"]["trades"]], [D2 + "0925"])
         self.assertGreaterEqual(r["follow_c"]["trades"][0]["volume_x"], 3)
 
+    def test_wide_stop_twin(self):
+        # F1 이 산 뒤 -3% 까지 빠졌다가 +5% 로 오름: 기본(-2.5%)은 손절, 넓은 손절(-5%)은 버팀
+        self.m[("F1", D2)] = mins(D2, [("0900", 50), ("0926", 48.5), ("1000", 52.5), ("1100", 54.1)])
+        r = self.run_()
+        self.assertEqual(r["follow_a"]["trades"][0]["exit_reason"], "손절")
+        w = r["follow_a_wide"]["trades"][0]
+        self.assertEqual(w["exit_reason"], "목표")
+        self.assertAlmostEqual(w["net_pct"], 8.2 - st.COST, places=2)  # 11:00 시가 54.1 이 목표 54 를 넘어서 시작
+
     def test_summary_and_verdict(self):
         tr = [{"date": "2026%04d" % i, "entry_ts": "x", "net_pct": x} for i, x in enumerate([1, -1, 2, 2])]
         s = st.summarize(tr)

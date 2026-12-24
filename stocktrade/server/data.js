@@ -53,8 +53,8 @@ async function applyRulePatches(list) {
 async function ensureMembers() {
   const list = await all(COLLECTIONS.members);
   if (list.length) {
-    const add = rosterAdditions(list);
-    const patched = await applyRulePatches(list);
+    const patched = await applyRulePatches(list); // 규칙표 변경을 먼저 받고, 쌍둥이는 바뀐 규칙표를 복사한다
+    const add = rosterAdditions(patched);
     if (!add.length) return patched;
     const db = requireDb();
     const batch = writeBatch(db);

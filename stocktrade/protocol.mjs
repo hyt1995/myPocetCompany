@@ -496,7 +496,23 @@ export const ROSTER_ADDITIONS = [
   { id: 'stk-news-volume', preset: 'stk-news-volume' },
   { id: 'stk-follow-a-flow', preset: 'stk-follow-a-flow' },
   { id: 'stk-news-flow', preset: 'stk-news-flow' },
+  // 2026-12-24 사장님 결정: '넓은 손절' 쌍둥이 — 사는 조건은 원본 지금 규칙표 그대로, 팔기만 손절 -5% / 익절 +8% (산 직후 출렁임에 팔리는지 비교)
+  { id: 'stk-control-wide', twinOfName: '대조군: 분위기 무시', mutate: 'wideExit', name: '대조군 (넓은 손절)' },
+  { id: 'stk-theme-leader-wide', twinOf: 'stk-theme-leader', mutate: 'wideExit', name: '테마 대장주 단타 (넓은 손절)' },
+  { id: 'stk-follow-a-wide', twinOf: 'stk-follow-a', mutate: 'wideExit', name: '수혜주 A (넓은 손절)' },
+  { id: 'stk-news-flash-wide', twinOf: 'stk-news-flash', mutate: 'wideExit', name: '뉴스 속보 단타 (넓은 손절)' },
 ];
+
+// 쌍둥이 규칙표 바꾸기: nomood = 분위기 조건만 뺌, wideExit = 팔기만 넓게
+export const WIDE_EXIT = { stopLossPct: 5, takeProfitPct: 8 };
+const TWIN = {
+  nomood: { apply: (r) => { r.filters.stockMoodMin = null; }, desc: '분위기 조건만 뺐어요 (분위기 조건이 돈을 지키는지, 기회를 막는지 비교)', reason: '분위기 조건 없는 쌍둥이' },
+  wideExit: {
+    apply: (r) => { r.exit = { ...r.exit, stopLossPct: WIDE_EXIT.stopLossPct, takeProfitPct: WIDE_EXIT.takeProfitPct }; },
+    desc: `사는 조건은 같고 팔기만 손절 -${WIDE_EXIT.stopLossPct}% / 익절 +${WIDE_EXIT.takeProfitPct}% 로 넓혔어요 (산 직후 출렁임에 팔리는지 비교)`,
+    reason: `넓은 손절 쌍둥이 (손절 -${WIDE_EXIT.stopLossPct}% / 익절 +${WIDE_EXIT.takeProfitPct}%)`,
+  },
+};
 
 // 지금 직원 목록 → 새로 만들 직원 문서들 (순수 함수). 규칙표 검사를 통과한 것만.
 export function rosterAdditions(members, now = Date.now()) {
@@ -510,18 +526,19 @@ export function rosterAdditions(members, now = Date.now()) {
       if (!p) continue;
       base = { name: p.name, desc: p.desc.replace(/\s*꺼진 채 시작\.?$/, ''), presetId: p.id, rules: p.rules, reason: '지시서 #10: 모의 직원으로 등록' };
     } else {
-      const src = members.find((m) => m.id === r.twinOf) || null;
-      const p = PRESETS.find((x) => x.id === r.twinOf);
+      const src = (r.twinOf ? members.find((m) => m.id === r.twinOf) : members.find((m) => m.name === r.twinOfName)) || null;
+      const p = r.twinOf ? PRESETS.find((x) => x.id === r.twinOf) : null;
       const rules = JSON.parse(JSON.stringify(src?.rules || p?.rules || null));
-      if (!rules?.filters) continue;
-      rules.filters.stockMoodMin = null;
+      if (!rules?.filters || !rules?.exit) continue;
+      const tw = TWIN[r.mutate || 'nomood'];
+      tw.apply(rules);
       base = {
         name: r.name,
-        desc: `"${src?.name || p?.name}" 과 규칙표가 같고 분위기 조건만 뺐어요 (분위기 조건이 돈을 지키는지, 기회를 막는지 비교).`,
-        presetId: r.twinOf,
-        twinOf: r.twinOf,
+        desc: `"${src?.name || p?.name}" 과 규칙표가 같고 ${tw.desc}.`,
+        presetId: src?.presetId || r.twinOf || null,
+        twinOf: src?.id || r.twinOf,
         rules,
-        reason: `지시서 #10: ${src?.name || p?.name} v${src?.rulesVersion || 1} 의 분위기 조건 없는 쌍둥이`,
+        reason: `${r.mutate === 'wideExit' ? '사장님 결정 12/24' : '지시서 #10'}: ${src?.name || p?.name} v${src?.rulesVersion || 1} 의 ${tw.reason}`,
       };
     }
     const v = validateRules(base.rules);

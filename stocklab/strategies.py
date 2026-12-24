@@ -29,6 +29,10 @@ STRATEGIES = [
     {"id": "follow_d", "name": "수혜주 D (2일 보유)", "kind": "follower", "lead": 5.0, "min": -2.0, "max": 3.0, "start": "0915", "end": "1400", "hold": 2},
     {"id": "theme_chase", "name": "참고: 테마 종목 +3~15% 추격 (대조군과 비슷)", "kind": "any", "min": 3.0, "max": 15.0, "start": "0910", "end": "1330"},
 ]
+# 넓은 손절 쌍둥이 (2026-12-24 사장님 결정): 사는 조건 같고 팔기만 손절 -5% / 익절 +8%
+WIDE = {"tp": 8.0, "sl": 5.0}
+STRATEGIES += [dict(s, id=s["id"] + "_wide", name=s["name"] + " · 넓은 손절(-5/+8)", **WIDE)
+               for s in list(STRATEGIES) if s["id"] in ("leader_follow", "follow_a", "theme_chase")]
 MAX_PER_DAY = 3  # 직원마다 하루 최대 3번
 
 
@@ -95,13 +99,13 @@ def surge_x(minutes: list, date: str, hhmm: str):
     return last["v"] / avg, last["c"] >= last["o"]
 
 
-def hold_two_days(day1: list, prev_close: float, at: str, next_daily):
+def hold_two_days(day1: list, prev_close: float, at: str, next_daily, tp: float = TP, sl: float = SL):
     """수혜주 D: 첫날은 분봉으로 목표·손절, 남으면 다음 거래일 일봉으로 (저가가 손절가 이하면 손절 먼저 — 보수적), 아니면 그날 종가."""
-    r = entry_sim(day1, prev_close, at, TP, SL, close_at="1530", cost=COST)
+    r = entry_sim(day1, prev_close, at, tp, sl, close_at="1530", cost=COST)
     if not r or r["exit_reason"] != "시간 정리" or not next_daily:
         return r
     entry = r["entry_price"]
-    stop, target = entry * (1 - SL / 100.0), entry * (1 + TP / 100.0)
+    stop, target = entry * (1 - sl / 100.0), entry * (1 + tp / 100.0)
     if next_daily["open"] and next_daily["open"] <= stop:
         px, why = next_daily["open"], "손절(다음날 시가)"
     elif next_daily["low"] <= stop:
@@ -179,9 +183,9 @@ def run(themes: dict, daily: dict, minutes_of, has_minutes) -> dict:
                         at = day + t
                         if s.get("hold"):
                             nd = daily[c].get(nxt) if nxt else None
-                            r = hold_two_days(mins[c], prevc[c], at, nd)
+                            r = hold_two_days(mins[c], prevc[c], at, nd, s.get("tp", TP), s.get("sl", SL))
                         else:
-                            r = entry_sim(mins[c], prevc[c], at, TP, SL, close_at=CLOSE_AT, cost=COST)
+                            r = entry_sim(mins[c], prevc[c], at, s.get("tp", TP), s.get("sl", SL), close_at=CLOSE_AT, cost=COST)
                         if not r:
                             continue
                         bought.add(c)
