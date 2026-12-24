@@ -280,7 +280,8 @@ const REPLAY_TWEAKS = [
     tries: (c, r) => [-60, 60].map((d) => toMin(c) + d).filter((t) => t >= toMin(r.entry.windowStart) + 30 && t <= 15 * 60 + 10).map(hhmm),
     show: (v) => v,
   },
-  { path: 'entry.maxNewPerDay', label: '하루 새로 사는 최대 횟수', tries: (c) => [c - 1, c + 1].filter((t) => t >= 1 && t <= 20), show: (v) => `${v}번` },
+  // 하루 횟수: 0 = 제한 없음 (사장님 결정 12/24) → 제한을 다시 거는 제안은 안 함
+  { path: 'entry.maxNewPerDay', label: '하루 새로 사는 최대 횟수', tries: (c) => (c ? [c - 1, c + 1].filter((t) => t >= 1 && t <= 20) : []), show: (v) => `${v}번` },
   { path: 'exit.takeProfitPct', label: '목표 이익', when: (r) => !r.exit?.targetR, tries: (c) => [0.75, 1.25, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 50 && t !== c), show: (v) => `${v}%` },
   { path: 'exit.targetR', label: '목표 (위험의 몇 배)', when: (r) => Boolean(r.exit?.targetR), tries: (c) => [0.5, 0.75, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 10 && t !== c), show: (v) => `${v}배` },
   { path: 'exit.stopLossPct', label: '손절', when: (r) => !rangeStop(r), tries: (c) => [0.75, 1.25, 1.5].map((k) => half(c * k)).filter((t) => t >= 0.5 && t <= 30 && t !== c), show: (v) => `${v}%` },

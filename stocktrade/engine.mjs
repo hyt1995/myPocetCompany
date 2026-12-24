@@ -214,7 +214,8 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
     return out;
   }
   const newToday = ledger.day === now.date ? ledger.newToday || 0 : 0;
-  if (newToday >= rules.entry.maxNewPerDay) {
+  const cap = rules.entry.maxNewPerDay || Infinity; // 0 = 하루 횟수 제한 없음
+  if (newToday >= cap) {
     out.notes.push(`오늘 새로 사기 ${rules.entry.maxNewPerDay}번을 다 씀`);
     return out;
   }
@@ -250,7 +251,7 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
   const selling = new Set(out.sells.map((s) => s.symbol));
   let slots = rules.sizing.maxPositions - positions.filter((p) => !selling.has(p.symbol)).length;
   let cash = ledger.cash;
-  let left = rules.entry.maxNewPerDay - newToday;
+  let left = cap - newToday;
 
   for (const u of resolveUniverse(rules, market, nowMs)) {
     if (slots <= 0 || left <= 0) break;

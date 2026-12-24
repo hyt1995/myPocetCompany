@@ -142,7 +142,7 @@ export const RULE_FIELDS = {
   entry: {
     windowStart: { ...time(), desc: '새로 사기 시작 시각 (한국 시간)' },
     windowEnd: { ...time(), desc: '새로 사기 끝 시각' },
-    maxNewPerDay: { ...int(1, 20), desc: '하루 새로 사는 최대 횟수' },
+    maxNewPerDay: { ...int(0, 20), desc: '하루 새로 사는 최대 횟수 (0 = 제한 없음 — 동시 보유 수·현금 안에서 계속 산다)' },
     // 아래 셋은 없어도 됨 (예전 규칙표는 그대로 none)
     setup: { type: 'enum', values: Object.keys(SETUPS), optional: true, desc: '사는 순간 (none = 조건 맞으면 바로, orb = 시가 범위 돌파)' },
     orMinutes: { ...int(5, 60), optional: true, desc: 'orb 시가 범위 길이 (분, 5의 배수, 기본 15)' },
@@ -281,7 +281,7 @@ export function describeRules(r) {
   if (u.source === 'news_flash') cond.push(`호재 첫 보도 후 ${f.newsMaxAgeMin}분 안, 호재 강도 ${f.newsMinStrength} 이상, 그날 같은 종목 악재 기사 없음`);
   cond.push(`시장 현황판 자료가 ${f.maxDataAgeMin}분 안의 것일 때만`);
   lines.push(`살 조건: ${cond.join(', ')}.`);
-  lines.push(`사는 시간: ${r.entry.windowStart}~${r.entry.windowEnd}, 하루 최대 ${r.entry.maxNewPerDay}번. 5분마다 확인해요.`);
+  lines.push(`사는 시간: ${r.entry.windowStart}~${r.entry.windowEnd}, ${r.entry.maxNewPerDay ? `하루 최대 ${r.entry.maxNewPerDay}번` : '하루 횟수 제한 없음 (동시 보유 수·현금 안에서)'}. 5분마다 확인해요.`);
   const so = setupOf(r);
   if (so.setup === 'orb')
     lines.push(
@@ -345,7 +345,7 @@ export const PRESETS = [
     rules: {
       universe: { source: 'market_candidates', max: 3 },
       filters: { stockMoodMin: 45, minChangePct: 3, maxChangePct: 15, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90 },
-      entry: { windowStart: '09:10', windowEnd: '13:30', maxNewPerDay: 3 },
+      entry: { windowStart: '09:10', windowEnd: '13:30', maxNewPerDay: 0 },
       sizing: { perTradeKrw: 2_000_000, maxPositions: 3 },
       exit: { takeProfitPct: 4, stopLossPct: 2.5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: 0 },
     },
@@ -357,7 +357,7 @@ export const PRESETS = [
     rules: {
       universe: { source: 'market_watch', max: 3 },
       filters: { stockMoodMin: 50, minChangePct: -3, maxChangePct: 10, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 240 },
-      entry: { windowStart: '09:30', windowEnd: '14:30', maxNewPerDay: 2 },
+      entry: { windowStart: '09:30', windowEnd: '14:30', maxNewPerDay: 0 },
       sizing: { perTradeKrw: 3_000_000, maxPositions: 3 },
       exit: { takeProfitPct: 8, stopLossPct: 4, trailingStopPct: 3, closeAt: '15:10', maxHoldDays: 3 },
     },
@@ -369,7 +369,7 @@ export const PRESETS = [
     rules: {
       universe: { source: 'market_candidates', max: 5 },
       filters: { stockMoodMin: 55, minChangePct: 1, maxChangePct: 6, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90 },
-      entry: { windowStart: '09:05', windowEnd: '11:00', maxNewPerDay: 2 },
+      entry: { windowStart: '09:05', windowEnd: '11:00', maxNewPerDay: 0 },
       sizing: { perTradeKrw: 2_500_000, maxPositions: 2 },
       exit: { takeProfitPct: 5, stopLossPct: 2, trailingStopPct: 2, closeAt: '15:10', maxHoldDays: 1 },
     },
@@ -382,7 +382,7 @@ export const PRESETS = [
     rules: {
       universe: { source: 'market_candidates', max: 5 },
       filters: { stockMoodMin: null, minChangePct: 0, maxChangePct: 15, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90 },
-      entry: { windowStart: '09:15', windowEnd: '13:30', maxNewPerDay: 3, setup: 'orb', orMinutes: 15, minVolumeX: 0 },
+      entry: { windowStart: '09:15', windowEnd: '13:30', maxNewPerDay: 0, setup: 'orb', orMinutes: 15, minVolumeX: 0 },
       sizing: { perTradeKrw: 2_000_000, maxPositions: 3 },
       exit: { takeProfitPct: 4, stopLossPct: 2.5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: 0 },
     },
@@ -395,7 +395,7 @@ export const PRESETS = [
     rules: {
       universe: { source: 'market_candidates', max: 5 },
       filters: { stockMoodMin: null, minChangePct: 0, maxChangePct: 15, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90 },
-      entry: { windowStart: '09:15', windowEnd: '13:30', maxNewPerDay: 3, setup: 'orb', orMinutes: 15, minVolumeX: 0 },
+      entry: { windowStart: '09:15', windowEnd: '13:30', maxNewPerDay: 0, setup: 'orb', orMinutes: 15, minVolumeX: 0 },
       sizing: { perTradeKrw: 2_000_000, maxPositions: 3 },
       exit: { takeProfitPct: 4, stopLossPct: 5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: 0, stopRule: 'or_mid', targetR: 2, minRewardRisk: 1 },
     },
@@ -406,7 +406,7 @@ export const PRESETS = [
 const NEWS_FLASH_RULES = (minStrength) => ({
   universe: { source: 'news_flash', max: 5 },
   filters: { stockMoodMin: null, minChangePct: -3, maxChangePct: 5, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90, newsMaxAgeMin: 20, newsMinStrength: minStrength },
-  entry: { windowStart: '09:05', windowEnd: '14:30', maxNewPerDay: 3 },
+  entry: { windowStart: '09:05', windowEnd: '14:30', maxNewPerDay: 0 },
   sizing: { perTradeKrw: 1_000_000, maxPositions: 3 },
   exit: { takeProfitPct: 4, stopLossPct: 2.5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: 0 },
 });
@@ -432,7 +432,7 @@ PRESETS.push(
 const THEME_RULES = ({ source = 'theme_followers', leaderMinPct = 5, min = -2, max = 3, hold = 0, surgeX = null, windowStart = '09:15', windowEnd = '14:00', maxN = 6 } = {}) => ({
   universe: { source, max: maxN },
   filters: { stockMoodMin: null, minChangePct: min, maxChangePct: max, excludeWarnings: true, excludeAiAvoid: true, requireAiWatch: false, maxDataAgeMin: 90, ...(source === 'theme_followers' ? { leaderMinPct } : {}) },
-  entry: { windowStart, windowEnd, maxNewPerDay: 3, ...(surgeX ? { setup: 'vol', surgeX } : {}) },
+  entry: { windowStart, windowEnd, maxNewPerDay: 0, ...(surgeX ? { setup: 'vol', surgeX } : {}) },
   sizing: { perTradeKrw: 1_000_000, maxPositions: 3 },
   exit: { takeProfitPct: 4, stopLossPct: 2.5, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: hold },
 });
@@ -445,8 +445,36 @@ PRESETS.push(
   { id: 'stk-follow-a-flow', name: '수혜주 A + 외국인·기관 순매수', startActive: false, desc: '수혜주 A 와 같고, 그 수혜주를 오늘 외국인이나 기관이 순매수하고 있을 때만 (큰손이 같이 사는지).', rules: { ...THEME_RULES({ leaderMinPct: 5 }), filters: { ...THEME_RULES({ leaderMinPct: 5 }).filters, requireNetBuy: 'either' } } },
   { id: 'stk-news-flow', name: '뉴스 속보 + 외국인·기관 순매수', startActive: false, desc: '"뉴스 속보 단타" 와 같은 호재 종목을, 오늘 외국인이나 기관이 순매수하고 있을 때만 사요.', rules: { ...NEWS_FLASH_RULES(1), filters: { ...NEWS_FLASH_RULES(1).filters, requireNetBuy: 'either' } } },
   { id: 'stk-news-volume', name: '뉴스 속보 + 거래량 확인', startActive: false, desc: '"뉴스 속보 단타" 와 같은 호재 종목을, 5분봉 거래량이 앞 평균의 2배 넘게 터진 걸 확인하고 사요 (뉴스가 진짜 돈을 끌어오는지).',
-    rules: { ...NEWS_FLASH_RULES(1), entry: { windowStart: '09:15', windowEnd: '14:30', maxNewPerDay: 3, setup: 'vol', surgeX: 2 } } },
+    rules: { ...NEWS_FLASH_RULES(1), entry: { windowStart: '09:15', windowEnd: '14:30', maxNewPerDay: 0, setup: 'vol', surgeX: 2 } } },
 );
+
+// 이미 있는 직원 규칙표에 한 번만 적용할 변경 (사장님 지시). 사이트가 /stocks 를 열 때 아직 안 받은 직원에게 새 버전으로 저장한다.
+// 실전이 켜진 직원(live 표시)은 건드리지 않는다. 적용한 id 는 직원 문서 rulePatches 에 남는다.
+export const RULE_PATCHES = [
+  {
+    id: '2026-12-24-no-daily-cap',
+    reason: '사장님 지시 12/24: 하루 새로 사기 횟수 제한 없앰 (데이터를 더 쌓으려고). 동시 보유 수·현금·같은 날 손절 종목 다시 안 사기는 그대로',
+    apply: (r) => (r?.entry && r.entry.maxNewPerDay !== 0 ? { ...r, entry: { ...r.entry, maxNewPerDay: 0 } } : null),
+  },
+];
+
+// 직원 하나 → 적용할 변경 [{ id, reason, rules }] (순수 함수). 이미 받았거나, 바꿀 게 없거나, 실전 직원이면 빈 목록.
+export function pendingRulePatches(member) {
+  if (!member?.rules || member.live || member.liveEnabled) return [];
+  const done = new Set(member.rulePatches || []);
+  const out = [];
+  let rules = member.rules;
+  for (const p of RULE_PATCHES) {
+    if (done.has(p.id)) continue;
+    const next = p.apply(rules);
+    if (!next) continue;
+    const v = validateRules(next);
+    if (!v.ok) continue;
+    rules = v.rules;
+    out.push({ id: p.id, reason: p.reason, rules });
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------- 지시로 정한 모의 직원 (수정 지시서 #10 3-1, 2026-12-22)
 // 이미 직원이 있어도, 아래 직원이 없으면 사이트가 처음 열릴 때 한 번 만든다 (켠 채, 모의만).

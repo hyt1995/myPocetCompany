@@ -10,6 +10,7 @@ import {
   DEFAULT_PAPER_CASH,
   PRESETS,
   rosterAdditions,
+  pendingRulePatches,
   WORKER_ONLINE_MS,
   checkLiveOrder,
   describeRules,
@@ -25,12 +26,36 @@ const one = async (col, id) => {
   return s.exists() ? { id: s.id, ...s.data() } : null;
 };
 
+// 사장님 지시로 정한 규칙표 변경(protocol RULE_PATCHES)을 아직 안 받은 직원에게 한 번만 새 버전으로 저장 (쓰기는 받을 직원이 있을 때만)
+async function applyRulePatches(list) {
+  const todo = list.map((m) => [m, pendingRulePatches(m)]).filter(([, ps]) => ps.length);
+  if (!todo.length) return list;
+  const db = requireDb();
+  const batch = writeBatch(db);
+  const now = Date.now();
+  const byId = new Map(list.map((m) => [m.id, m]));
+  for (const [m, ps] of todo) {
+    let version = m.rulesVersion || 1;
+    for (const p of ps) {
+      version += 1;
+      batch.set(doc(db, COLLECTIONS.members, m.id, 'versions', `v${version}`), { version, rules: p.rules, reason: p.reason, savedAt: now, by: 'owner' });
+    }
+    const rules = ps[ps.length - 1].rules;
+    const rulePatches = [...(m.rulePatches || []), ...ps.map((p) => p.id)];
+    batch.set(doc(db, COLLECTIONS.members, m.id), { rules, rulesVersion: version, rulePatches, updatedAt: now }, { merge: true });
+    byId.set(m.id, { ...m, rules, rulesVersion: version, rulePatches });
+  }
+  await batch.commit();
+  return list.map((m) => byId.get(m.id));
+}
+
 // 처음 열 때 기본 직원을 만든다. 이미 있으면 지시로 정한 직원(protocol ROSTER_ADDITIONS) 중 없는 것만 한 번 만든다 (켠 채, 모의만).
 async function ensureMembers() {
   const list = await all(COLLECTIONS.members);
   if (list.length) {
     const add = rosterAdditions(list);
-    if (!add.length) return list;
+    const patched = await applyRulePatches(list);
+    if (!add.length) return patched;
     const db = requireDb();
     const batch = writeBatch(db);
     for (const m of add) {
@@ -39,7 +64,7 @@ async function ensureMembers() {
       batch.set(doc(db, COLLECTIONS.members, id, 'versions', 'v1'), { version: 1, rules: m.rules, reason, savedAt: m.createdAt });
     }
     await batch.commit();
-    return [...list, ...add.map(({ reason, ...m }) => m)];
+    return [...patched, ...add.map(({ reason, ...m }) => m)];
   }
   const db = requireDb();
   const batch = writeBatch(db);
