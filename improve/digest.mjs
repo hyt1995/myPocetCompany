@@ -2,7 +2,7 @@
 // 사이트 /api/improve/digest 는 그 문서 1개만 읽어 보여 준다 (토큰 없음, 열 때마다 읽기 1번).
 // 넣지 않는 것: 키·비밀값·계좌번호·실계좌 금액. 넣는 것: 모의 성적·안 산 이유·카드·프로그램 상태·오류.
 
-import { CAUSES, KINDS, LOOKBACK_DAYS, STATUS, kstDate } from './protocol.mjs';
+import { CAUSES, KINDS, LOOKBACK_DAYS, STATUS, VERDICT_MIN_DAYS, VERDICT_MIN_TRADES, kstDate } from './protocol.mjs';
 
 const kstTime = (ms) => (ms ? new Date(ms + 9 * 3600_000).toISOString().slice(0, 16).replace('T', ' ') : '-');
 const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLocaleString('ko-KR')}원`);
@@ -91,6 +91,47 @@ export function todayTrades(run) {
   });
 }
 
+const pp = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
+
+// 0-A. 직원별 판정 성적표 (하루 분석 기록의 scoreboard, 2026-12-24 저녁~)
+export function scoreboardMarkdown(L, run) {
+  L.push(`## 0-A. 직원 판정 성적표 (모의, 지난 ${run?.scoreDays || 14}일, 비용 뺀 값)`);
+  const rows = run?.scoreboard;
+  if (!Array.isArray(rows)) {
+    L.push('- 아직 없음: 다음 장 운영일 15:40 분석(노트북 mpc-improve 업데이트 뒤)부터 보여요.', '');
+    return;
+  }
+  L.push(`- 판정: 거래 ${VERDICT_MIN_TRADES}번 또는 첫 거래 뒤 ${VERDICT_MIN_DAYS}일 중 먼저. 통과 = 거래당 평균·기간 앞 절반·뒤 절반 모두 플러스 + 거래 ${VERDICT_MIN_TRADES}번 이상 (DIRECTIVE §3-4)`);
+  L.push('- 거래당 평균 = 모의 체결가(호가 차이 ±0.1%)·수수료·세금을 뺀 수익률 평균. 손익분기 승률 = 이 승률보다 높아야 본전 (이긴·진 거래 평균 크기로 계산)');
+  L.push('', '| 직원 | 거래 | 승률 | 손익분기 승률 | 거래당 평균 | 거래당 원 | 앞 절반 | 뒤 절반 | 수수료·세금 합 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const r of rows) {
+    L.push(`| ${r.name}${r.active ? '' : ' (꺼짐)'} | ${r.n} | ${r.winRate == null ? '-' : `${r.winRate}%`} | ${r.breakevenWin == null ? '-' : `${r.breakevenWin}%`} | ${pp(r.avgPct)} | ${r.avgWon == null ? '-' : won(r.avgWon)} | ${pp(r.firstPct)}${r.firstN ? ` (${r.firstN})` : ''} | ${pp(r.secondPct)}${r.secondN ? ` (${r.secondN})` : ''} | ${r.costs == null ? '-' : won(r.costs)} | ${r.verdict?.label || '-'} |`);
+  }
+  L.push('');
+}
+
+// 0-B. 뉴스 속보: 첫 보도 후 몇 분 뒤 샀나별 성적
+export function newsDelayMarkdown(L, run) {
+  L.push('## 0-B. 뉴스 속보 — 첫 보도 후 몇 분 뒤 샀나별 성적 (모의, 비용 뺀 값)');
+  const nd = run?.newsDelay;
+  if (!nd) {
+    L.push('- 아직 없음: 다음 장 운영일 15:40 분석(노트북 mpc-improve 업데이트 뒤)부터 보여요.', '');
+    return;
+  }
+  if (!nd.trades) {
+    L.push('- 보도 시각이 기록된 뉴스 속보 거래가 아직 없어요.', '');
+    return;
+  }
+  L.push(`- 뉴스 속보 직원 전부 합계 ${nd.trades}번 (직원마다 손절·조건이 달라 합계는 참고, 직원별 줄을 같이 보세요)`);
+  L.push('', '| 보도 후 | 거래 | 승률 | 거래당 평균 | 거래당 원 | 손익 합 |', '| --- | --- | --- | --- | --- | --- |');
+  for (const b of nd.all) L.push(`| ${b.label} | ${b.n} | ${b.winRate == null ? '-' : `${b.winRate}%`} | ${pp(b.avgPct)} | ${b.avgWon == null ? '-' : won(b.avgWon)} | ${b.n ? won(b.pnl) : '-'} |`);
+  for (const m of nd.byMember) {
+    const parts = m.rows.filter((b) => b.n).map((b) => `${b.label} ${b.n}번 ${pp(b.avgPct)}`);
+    L.push(`- ${m.name}: ${parts.join(' · ') || '-'}`);
+  }
+  L.push('');
+}
+
 export function digestMarkdown(d) {
   const L = [];
   L.push(`# 투자운영 디지스트`, '', `요약 만든 시각: ${kstTime(d.at)} (한국 시간) · 개선 분석: ${d.run ? `${d.run.day} ${kstTime(d.run.at)}` : '아직 없음'}`, '');
@@ -99,6 +140,8 @@ export function digestMarkdown(d) {
   if (!tt.length) L.push('- 아직 하루 기록이 없어요.');
   for (const t of tt) L.push(`- ${t.name}: 매수 ${t.buys ?? '-'}번 · 판단 ${t.ticks}번${t.why ? ` — 거래 0, 가장 많이 막은 이유: ${t.why}` : ''}`);
   L.push('');
+  scoreboardMarkdown(L, d.run);
+  newsDelayMarkdown(L, d.run);
 
   const q = d.q2;
   L.push('## 0-1. 대장주 급등 → 같은 테마 덜 오른 종목 (stocklab Q2-2 C 묶음, 과거 분봉)');

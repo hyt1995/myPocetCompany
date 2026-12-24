@@ -103,6 +103,10 @@ export const NET_BUY = {
   both: '외국인과 기관 둘 다 순매수',
 };
 export const FLOW_TTL_MS = 5 * 60_000;
+// 수급 기억 (노트북 mpc-stock loadFlows): 받은 값은 FLOW_TTL_MS 동안, 토스가 모른다고 한 종목(404, missing)은 그날 끝까지 다시 묻지 않는다.
+export const flowFresh = (e, nowMs, date) => Boolean(e && e.date === date && (e.missing || nowMs - e.at <= FLOW_TTL_MS));
+export const flowKeep = (e, nowMs, date) => Boolean(e && e.date === date && (e.missing || nowMs - e.at <= FLOW_TTL_MS * 6));
+
 export function flowBlockReason(rule, flow) {
   if (!rule) return null;
   if (!flow) return '오늘 수급(외국인·기관) 자료 없음';

@@ -7,7 +7,7 @@
 //   existing 최근 카드 (중복·거절 기록 비교용)
 //   tools    { replay, validate, describe, fidelity, missed, minDays } — stocktrade 공개 입구에서 받아 넘긴다 (이 파일은 다른 모듈을 가져오지 않는다)
 
-import { devProposals, planCards, replayProposals, researchProposals, setPath, strategyProposals, summarize, tripsOf } from './analyze.mjs';
+import { devProposals, newsDelayBoard, planCards, replayProposals, researchProposals, scoreboard, setPath, strategyProposals, summarize, tripsOf } from './analyze.mjs';
 import { LOOKBACK_DAYS, STRATEGY_LOOKBACK_DAYS, kstDate } from './protocol.mjs';
 
 const DAY = 86400_000;
@@ -89,6 +89,10 @@ export function planDaily({ review, settings, existing = [], now = Date.now(), t
       return { ...s, returnPct: m?.ledger?.returnPct ?? null, equity: m?.ledger?.equity ?? null, replay: rp };
     }),
     blockers,
+    // 판정 성적표·뉴스 지연별 성적 (지난 14일 원자료 전부, 2026-12-24 저녁)
+    scoreboard: scoreboard(allTrips, review.members, now),
+    newsDelay: newsDelayBoard(allTrips, review.members),
+    scoreDays: STRATEGY_LOOKBACK_DAYS,
     cards: [], // 저장한 뒤 채운다 (id 가 필요)
     expired: expire.length,
   };

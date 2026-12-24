@@ -32,6 +32,17 @@ export const REJECT_QUIET_DAYS = 7; // 거절한 것과 같은 제안은 7일 �
 export const REPEAT_MIN = 3; // 같은 원인 3번 이상이고
 export const REPEAT_SHARE = 0.3; // 손실 거래의 30% 이상이면 '반복 손실 원인'
 
+// 판정 성적표 (DIRECTIVE §3-4·§6, 2026-12-24 저녁): 판정은 거래 20번 또는 2주 중 먼저. 실전 후보 = 비용 뺀 거래당 평균·기간 앞·뒤 절반 모두 > 0, 거래 20번 이상.
+export const VERDICT_MIN_TRADES = 20;
+export const VERDICT_MIN_DAYS = 14;
+// 뉴스 속보: 첫 보도 후 몇 분 뒤 샀나 (분, [이상, 미만))
+export const NEWS_DELAY_BUCKETS = [
+  { key: '0-5', label: '0~5분', from: 0, to: 5 },
+  { key: '5-10', label: '5~10분', from: 5, to: 10 },
+  { key: '10-20', label: '10~20분', from: 10, to: 20 },
+  { key: '20+', label: '20분 넘어', from: 20, to: Infinity },
+];
+
 export const KINDS = {
   strategy: '전략 수정',
   research: '시장조사 수정',

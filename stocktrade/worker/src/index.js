@@ -8,7 +8,7 @@
 // 실행: npm start (계속), npm run check (토스 연결만 확인하고 끝)
 
 import { resolve } from 'node:path';
-import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, FLOW_TTL_MS, TICK_MINUTES, checkLiveOrder, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
+import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, flowFresh, flowKeep, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
 import { orbSignal, volSignal } from '../../setups.mjs';
 import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, pendingStatusSymbols, resolveUniverse, tallyDay } from '../../engine.mjs';
 import { RISK_STATUS_TTL_MS, RISK_WARN_TTL_MS, riskOfStatus } from '../../risk.mjs';
@@ -293,18 +293,23 @@ async function loadFlows(list, universes, date, nowMs) {
   const out = new Map();
   for (const s of syms) {
     let e = flowCache.get(s);
-    if (!e || nowMs - e.at > FLOW_TTL_MS || e.date !== date) {
+    if (!flowFresh(e, nowMs, date)) {
       try {
         e = { at: nowMs, date, v: await toss.investorToday(s, date) };
         flowCache.set(s, e);
       } catch (err) {
-        noteError(`수급 ${s}`, err);
+        // 2026-12-24: 토스가 이 종목 매매동향을 모르면(404 stock-not-found) 그날은 다시 묻지 않는다 (5분마다 같은 오류가 쌓이던 것).
+        // 그 종목은 지금처럼 '오늘 수급 자료 없음'으로 수급 직원만 안 산다. 오류는 그날 종목당 1번만 남긴다.
+        if (err?.status === 404) {
+          flowCache.set(s, { at: nowMs, date, v: null, missing: true });
+          noteError(`수급 ${s}`, new Error(`토스에 이 종목 투자자 매매동향이 없어요 (HTTP 404) — 오늘은 다시 묻지 않고, 수급 조건 직원은 이 종목을 안 사요`));
+        } else noteError(`수급 ${s}`, err);
         continue;
       }
     }
     if (e.v) out.set(s, e.v);
   }
-  for (const [k, e] of flowCache) if (nowMs - e.at > FLOW_TTL_MS * 6) flowCache.delete(k);
+  for (const [k, e] of flowCache) if (!flowKeep(e, nowMs, date)) flowCache.delete(k);
   return out;
 }
 

@@ -110,3 +110,18 @@ test('수급 조건: 오늘 잠정 외국인·기관 순매수일 때만, 자료
   assert.equal(decideTick({ rules: r, ledger: newLedger(10_000_000), positions: [], quotes, market, nowMs: now }).buys.length, 1, 'flows null = 안 봄');
   assert.ok(validateRules(rules('stk-news-flow')).ok);
 });
+
+test('수급 기억: 받은 값은 5분, 토스가 모르는 종목(404)은 그날 끝까지 다시 안 묻고 다음 날 다시 묻는다 (12/24 저녁)', async () => {
+  const { flowFresh, flowKeep, FLOW_TTL_MS } = await import('../protocol.mjs');
+  const t0 = Date.parse('2026-12-24T05:00:00Z');
+  const got = { at: t0, date: '2026-12-24', v: { foreignNet: 1, instNet: 2 } };
+  const miss = { at: t0, date: '2026-12-24', v: null, missing: true };
+  assert.equal(flowFresh(got, t0 + FLOW_TTL_MS - 1, '2026-12-24'), true);
+  assert.equal(flowFresh(got, t0 + FLOW_TTL_MS + 1, '2026-12-24'), false, '5분 지나면 다시 받음');
+  assert.equal(flowFresh(miss, t0 + 5 * 3600_000, '2026-12-24'), true, '404 종목은 그날 다시 안 물음');
+  assert.equal(flowKeep(miss, t0 + 5 * 3600_000, '2026-12-24'), true, '정리할 때도 지우지 않음');
+  assert.equal(flowFresh(miss, t0 + 86400_000, '2026-12-26'), false, '다음 장 운영일엔 다시 물음');
+  assert.equal(flowKeep(miss, t0 + 86400_000, '2026-12-26'), false);
+  assert.equal(flowKeep(got, t0 + FLOW_TTL_MS * 6 + 1, '2026-12-24'), false);
+  assert.equal(flowFresh(null, t0, '2026-12-24'), false);
+});

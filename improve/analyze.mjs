@@ -3,6 +3,8 @@
 //   roundTrip()        모의 매도 체결 1건 → 산 때·판 때 재료를 펼친 '거래 1번'
 //   lossCauses()       손실 거래의 원인 분류
 //   summarize()        직원별 성과·반복 손실 원인
+//   scoreboard()       직원별 판정 성적표 (비용 뺀 거래당 평균·기간 앞·뒤 절반·손익분기 승률·판정 진행, 2026-12-24 저녁)
+//   newsDelayBoard()   뉴스 속보: 첫 보도 후 몇 분 뒤 샀나별 성적
 //   strategyProposals() "그 조건이었다면 안 샀을 거래"를 지난 기록에서 빼 보는 계산 → 규칙표 한 칸 바꾸기 제안
 //   researchProposals() 뉴스를 안 찾아본 후보에서 손실이 몰리면 → 조사 설정 바꾸기 제안
 //   replayProposals()  장중 하루 기록(stocktrade mpc_stk_days)으로 규칙표를 바꿔 '다시 돌려 본' 숫자 → 사기·팔기 조건 한 칸 바꾸기 제안
@@ -15,9 +17,12 @@ import {
   CAUSES,
   MAX_CARDS_PER_RUN,
   MIN_TRADES_FOR_STRATEGY,
+  NEWS_DELAY_BUCKETS,
   REJECT_QUIET_DAYS,
   REPEAT_MIN,
   REPEAT_SHARE,
+  VERDICT_MIN_DAYS,
+  VERDICT_MIN_TRADES,
   hhmm,
   kstMinutes,
 } from './protocol.mjs';
@@ -60,7 +65,27 @@ export function roundTrip(t) {
     inWatch: typeof e.inWatch === 'boolean' ? e.inWatch : e.why ? String(e.why).includes('AI 지켜볼 종목') : null,
     candRank: fin(e.candRank),
     rulesVersion: t.rulesVersion || 1,
+    // 2026-12-24 저녁: 판정 성적표·뉴스 지연별 성적용
+    source: e.source ?? null,
+    setup: e.setup ?? null,
+    delayMin: fin(e.news?.delayMin),
+    newsStrength: fin(e.news?.strength),
+    costs: tripCosts(t),
   };
+}
+
+// 거래 1번의 수수료·세금 (원). 판 기록에는 판 쪽 수수료·세금만 있어서, 산 쪽 수수료는 같은 요율로 되돌려 계산한다.
+// (모의 체결의 호가 차이 ±0.1% 는 체결 가격에 이미 들어 있어 손익에는 빠져 있고, 여기 '비용'에는 안 넣는다)
+function tripCosts(t) {
+  const amount = fin(t.amount);
+  const fee = fin(t.fee) ?? 0;
+  const tax = fin(t.tax) ?? 0;
+  const pnl = fin(t.pnl);
+  if (amount == null || amount <= 0 || pnl == null) return null;
+  const basis = amount - fee - tax - pnl; // 산 금액 + 산 수수료
+  const r = fee / amount;
+  const buyFee = basis > 0 ? basis - basis / (1 + r) : 0;
+  return Math.round(fee + tax + buyFee);
 }
 
 export const tripsOf = (trades) => trades.filter((t) => t.side === 'sell' && t.mode !== 'live').map(roundTrip);
@@ -117,6 +142,84 @@ export function summarize(trips, member) {
     worst: brief(sorted[0]?.pnl < 0 ? sorted[0] : null),
     best: brief(sorted.at(-1)?.pnl > 0 ? sorted.at(-1) : null),
   };
+}
+
+// ---------------------------------------------------------------- 판정 성적표 (2026-12-24 저녁, DIRECTIVE §3-4·§4·§6)
+
+// 거래 목록 → 비용 뺀 숫자 묶음. pnlPct·pnl 은 모의 체결가(호가 차이 ±0.1%)·수수료·세금을 이미 뺀 값.
+// 앞·뒤 절반은 첫 거래~끝 거래(산 시각)의 가운데 시각으로 나눈다 (worker/src/backtest.js summarizeTrades 와 같은 방법).
+export function tradeStats(trips) {
+  const list = [...trips].sort((a, b) => (a.entryAt ?? a.at) - (b.entryAt ?? b.at));
+  const n = list.length;
+  const mean = (xs) => (xs.length ? round2(sum(xs, (t) => t.pnlPct) / xs.length) : null);
+  const t0 = list[0] ? list[0].entryAt ?? list[0].at : 0;
+  const t1 = list.at(-1) ? list.at(-1).entryAt ?? list.at(-1).at : 0;
+  const mid = t0 + (t1 - t0) / 2;
+  const first = n >= 2 ? list.filter((t) => (t.entryAt ?? t.at) < mid) : [];
+  const second = n >= 2 ? list.filter((t) => (t.entryAt ?? t.at) >= mid) : [];
+  const wins = list.filter((t) => t.pnl > 0);
+  const losses = list.filter((t) => t.pnl <= 0);
+  const avgWin = mean(wins);
+  const avgLoss = mean(losses);
+  const costs = list.filter((t) => t.costs != null);
+  return {
+    n,
+    winRate: winRate(list),
+    avgPct: mean(list),
+    avgWon: n ? Math.round(sum(list, (t) => t.pnl) / n) : null,
+    pnl: Math.round(sum(list, (t) => t.pnl)),
+    firstPct: mean(first),
+    secondPct: mean(second),
+    firstN: first.length,
+    secondN: second.length,
+    costs: costs.length ? Math.round(sum(costs, (t) => t.costs)) : null,
+    // 손익분기 승률: 이긴 거래 평균 W%, 진 거래 평균 L% 일 때 W·p = |L|·(1−p) 가 되는 p
+    breakevenWin: avgWin != null && avgLoss != null && avgWin > 0 && avgWin - avgLoss > 0 ? round2((-avgLoss / (avgWin - avgLoss)) * 100) : null,
+    firstAt: n ? t0 : null,
+    lastAt: n ? t1 : null,
+  };
+}
+
+// 판정 상태: 거래 20번 또는 첫 거래 뒤 2주 중 먼저 → '판정'. 그 전엔 '판정 전'.
+// 판정 = 실전 후보 기준(비용 뺀 평균·앞 절반·뒤 절반 모두 > 0) 통과 / 탈락. 거래 20번 미만이면 통과여도 '실전 후보'는 아님.
+export function verdictOf(s, now) {
+  const days = s.firstAt != null ? Math.floor((now - s.firstAt) / DAY) : 0;
+  const ready = s.n >= VERDICT_MIN_TRADES || (s.n > 0 && days >= VERDICT_MIN_DAYS);
+  const plus = s.avgPct > 0 && s.firstPct > 0 && s.secondPct > 0;
+  if (!s.n) return { state: 'none', label: '거래 없음', days };
+  if (!ready) return { state: 'pending', label: `판정 전 (거래 ${s.n}/${VERDICT_MIN_TRADES} · ${days}/${VERDICT_MIN_DAYS}일)`, days };
+  if (plus && s.n >= VERDICT_MIN_TRADES) return { state: 'pass', label: '통과 — 실전 후보 기준 충족 (사장님 승인 필요)', days };
+  if (plus) return { state: 'plus', label: `플러스지만 거래 ${s.n}번 (${VERDICT_MIN_TRADES}번 필요)`, days };
+  return { state: 'fail', label: '탈락 — 비용 뺀 평균 또는 앞·뒤 절반이 0 이하', days };
+}
+
+// 직원별 판정 성적표 (지난 14일 원자료 전부). 거래 없는 켜진 직원도 줄을 만든다 (거래 0 이 보이게).
+export function scoreboard(trips, members, now) {
+  const rows = [];
+  for (const m of members) {
+    const mine = trips.filter((t) => t.memberId === m.id);
+    if (!mine.length && !m.active) continue;
+    const s = tradeStats(mine);
+    rows.push({ memberId: m.id, name: m.name, active: Boolean(m.active), source: m.rules?.universe?.source || null, ...s, verdict: verdictOf(s, now) });
+  }
+  return rows.sort((a, b) => b.n - a.n || (b.avgPct ?? -99) - (a.avgPct ?? -99));
+}
+
+// 뉴스 속보: 첫 보도 후 몇 분 뒤 샀나별 성적 (산 기록에 news.delayMin 이 있는 거래만, 직원 합계 + 직원별)
+export function newsDelayBoard(trips, members) {
+  const news = trips.filter((t) => t.delayMin != null);
+  const bucketOf = (d) => NEWS_DELAY_BUCKETS.find((b) => d >= b.from && d < b.to) || NEWS_DELAY_BUCKETS.at(-1);
+  const rowsOf = (list) =>
+    NEWS_DELAY_BUCKETS.map((b) => {
+      const s = tradeStats(list.filter((t) => bucketOf(t.delayMin).key === b.key));
+      return { key: b.key, label: b.label, n: s.n, winRate: s.winRate, avgPct: s.avgPct, avgWon: s.avgWon, pnl: s.pnl };
+    });
+  const byMember = [...new Set(news.map((t) => t.memberId))].map((id) => ({
+    memberId: id,
+    name: members.find((m) => m.id === id)?.name || id,
+    rows: rowsOf(news.filter((t) => t.memberId === id)),
+  }));
+  return { trades: news.length, all: rowsOf(news), byMember };
 }
 
 // ---------------------------------------------------------------- 전략 수정 제안 (규칙표 한 칸)

@@ -197,3 +197,75 @@ test('노트북 일정: 장 마감 뒤 15:40 분석, 꺼져 있었으면 켤 때
   assert.equal(freshRequest({ action: 'rm', at: 200 }, 100), null);
 });
 
+
+// ---------------------------------------------------------------- 판정 성적표·뉴스 지연별 성적 (2026-12-24 저녁)
+
+const fill = ({ member = 'stk-news-flash', day, time = '10:00', pnlPct, delay = null, hold = 30, amount = 2_000_000 }) => {
+  const pnl = Math.round((amount * pnlPct) / 100);
+  return {
+    id: `f${++n}`, side: 'sell', mode: 'paper', memberId: member, symbol: '222222', name: '나', pnl, pnlPct, holdMin: hold,
+    amount: amount + pnl, fee: Math.round((amount + pnl) * 0.00015), tax: Math.round((amount + pnl) * 0.002), reason: pnl > 0 ? '목표 이익 4% 도달' : '손절 2.5%',
+    at: at(day, time) + hold * 60_000,
+    entryContext: { stockMood: 50, briefId: 'b', why: 'x', changePct: 1, source: delay == null ? 'market_candidates' : 'news_flash', ...(delay == null ? {} : { news: { pubAt: 0, strength: 1, delayMin: delay } }) },
+  };
+};
+
+test('판정 성적표: 비용 뺀 거래당 평균·기간 앞·뒤 절반·손익분기 승률·판정 진행 (거래 20번 또는 2주)', async () => {
+  const { tradeStats, scoreboard, roundTrip, verdictOf } = await import('../analyze.mjs');
+  const trips = [
+    fill({ day: '2026-12-15', pnlPct: -2 }), fill({ day: '2026-12-16', pnlPct: 4 }), // 앞 절반 평균 +1
+    fill({ day: '2026-12-22', pnlPct: -3 }), fill({ day: '2026-12-23', pnlPct: 1 }), // 뒤 절반 평균 −1
+  ].map(roundTrip);
+  const s = tradeStats(trips);
+  assert.equal(s.n, 4);
+  assert.equal(s.avgPct, 0);
+  assert.equal(s.firstPct, 1);
+  assert.equal(s.secondPct, -1);
+  assert.equal(s.winRate, 50);
+  assert.equal(s.breakevenWin, 50, '이긴 평균 +2.5%, 진 평균 −2.5% → 50%');
+  assert.ok(s.costs > 0, '수수료·세금 합 (산 쪽 수수료 포함)');
+  const now = at('2026-12-24', '15:40');
+  assert.equal(verdictOf(s, now).state, 'pending', '거래 4번·9일 → 판정 전');
+  assert.equal(verdictOf(s, at('2026-12-30', '15:40')).state, 'fail', '첫 거래 뒤 2주 → 판정 (평균 0 → 탈락)');
+  const win20 = tradeStats(Array.from({ length: 20 }, (_, i) => roundTrip(fill({ day: i < 10 ? '2026-12-21' : '2026-12-23', time: '10:00', pnlPct: 0.5 }))));
+  assert.equal(verdictOf(win20, now).state, 'pass', '20번 + 평균·앞·뒤 모두 플러스 → 실전 후보 기준 통과');
+  const rows = scoreboard(trips, [{ id: 'stk-news-flash', name: '뉴스 속보 단타', active: true, rules: { universe: { source: 'news_flash' } } }, { id: 'stk-idle', name: '쉬는 직원', active: true }, { id: 'stk-off', name: '꺼진 직원', active: false }], now);
+  assert.deepEqual(rows.map((r) => [r.name, r.n]), [['뉴스 속보 단타', 4], ['쉬는 직원', 0]], '거래 0 인 켜진 직원도 줄, 꺼지고 거래 없는 직원은 뺌');
+  assert.equal(rows[1].verdict.label, '거래 없음');
+});
+
+test('뉴스 속보: 첫 보도 후 몇 분 뒤 샀나별(0~5 / 5~10 / 10~20 / 20분 넘어) 성적, 직원별 줄도', async () => {
+  const { newsDelayBoard, roundTrip } = await import('../analyze.mjs');
+  const trips = [
+    fill({ day: '2026-12-24', pnlPct: 3, delay: 2 }), fill({ day: '2026-12-24', pnlPct: 1, delay: 4 }),
+    fill({ day: '2026-12-24', pnlPct: -2, delay: 12 }), fill({ member: 'stk-news-flash-wide', day: '2026-12-24', pnlPct: -1, delay: 7 }),
+    fill({ member: 'stk-control', day: '2026-12-24', pnlPct: 5 }), // 뉴스 아닌 거래는 빠짐
+  ].map(roundTrip);
+  const b = newsDelayBoard(trips, [{ id: 'stk-news-flash', name: '뉴스 속보 단타' }]);
+  assert.equal(b.trades, 4);
+  assert.deepEqual(b.all.map((r) => [r.key, r.n, r.avgPct]), [['0-5', 2, 2], ['5-10', 1, -1], ['10-20', 1, -2], ['20+', 0, null]]);
+  assert.deepEqual(b.byMember.map((m) => m.name), ['뉴스 속보 단타', 'stk-news-flash-wide']);
+
+  const run = { day: '2026-12-24', at: at('2026-12-24', '15:40'), trigger: 'laptop', tradesWeek: 5, members: [], blockers: [], scoreDays: 14, scoreboard: [], newsDelay: b };
+  const md = digestMarkdown(digestData({ run, now: at('2026-12-24', '18:40') }));
+  assert.match(md, /## 0-A\. 직원 판정 성적표/);
+  assert.match(md, /## 0-B\. 뉴스 속보 — 첫 보도 후 몇 분 뒤 샀나별 성적/);
+  assert.match(md, /\| 0~5분 \| 2 \| 100% \| \+2% \|/);
+  assert.match(md, /- 뉴스 속보 단타: 0~5분 2번 \+2% · 10~20분 1번 -2%/);
+  // 예전 분석 기록(칸 없음)이면 안내만
+  const old = digestMarkdown(digestData({ run: { ...run, scoreboard: undefined, newsDelay: undefined }, now: run.at }));
+  assert.match(old, /0-A[^\n]*\n- 아직 없음: 다음 장 운영일 15:40/);
+});
+
+test('planDaily 기록에 판정 성적표·뉴스 지연별 성적이 들어간다', () => {
+  const now = at('2026-12-24', '15:40');
+  const members = reviewMembers([{ id: 'stk-news-flash', name: '뉴스 속보 단타', active: true, rules: RULES, rulesVersion: 1 }], [{ id: 'stk-news-flash', returnPct: 0, equity: 10_000_000 }]);
+  const trades = [fill({ day: '2026-12-23', pnlPct: 2, delay: 3 }), fill({ day: '2026-12-24', pnlPct: -1, delay: 15 })];
+  const r = planDaily({ review: { members, trades, days: [] }, settings: { stock: { moverNews: 8 } }, existing: [], now, trigger: 'laptop', tools });
+  assert.equal(r.record.scoreboard[0].n, 2);
+  assert.equal(r.record.scoreboard[0].avgPct, 0.5);
+  assert.equal(r.record.newsDelay.trades, 2);
+  assert.equal(r.record.scoreDays, 14);
+  assert.doesNotThrow(() => JSON.stringify(r.record), 'Firestore 에 저장할 수 있는 모양 (Infinity 없음)');
+  assert.ok(!JSON.stringify(r.record).includes('null,"to"'));
+});
