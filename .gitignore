@@ -29,3 +29,6 @@ stocktrade/worker/node_modules/
 improve/agent/.env
 improve/agent/data/
 improve/agent/node_modules/
+
+# 매매 프로그램 (노트북): 코인 과거 시험 캔들·결과 (mpc-improve 가 매일 05:20 자동으로 씀)
+worker/data/

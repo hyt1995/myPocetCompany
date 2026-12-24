@@ -9,13 +9,14 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, now = Date.now() }) {
+export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, now = Date.now() }) {
   return {
     at: now,
     run,
     q2: q2Data(q2),
     bt: btData(bt),
     coinBt: coinBtData(coinBt),
+    coinBtRun: coinBtRunData(coinBtRun),
     devApproved: cards.filter((c) => c.kind === 'dev' && c.status === 'approved'),
     open: cards.filter((c) => c.status === 'open'),
     decided: cards.filter((c) => c.status !== 'open').slice(0, 10),
@@ -76,6 +77,12 @@ export function coinBtData(doc) {
     coins: Array.isArray(doc.coins) ? doc.coins.map(String).slice(0, 20) : [], cost: base.cost,
     rows: base.rows.map((r) => ({ ...r, timeframe: tf(r.id) })),
   };
+}
+
+// 코인 과거 시험 자동 실행 상태 (노트북 mpc-improve 매일 05:20, 2026-12-25~) → 시각·성공·한 줄만
+export function coinBtRunData(r) {
+  if (!r || !Number.isFinite(r.at)) return null;
+  return { at: r.at, ok: !!r.ok, sec: Number.isFinite(r.ms) ? Math.round(r.ms / 1000) : null, trigger: String(r.trigger || ''), message: String(r.message || '').slice(0, 300) };
 }
 
 // 직원별 마지막 장 운영일 거래 수 + 거래 0 이면 가장 많이 막은 이유 1줄 (맨 위 '오늘 거래')
@@ -170,7 +177,9 @@ export function digestMarkdown(d) {
 
   const cb = d.coinBt;
   L.push('## 0-3. 코인 규칙표 과거 시험 (업비트 공개 캔들, 아직 직원 아님)');
-  if (!cb) L.push('- 아직 없음: 노트북에서 `cd worker && npm run backtest` 를 돌리면 `worker/data/backtest/coin_summary.json` 이 생기고, 다음 디지스트부터 보여요.');
+  const cr = d.coinBtRun;
+  if (cr) L.push(`- 자동 실행(노트북 mpc-improve, 매일 05:20): 마지막 ${kstTime(cr.at)} ${cr.ok ? `성공 (${cr.sec ?? '-'}초)` : `**실패** — ${cr.message || '이유 기록 없음'}`}`);
+  if (!cb) L.push(cr && !cr.ok ? '- 아직 결과 없음 (위 실패 이유 확인, 6시간 뒤 다시 시도). 직접 돌리려면 노트북에서 `cd worker && npm run backtest`.' : '- 아직 없음: 노트북 mpc-improve 가 [업데이트] 뒤 켤 때·매일 05:20 자동으로 돌려요 (직접: `cd worker && npm run backtest`). 결과는 다음 디지스트부터 보여요.');
   else {
     const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x * 100) / 100}%`);
     L.push(`- 시험 ${cb.madeAt} · ${cb.source || '업비트'} ${cb.periodDays ?? '-'}일 · 코인 ${cb.coins.length}개 · 왕복 비용 ${cb.cost ?? '-'}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스 → 통과한 규칙표만 코인 모의 직원 후보`);

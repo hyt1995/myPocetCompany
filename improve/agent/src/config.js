@@ -15,6 +15,7 @@ export const config = {
   reviewDir: env.REVIEW_DIR ? resolve(env.REVIEW_DIR) : reviewDir(REPO_DIR), // 원자료 (노트북 mpc-stock 이 씀)
   strategiesSummary: env.STRATEGIES_SUMMARY_PATH ? resolve(env.STRATEGIES_SUMMARY_PATH) : resolve(REPO_DIR, 'stocklab', 'data', 'report', 'strategies_summary.json'), // stocklab 직원 규칙 과거 시험 (읽기만)
   coinSummary: env.COIN_SUMMARY_PATH ? resolve(env.COIN_SUMMARY_PATH) : resolve(REPO_DIR, 'worker', 'data', 'backtest', 'coin_summary.json'), // 코인 규칙표 과거 시험 (worker npm run backtest, 읽기만)
+  coinBacktestCli: resolve(REPO_DIR, 'worker', 'src', 'backtest-cli.js'), // 코인 과거 시험 프로그램 (매일 05:20 자식 프로세스로 띄움, 가져오지 않음)
   q2Summary: env.Q2_SUMMARY_PATH ? resolve(env.Q2_SUMMARY_PATH) : resolve(REPO_DIR, 'stocklab', 'data', 'report', 'q2_summary.json'), // stocklab report 가 만든 숫자 요약 (읽기만)
   statePath: resolve(AGENT_DIR, 'data', 'state.json'), // 마지막으로 처리한 요청 시각 (다시 켤 때 같은 요청을 또 하지 않게)
   firebase: {

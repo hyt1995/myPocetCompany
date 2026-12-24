@@ -22,6 +22,12 @@ export const DIGEST_DOC = 'latest';
 // 노트북 mpc-improve 일정 (한국 시간, 분)
 export const RUN_AT_MIN = 15 * 60 + 40; // 장 마감 뒤 개선 분석 (장 운영일)
 export const DIGEST_REFRESH_MIN = [5 * 60 + 50, 18 * 60 + 40]; // 06:00·19:00 개발 세션 전에 디지스트의 카드·프로그램 상태를 새로
+// 코인 규칙표 과거 시험 자동 실행 (2026-12-25): 사장님이 `cd worker && npm run backtest` 를 손으로 돌리지 않아도
+// 매일 05:20 에 mpc-improve 가 같은 명령을 따로 띄워(자식 프로세스) 돌린다 → 05:50 디지스트 "0-3" 에 나온다. 코인은 휴장 없음.
+export const COIN_BT_AT_MIN = 5 * 60 + 20;
+export const COIN_BT_MAX_AGE_H = 20; // 결과 파일이 이보다 오래됐으면 (켤 때·05:20) 다시 돌린다
+export const COIN_BT_RETRY_H = 6; // 실패했으면 이 시간 안에는 다시 시도하지 않는다 (업비트에 계속 묻지 않게)
+export const COIN_BT_TIMEOUT_MIN = 20; // 이보다 오래 걸리면 멈춘다 (처음엔 1년치 캔들 약 450번 요청, 2~3분 예상)
 
 export const LOOKBACK_DAYS = 7; // 성과·손실 원인 요약 (디지스트)
 export const STRATEGY_LOOKBACK_DAYS = 14; // 전략 수정 제안의 근거 기간

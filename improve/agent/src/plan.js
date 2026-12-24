@@ -1,6 +1,6 @@
 // 노트북 mpc-improve 의 일정 판단 (순수 함수 → improve/test 에서 테스트). Firebase 를 가져오지 않는다.
 
-import { RUN_AT_MIN, kstMinutes } from '../../protocol.mjs';
+import { COIN_BT_MAX_AGE_H, COIN_BT_RETRY_H, RUN_AT_MIN, kstMinutes } from '../../protocol.mjs';
 
 // 다음 한국 시간 HH:MM(분)까지 남은 ms (지났으면 내일)
 export function msUntilKst(minute, nowMs = Date.now()) {
@@ -29,4 +29,20 @@ export function analysisDue({ latestDay, lockAt, nowMs = Date.now() }) {
 export function freshRequest(req, lastHandledAt) {
   if (!req || !['run', 'digest'].includes(req.action) || !Number.isFinite(req.at)) return null;
   return req.at > (lastHandledAt || 0) ? req : null;
+}
+
+// 코인 과거 시험을 지금 돌려야 하나.
+//   summaryAt: 결과 파일(coin_summary.json)을 마지막으로 쓴 시각 (없으면 0)
+//   lastTryAt: 마지막으로 자동 실행을 시도한 시각 (성공·실패 모두, 노트북 state 파일)
+// 결과가 없거나 20시간보다 오래됐고, 6시간 안에 시도한 적이 없으면 돌린다.
+export function coinBacktestDue({ summaryAt = 0, lastTryAt = 0, nowMs = Date.now() }) {
+  const H = 3600_000;
+  if (summaryAt && nowMs - summaryAt < COIN_BT_MAX_AGE_H * H) return false;
+  return !(lastTryAt && nowMs - lastTryAt < COIN_BT_RETRY_H * H);
+}
+
+// 자식 프로세스 출력 → 상태에 남길 짧은 한 줄 (마지막 의미 있는 줄, 300자)
+export function lastLine(text) {
+  const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return (lines.at(-1) || '').slice(0, 300);
 }

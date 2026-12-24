@@ -2,10 +2,10 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { analysisDue, freshRequest, msUntilKst, runAtMs } from '../agent/src/plan.js';
+import { analysisDue, coinBacktestDue, freshRequest, lastLine, msUntilKst, runAtMs } from '../agent/src/plan.js';
 import { MIN_REPLAY_DAYS, describeRules, missedReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
 import { planDaily } from '../daily.mjs';
-import { btData, coinBtData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
+import { btData, coinBtData, coinBtRunData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
 import { CARD_OPEN_DAYS, RUN_AT_MIN } from '../protocol.mjs';
 
 const KST = 9 * 3600_000;
@@ -130,6 +130,30 @@ test('코인 규칙표 과거 시험(worker coin_summary.json)을 디지스트 0
   const md = digestMarkdown(digestData({ coinBt: doc, now: at('2026-12-24', '18:40') }));
   assert.match(md, /업비트 원화 마켓 공개 캔들 365일 · 코인 2개 · 왕복 비용 0.2%/);
   assert.match(md, /\| RSI 과매도 반등 \(1시간봉\) \| 1h \| 310 \| 52% \| \+0.12% \| \+0.05% \| \+0.2% \| -14.2%p \| \*\*통과\*\* 평균 \+0.12%, 앞 \+0.05% · 뒤 \+0.2% \|/);
+});
+
+test('코인 과거 시험 자동 실행: 결과가 없거나 20시간 넘으면 돌리고, 실패 뒤 6시간은 다시 안 묻는다', () => {
+  const now = at('2026-12-26', '05:20');
+  const H = 3600_000;
+  assert.equal(coinBacktestDue({ summaryAt: 0, lastTryAt: 0, nowMs: now }), true, '결과 없음 → 돌림');
+  assert.equal(coinBacktestDue({ summaryAt: now - 10 * H, lastTryAt: now - 10 * H, nowMs: now }), false, '10시간 전 결과 → 건너뜀');
+  assert.equal(coinBacktestDue({ summaryAt: now - 24 * H, lastTryAt: now - 24 * H, nowMs: now }), true, '어제 결과 → 다시');
+  assert.equal(coinBacktestDue({ summaryAt: 0, lastTryAt: now - 2 * H, nowMs: now }), false, '2시간 전에 실패 → 기다림');
+  assert.equal(coinBacktestDue({ summaryAt: now - 30 * H, lastTryAt: now - 7 * H, nowMs: now }), true, '7시간 전 실패 → 다시 시도');
+  assert.equal(lastLine('캔들 KRW-BTC 1h: 8700개\n\n저장: /x/coin_summary.json (다음 디지스트 "0-3" 에 나옴)\n'), '저장: /x/coin_summary.json (다음 디지스트 "0-3" 에 나옴)');
+  assert.equal(lastLine(''), '');
+});
+
+test('디지스트 0-3: 자동 실행 상태(성공·실패)를 보이고, 결과가 없을 때 안내가 자동 실행으로 바뀐다', () => {
+  assert.equal(coinBtRunData(null), null);
+  assert.equal(coinBtRunData({ ok: true }), null, '시각 없으면 안 보임');
+  const failed = digestMarkdown(digestData({ coinBtRun: { at: at('2026-12-26', '05:20'), ok: false, ms: 3000, trigger: 'daily', message: '과거 시험 실패: 업비트 캔들을 하나도 못 받았어요' }, now: at('2026-12-26', '05:50') }));
+  assert.match(failed, /자동 실행\(노트북 mpc-improve, 매일 05:20\): 마지막 2026-12-26 05:20 \*\*실패\*\* — 과거 시험 실패: 업비트 캔들을 하나도 못 받았어요/);
+  assert.match(failed, /아직 결과 없음 \(위 실패 이유 확인, 6시간 뒤 다시 시도\)/);
+  const none = digestMarkdown(digestData({ now: at('2026-12-26', '05:50') }));
+  assert.match(none, /켤 때·매일 05:20 자동으로 돌려요/);
+  const okRun = digestMarkdown(digestData({ coinBtRun: { at: at('2026-12-26', '05:20'), ok: true, ms: 152_400, trigger: 'daily', message: '저장' }, now: at('2026-12-26', '05:50') }));
+  assert.match(okRun, /마지막 2026-12-26 05:20 성공 \(152초\)/);
 });
 
 test('디지스트: 주소를 열 때마다 저장된 문서 1개만 읽는다 (DB 읽기 1번씩)', async () => {
