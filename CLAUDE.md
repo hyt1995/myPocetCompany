@@ -3,6 +3,7 @@
 AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회사 운영 사이트.
 지금은 사장님 혼자 쓴다. 수익이 나면 나중에 제품화한다.
 
+> **새 채팅·새 세션은 `docs/HANDOFF.md`(일하는 방법) → `docs/PLAN.md`(기획서: 목표·직원·다음 순서)부터 읽는다.**
 > **매매 프로그램 개발(투자운영사업부)은 `docs/DIRECTIVE.md` (경영감독 최종본, 2026-12-21)가 우선한다.**
 > `docs/TRADING_PLAN.md` 의 '단계'와 이전 지시서보다 먼저 따른다. 이 파일의 모듈 경계·보안 규칙은 그대로 지킨다.
 
@@ -160,7 +161,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 테스트: `npm run test:marketing`, `npm run test:research`, `npm run test:board`, `npm run test:ops`, `npm run test:secretary`, `npm run test:marketwatch`, `npm run test:stocktrade`, `npm run test:improve`
 
 ## 다음 할 일
-- 투자운영사업부: `docs/TRADING_PLAN.md` 단계 순서 (주식 모의매매 5일 운영(완료: stocktrade) → 매일 개선 루프(주식 먼저, 1차: improve/) → 코인 매매 ↔ 시장조사 연결 → 백테스트). 매일 06:00 예약 세션이 이어서 한다.
+- 투자운영사업부: `docs/PLAN.md` 7장 순서 (판정 성적표로 직원 판정 → 업비트 코인 모의 직원 → 과거 시험으로 손절·수혜주 확인 → 실험 직원 AI 수정 → 실전 후보·소액 실전). 매일 06:00·18:48 예약 세션이 이어서 한다.
 - 노트북에 worker 설치·실행 (worker/README.md) → 모의매매 확인 → 테스트넷 → 소액 실전
 - 신사업팀 첫 주 돌려 보기 → 보고서 품질 보고 지시문(`marketing/teams/newbiz/prompts.js`) 다듬기 → 운영팀
 - 비서: (완료) 모듈 분리·명령 전달·명령·결과표·일정 → API 크레딧·토큰 비용 보고 (충전액 $8 − 누적 비용, `mpc_ai_budget` 활용) → 매출·비용 장부 → 아침 텔레그램 브리핑
