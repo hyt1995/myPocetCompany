@@ -36,7 +36,14 @@ function conditionsAt(candles, conditions, logic, cache, t) {
 }
 
 // 한 종목 시험. candles: 시간순 완성 봉 [{ time, open, high, low, close, volume }]
-export function runBacktest(rules, candles, { cost = DEFAULT_COST, symbol = '' } = {}) {
+export function runBacktest(rules, candles, opts = {}) {
+  return simulate(rules, candles, opts).trades; // 시험 끝까지 들고 있던 것은 거래로 치지 않는다
+}
+
+// runBacktest 와 같은 계산 + 끝에 들고 있는 것(open). 코인 모의 직원(coinPaper.js, 앞으로 시험)도 이 함수 하나를 쓴다.
+//   startAt: 이 시각 이후에 시작하는 봉(산 봉의 시가 시각 ≥ startAt)에서만 산다 — 앞쪽 봉은 지표 계산에만 쓴다. 기본은 처음부터.
+//   open: { symbol, entryAt, entry, bars, last, lastAt, net(지금 종가에 팔면, 비용 뺀 %) } | null
+export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', startAt = -Infinity } = {}) {
   const trades = [];
   const exit = rules.exit || {};
   const entry = rules.entry || {};
@@ -68,12 +75,16 @@ export function runBacktest(rules, candles, { cost = DEFAULT_COST, symbol = '' }
       const held = c.time + tfMs - pos.at;
       if (exit.maxHoldHours && held >= exit.maxHoldHours * 3600e3) pendingExit = '최대 보유시간';
       else if (conditionsAt(candles, exit.conditions, exit.logic || 'any', cache, i)) pendingExit = '청산 조건';
-    } else if (conditionsAt(candles, entry.conditions, entry.logic, cache, i)) {
+    } else if (candles[i + 1].time >= startAt && conditionsAt(candles, entry.conditions, entry.logic, cache, i)) {
       const n = candles[i + 1];
       pos = { i: i + 1, at: n.time, price: n.open };
     }
   }
-  return trades; // 시험 끝까지 들고 있던 것은 거래로 치지 않는다
+  const last = candles.at(-1);
+  const open = pos && last
+    ? { symbol, entryAt: pos.at, entry: pos.price, bars: candles.length - 1 - pos.i, last: last.close, lastAt: last.time, net: netPct(pos.price, last.close, cost) }
+    : null;
+  return { trades, open };
 }
 
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);

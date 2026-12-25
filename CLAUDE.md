@@ -22,6 +22,8 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   기존 파이썬 봇(선물·레버리지·물타기)은 쓰지 않고 새로 만들었다. RSI·이동평균 계산은 기존 GetRSI/GetMA와 같은 값 (테스트로 확인).
   순수 로직(indicators, strategy, paper, signature)은 외부 의존 없이 `cd worker && npm test` 로 테스트한다.
   바이낸스 실전 주문은 기본 테스트넷(`BINANCE_TESTNET=true`), 실전 허용 기본 꺼짐 — 노트북 `.env`에서만 바꿀 수 있다.
+  코인 과거 시험(`npm run backtest`, 업비트 공개 캔들)·코인 모의 직원(`npm run coinpaper`, 과거 시험 '통과' 규칙표만 시작 시각 뒤 업비트 봉으로)은 mpc-worker 와 따로,
+  노트북 mpc-improve 가 자식 프로세스로 띄운다 (05:20·매시간 :03). 주문·키·Firestore 없음, 결과는 `worker/data/` 파일 → 디지스트 0-3·0-4.
   **폴링하지 않는다:** 명령·직원 설정은 Firestore 리스너로 받고, 자동 실행은 직원별 알람(타이머). 연결 신호만 5분마다.
   DB 무료 한도(읽기 5만/쓰기 2만 per day)를 focus-app 과 같이 쓰므로, 주기적으로 읽는 코드를 넣지 않는다.
 - 전략 = 규칙표(JSON). 노트북 프로그램이 할 수 있는 일은 `lib/capabilities.js` = `worker/src/capabilities.js` (같은 파일, 같이 고친다) 한 곳에 정의.

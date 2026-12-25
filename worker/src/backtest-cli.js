@@ -88,7 +88,7 @@ function arg(name, dflt) {
   return i > 0 && process.argv[i + 1] != null ? Number(process.argv[i + 1]) : dflt;
 }
 
-async function getJson(url) {
+export async function getJson(url) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const res = await fetch(url, { headers: { accept: 'application/json' } });
     if (res.status === 429) { await new Promise((r) => setTimeout(r, 1000 * (attempt + 1))); continue; }

@@ -22,6 +22,20 @@ npm run backtest            # 1년, 코인 8개, 후보 규칙표 5개 (1~2분).
 - 결과: `worker/data/backtest/coin_summary.json` → 노트북 mpc-improve 가 다음 디지스트 "0-3" 에 표로.
   판정 '통과'(거래 100번 이상 + 비용 뺀 평균·앞 절반·뒤 절반 모두 플러스)만 코인 모의 직원 후보가 된다.
 
+## 코인 모의 직원 (업비트 '앞으로 시험', 2026-12-25 저녁)
+
+```bash
+cd ~/myPocetCompany/worker
+npm run coinpaper           # 보통은 mpc-improve 가 매시간 :03 에 자동으로 (손으로 칠 필요 없음)
+```
+
+- **누가 직원이 되나:** `src/coinPresets.js` 후보 중 과거 시험(`data/backtest/coin_summary.json`) 판정이 **'통과'** 인 규칙표만. 처음 통과를 본 시각이 시작 시각.
+  한 번 시작하면 판정(거래 20번 또는 시작 뒤 2주)까지 그대로 (다음 날 과거 시험이 '탈락'이 돼도 표에만 적고 계속). 규칙표 숫자를 고치면 새 버전으로 다시 시작.
+- **어떻게:** 과거 시험과 같은 계산(`src/backtest.js` `simulate`)을 시작 시각 뒤의 실제 업비트 봉에만. 봉 끝 확인 → 다음 봉 시가, 손절·익절은 봉 저가·고가, 왕복 비용 약 0.2%.
+  시작 시각 앞 500봉은 지표 계산에만. 매번 시작 시각부터 다시 계산하므로 노트북이 꺼져 있던 동안도 켜면 같은 결과로 따라잡는다.
+- **안 하는 것:** 실제 주문·키·계좌·Firebase·AI. 바이낸스 mpc-worker 와 따로 (사이트 직원 화면에는 아직 안 보이고 디지스트 "0-4" 에만).
+- 파일: 명부 `data/coinpaper/state.json`, 결과 `data/coinpaper/summary.json`, 캔들은 과거 시험과 같은 `data/candles/` (새 봉만 더 받음).
+
 ## 처음 설치 (Ubuntu 20.04)
 
 ```bash

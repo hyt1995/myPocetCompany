@@ -11,6 +11,13 @@ export function msUntilKst(minute, nowMs = Date.now()) {
   return diff;
 }
 
+// 다음 정각 + N분 (매시간, 지금이 그 분이면 다음 시간)까지 남은 ms
+export function msUntilMinuteOfHour(minuteOfHour, nowMs = Date.now()) {
+  const H = 3600_000;
+  const target = Math.floor(nowMs / H) * H + minuteOfHour * 60_000;
+  return target > nowMs ? target - nowMs : target + H - nowMs;
+}
+
 // 그 장 운영일의 분석 시각 (한국 시간 15:40)을 ms 로
 export const runAtMs = (day) => Date.parse(`${day}T00:00:00Z`) - 9 * 3600_000 + RUN_AT_MIN * 60_000;
 

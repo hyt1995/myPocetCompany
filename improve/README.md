@@ -16,6 +16,8 @@
   05:50·18:40·카드 결정 뒤: 디지스트의 카드·프로그램 상태만 새로 (06:00·19:00 개발 세션이 본다)
   05:20 (매일, 코인은 휴장 없음): 코인 규칙표 과거 시험 `worker/src/backtest-cli.js` 를 자식 프로세스로 (업비트 공개 캔들, 키·주문·Firestore 없음).
   결과 파일이 20시간 안이면 건너뜀, 실패하면 6시간 동안 다시 안 함, 20분 넘으면 멈춤. 켤 때도 같은 판단. 상태(시각·성공·한 줄)는 `improve/agent/data/state.json` → 디지스트 0-3.
+  매시간 :03 (+ 켤 때·05:20 과거 시험 뒤): 코인 모의 직원 `worker/src/coinpaper-cli.js` 를 자식 프로세스로 (과거 시험 '통과' 규칙표만, 시작 시각 뒤 업비트 봉으로 모의매매,
+  주문·키·Firestore 없음, 통과 규칙표가 없으면 업비트에 안 묻고 끝, 5분 제한). 결과 `worker/data/coinpaper/summary.json` → 디지스트 0-4 (디지스트를 따로 다시 쓰지 않음).
 사이트 /improve [승인] → 전략: stocktrade saveRules(새 버전, by improve-card, 카드 만든 버전과 같을 때만)
                      → 시장조사: marketwatch saveSettings(새 버전)
                      → 개발: 디지스트에 올라가 다음 개발 세션이 만든다 → 머지 뒤 [완료 처리]
