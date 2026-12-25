@@ -1,14 +1,14 @@
 // 코인 규칙표 과거 시험 실행 (노트북): cd worker && npm run backtest
 //   - 업비트 공개 캔들 (키 필요 없음, 주문·계좌 없음). 받은 캔들은 worker/data/candles/ 에 저장해 두고 다음엔 모자란 앞쪽만 더 받는다.
 //   - 결과 요약: worker/data/backtest/coin_summary.json → 노트북 mpc-improve 가 디지스트 "0-3" 에 표로 (읽기만).
-//   - 옵션: --days 365 (기간), --fee 0.05 --slip 0.05 (한쪽 %, 업비트 원화 마켓 수수료 0.05%·체결 손해 가정)
+//   - 옵션: --days 365 (모든 봉을 이 기간으로. 없으면 봉마다 BACKTEST_DAYS: 1시간봉 1년·4시간봉 3년·일봉 5년), --fee 0.05 --slip 0.05 (한쪽 %, 업비트 원화 마켓 수수료 0.05%·체결 손해 가정)
 // Firebase·Firestore 를 쓰지 않는다 (DB 한도 영향 없음). AI 를 쓰지 않는다.
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { backtestStrategy, roundTripCostPct } from './backtest.js';
-import { COIN_PRESETS, upbitMarketOf } from './coinPresets.js';
+import { BACKTEST_DAYS, COIN_PRESETS, upbitMarketOf } from './coinPresets.js';
 import { TIMEFRAME_MS } from './strategy.js';
 
 const WORKER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -77,6 +77,7 @@ export function coinSummary(results, { madeAt, days, cost, coins }) {
     strategies: Object.fromEntries(results.map(({ preset, r }) => [preset.id, {
       name: preset.name, timeframe: preset.rules.timeframe, days: r.days, n: r.n, win_pct: r.win_pct, net_mean: r.net_mean,
       first_half: r.first_half, second_half: r.second_half, first_n: r.first_n, second_n: r.second_n, max_dd: r.max_dd, sum: r.sum,
+      hold_h: r.hold_h, base_mean: r.base_mean, base_n: r.base_n, recent_mean: r.recent_mean, recent_n: r.recent_n,
       reasons: r.reasons, verdict: r.verdict,
       per_coin: Object.fromEntries(Object.entries(r.perSymbol).map(([s, x]) => [upbitMarketOf(s), x.missing ? { n: 0, missing: true } : { n: x.n, net_mean: x.net_mean, win_pct: x.win_pct }])),
     }])),
@@ -103,10 +104,10 @@ function loadCache(path) {
 }
 
 async function main() {
-  const days = arg('days', 365);
+  const onlyDays = arg('days', null);
+  const daysOf = (tf) => onlyDays ?? BACKTEST_DAYS[tf] ?? 365;
   const cost = { feePct: arg('fee', 0.05), slipPct: arg('slip', 0.05) };
   const now = Date.now();
-  const since = now - days * 86400e3;
   mkdirSync(resolve(DATA_DIR, 'candles'), { recursive: true });
   mkdirSync(dirname(SUMMARY_PATH), { recursive: true });
 
@@ -119,6 +120,7 @@ async function main() {
   const data = {}; // timeframe → symbol → candles
   for (const [tf, syms] of need) {
     data[tf] = {};
+    const since = now - daysOf(tf) * 86400e3;
     for (const sym of syms) {
       const market = upbitMarketOf(sym);
       const file = resolve(DATA_DIR, 'candles', `${market}_${tf}.json`);
@@ -140,12 +142,13 @@ async function main() {
   const results = COIN_PRESETS.map((preset) => ({ preset, r: backtestStrategy(preset.rules, data[preset.rules.timeframe] || {}, { cost }) }));
   const coins = [...new Set(COIN_PRESETS.flatMap((p) => p.rules.symbols))].map(upbitMarketOf);
   const kst = new Date(now + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
+  const days = Math.max(...[...need.keys()].map(daysOf));
   const summary = coinSummary(results, { madeAt: kst, days, cost, coins });
   writeFileSync(SUMMARY_PATH, JSON.stringify(summary, null, 2));
 
-  console.log(`\n코인 규칙표 과거 시험 — ${days}일 · 왕복 비용 ${summary.cost}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스`);
+  console.log(`\n코인 규칙표 과거 시험 — 최대 ${days}일 · 왕복 비용 ${summary.cost}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스`);
   for (const { preset, r } of results) {
-    console.log(`- ${preset.name}: 거래 ${r.n} · 승률 ${r.win_pct ?? '-'}% · 비용 뺀 평균 ${r.net_mean ?? '-'}% · 앞 ${r.first_half ?? '-'}% · 뒤 ${r.second_half ?? '-'}% · 최대 낙폭 ${r.max_dd}%p → ${r.verdict.verdict} (${r.verdict.why})`);
+    console.log(`- ${preset.name}: 거래 ${r.n} · 승률 ${r.win_pct ?? '-'}% · 비용 뺀 평균 ${r.net_mean ?? '-'}% · 앞 ${r.first_half ?? '-'}% · 뒤 ${r.second_half ?? '-'}% · 최근 1년 ${r.recent_mean ?? '-'}% · 아무 때나 샀다면 ${r.base_mean ?? '-'}% · 최대 낙폭 ${r.max_dd}%p → ${r.verdict.verdict} (${r.verdict.why})`);
   }
   console.log(`\n저장: ${SUMMARY_PATH} (다음 디지스트 "0-3" 에 나옴)`);
 }

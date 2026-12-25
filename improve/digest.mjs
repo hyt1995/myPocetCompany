@@ -73,11 +73,12 @@ export function btData(doc) {
 export function coinBtData(doc) {
   const base = btData(doc);
   if (!base || doc.kind !== 'coin') return null;
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
   const tf = (id) => String(doc.strategies[id]?.timeframe || '');
   return {
     madeAt: base.madeAt, source: String(doc.source || ''), periodDays: typeof doc.period_days === 'number' ? doc.period_days : null,
     coins: Array.isArray(doc.coins) ? doc.coins.map(String).slice(0, 20) : [], cost: base.cost,
-    rows: base.rows.map((r) => ({ ...r, timeframe: tf(r.id) })),
+    rows: base.rows.map((r) => ({ ...r, timeframe: tf(r.id), recent: num(doc.strategies[r.id]?.recent_mean), base: num(doc.strategies[r.id]?.base_mean) })),
   };
 }
 
@@ -97,7 +98,7 @@ export function coinPaperData(doc) {
     members: doc.members.slice(0, 20).map((m) => ({
       id: String(m.id || ''), name: String(m.name || m.id || ''), timeframe: String(m.timeframe || ''), version: num(m.version) ?? 1,
       startAt: num(m.start_at), btVerdict: m.bt_verdict ? String(m.bt_verdict) : null,
-      n: num(m.n) ?? 0, win: num(m.win_pct), net: num(m.net_mean), first: num(m.first_half), second: num(m.second_half), wonSum: num(m.won_sum), dd: num(m.max_dd),
+      n: num(m.n) ?? 0, win: num(m.win_pct), net: num(m.net_mean), first: num(m.first_half), second: num(m.second_half), wonSum: num(m.won_sum), withOpen: num(m.net_with_open), base: num(m.base_mean), dd: num(m.max_dd),
       verdict: String(m.verdict?.label || ''),
       open: (Array.isArray(m.open) ? m.open : []).slice(0, 10).map((o) => ({ coin: String(o.coin || ''), net: num(o.net), entryAt: num(o.entryAt) })),
       missing: (Array.isArray(m.missing) ? m.missing : []).map(String).slice(0, 10),
@@ -134,10 +135,10 @@ export function coinPaperMarkdown(L, cp, run) {
   }
   const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x * 100) / 100}%`);
   L.push(`- 계산 ${cp.madeAt} · 시작 시각 뒤 업비트 봉만 (봉 끝 확인 → 다음 봉 시가, 손절·익절은 봉 저가·고가 = 과거 시험과 같은 계산) · 왕복 비용 ${cp.cost ?? '-'}% · 판정: 거래 ${cp.minTrades}번 또는 시작 뒤 ${cp.minDays}일 → 비용 뺀 평균·앞·뒤 절반 모두 플러스`);
-  L.push('', `| 직원 | 봉 | 시작 | 거래 | 승률 | 비용 뺀 거래당 평균 | 앞 절반 | 뒤 절반 | 합(${Math.round((cp.krwPerTrade || 1_000_000) / 10000)}만 원씩) | 보유 중 | 과거 시험 지금 | 판정 |`, '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  L.push('', `| 직원 | 봉 | 시작 | 거래 | 승률 | 비용 뺀 거래당 평균 | 보유분 포함 | 아무 때나 샀다면 | 앞 절반 | 뒤 절반 | 합(${Math.round((cp.krwPerTrade || 1_000_000) / 10000)}만 원씩) | 보유 중 | 과거 시험 지금 | 판정 |`, '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const m of cp.members) {
     const open = m.open.length ? m.open.map((o) => `${o.coin.replace('KRW-', '')} ${p(o.net)}`).join(', ') : '-';
-    L.push(`| ${m.name}${m.version > 1 ? ` v${m.version}` : ''} | ${m.timeframe || '-'} | ${kstTime(m.startAt)} | ${m.n} | ${m.win == null ? '-' : `${Math.round(m.win)}%`} | ${p(m.net)} | ${p(m.first)} | ${p(m.second)} | ${won(m.wonSum)} | ${open} | ${m.btVerdict || '-'} | **${m.verdict || '-'}** |`);
+    L.push(`| ${m.name}${m.version > 1 ? ` v${m.version}` : ''} | ${m.timeframe || '-'} | ${kstTime(m.startAt)} | ${m.n} | ${m.win == null ? '-' : `${Math.round(m.win)}%`} | ${p(m.net)} | ${p(m.withOpen)} | ${p(m.base)} | ${p(m.first)} | ${p(m.second)} | ${won(m.wonSum)} | ${open} | ${m.btVerdict || '-'} | **${m.verdict || '-'}** |`);
   }
   const miss = cp.members.filter((m) => m.missing.length);
   for (const m of miss) L.push(`- ${m.name}: 이번 계산에서 빠진 코인 ${m.missing.join(', ')} (캔들 받기 실패)`);
@@ -226,9 +227,10 @@ export function digestMarkdown(d) {
   if (!cb) L.push(cr && !cr.ok ? '- 아직 결과 없음 (위 실패 이유 확인, 6시간 뒤 다시 시도). 직접 돌리려면 노트북에서 `cd worker && npm run backtest`.' : '- 아직 없음: 노트북 mpc-improve 가 [업데이트] 뒤 켤 때·매일 05:20 자동으로 돌려요 (직접: `cd worker && npm run backtest`). 결과는 다음 디지스트부터 보여요.');
   else {
     const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x * 100) / 100}%`);
-    L.push(`- 시험 ${cb.madeAt} · ${cb.source || '업비트'} ${cb.periodDays ?? '-'}일 · 코인 ${cb.coins.length}개 · 왕복 비용 ${cb.cost ?? '-'}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스 → 통과한 규칙표만 코인 모의 직원(0-4)으로 자동 시작`);
-    L.push('', '| 규칙표 | 봉 | 거래 | 승률 | 비용 뺀 평균 | 앞 절반 | 뒤 절반 | 최대 낙폭 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
-    for (const r of cb.rows) L.push(`| ${r.name} | ${r.timeframe || '-'} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.first)} | ${p(r.second)} | ${r.dd == null ? '-' : `${r.dd}%p`} | **${r.verdict || '-'}** ${r.why} |`);
+    L.push(`- 시험 ${cb.madeAt} · ${cb.source || '업비트'} 최대 ${cb.periodDays ?? '-'}일 · 코인 ${cb.coins.length}개 · 왕복 비용 ${cb.cost ?? '-'}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스 → 통과한 규칙표만 코인 모의 직원(0-4)으로 자동 시작`);
+    L.push("- '아무 때나 샀다면' = 조건 없이 사고 손절·익절·평균 보유시간은 같게 한 대조군. 통과여도 이보다 낮으면 사는 조건이 값을 못 한 것. '최근 1년'이 마이너스면 요즘 장에는 안 맞는 것");
+    L.push('', '| 규칙표 | 봉 | 시험한 날 | 거래 | 승률 | 비용 뺀 평균 | 아무 때나 샀다면 | 최근 1년 | 앞 절반 | 뒤 절반 | 최대 낙폭 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const r of cb.rows) L.push(`| ${r.name} | ${r.timeframe || '-'} | ${r.days} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.base)} | ${p(r.recent)} | ${p(r.first)} | ${p(r.second)} | ${r.dd == null ? '-' : `${r.dd}%p`} | **${r.verdict || '-'}** ${r.why} |`);
   }
   L.push('');
 

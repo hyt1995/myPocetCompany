@@ -72,7 +72,7 @@ export async function runPaper({ now = Date.now(), getJsonFn = getJson, cost = D
   for (const p of COIN_PRESETS) {
     const m = state.members[p.id];
     if (!m || m.gone) continue;
-    results[p.id] = paperMember(p, series[p.rules.timeframe] || {}, { startAt: m.startAt, now, cost });
+    results[p.id] = paperMember(p, series[p.rules.timeframe] || {}, { startAt: m.startAt, now, cost, holdHours: bt?.strategies?.[p.id]?.hold_h ?? null });
   }
   const summary = paperSummary({ presets: COIN_PRESETS, state, results, coinSummary: bt, madeAt: kst(now), cost });
   writeFileSync(summaryPath, JSON.stringify(summary, null, 2));

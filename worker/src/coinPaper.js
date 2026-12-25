@@ -10,7 +10,7 @@
 //   계산은 매번 시작 시각부터 다시 하므로, 노트북이 꺼져 있던 동안의 봉도 켜면 같은 결과로 따라잡는다.
 // 돈: 실제 주문 없음, 키 없음, Firestore·AI 안 씀. 한 번에 100만 원어치 샀다고 보고 원으로도 적는다 (%가 기준).
 
-import { DEFAULT_COST, roundTripCostPct, simulate, summarizeTrades } from './backtest.js';
+import { DEFAULT_COST, baselineRules, roundTripCostPct, simulate, summarizeTrades } from './backtest.js';
 import { upbitMarketOf } from './coinPresets.js';
 import { TIMEFRAME_MS } from './strategy.js';
 
@@ -49,30 +49,46 @@ export function syncRoster(state, { presets, passed, btMadeAt = null, now = Date
 }
 
 // 모의 판정 (improve/analyze.mjs verdictOf 와 같은 말). 기간은 시작 시각부터 센다.
-export function paperVerdict(s, { startAt, now }) {
+//   withOpen: 보유 중인 것을 지금 종가에 판 셈 친 요약. 거래 20번이 안 됐는데 2주가 지나 판정할 때는 이것으로 본다 —
+//     추세 규칙은 진 거래를 먼저 팔고 이긴 거래는 들고 있어서, 판 거래만 보면 나쁘게 나온다.
+//   baseMean: 같은 기간 '아무 때나' 산 대조군 평균. 이보다 못하면 플러스여도 실전 후보로 치지 않는다.
+export function paperVerdict(s, { startAt, now, withOpen = s, baseMean = null }) {
   const days = Math.max(0, Math.floor((now - startAt) / DAY));
-  const plus = s.net_mean > 0 && s.first_half > 0 && s.second_half > 0;
-  const ready = s.n >= PAPER_MIN_TRADES || (s.n > 0 && days >= PAPER_MIN_DAYS);
-  if (!s.n) return { state: 'none', label: `거래 없음 (시작 뒤 ${days}일)`, days };
+  const byCount = s.n >= PAPER_MIN_TRADES;
+  const j = byCount ? s : withOpen;
+  const plus = j.net_mean > 0 && j.first_half > 0 && j.second_half > 0;
+  const ready = byCount || (j.n > 0 && days >= PAPER_MIN_DAYS);
+  if (!j.n) return { state: 'none', label: `거래 없음 (시작 뒤 ${days}일)`, days };
   if (!ready) return { state: 'pending', label: `판정 전 (거래 ${s.n}/${PAPER_MIN_TRADES} · ${days}/${PAPER_MIN_DAYS}일)`, days };
-  if (plus && s.n >= PAPER_MIN_TRADES) return { state: 'pass', label: '통과 — 실전 후보 기준 충족 (사장님 승인 필요)', days };
+  if (j.first_half == null || j.second_half == null) return { state: 'pending', label: `판정 보류 — 앞·뒤 절반 중 한쪽에 거래 없음 (거래 ${s.n}/${PAPER_MIN_TRADES} · ${days}일)`, days };
+  if (plus && baseMean != null && j.net_mean <= baseMean) return { state: 'plus', label: '플러스지만 아무 때나 산 대조군보다 못함 — 실전 후보 아님', days };
+  if (plus && byCount) return { state: 'pass', label: '통과 — 실전 후보 기준 충족 (사장님 승인 필요)', days };
   if (plus) return { state: 'plus', label: `플러스지만 거래 ${s.n}번 (${PAPER_MIN_TRADES}번 필요)`, days };
   return { state: 'fail', label: '탈락 — 비용 뺀 평균 또는 앞·뒤 절반이 0 이하', days };
 }
 
 // 직원 1명 계산. series: { 'BTCUSDT': 완성 봉[] } (시작 시각 앞 WARMUP_BARS 봉 포함)
-export function paperMember(preset, series, { startAt, now = Date.now(), cost = DEFAULT_COST }) {
+export function paperMember(preset, series, { startAt, now = Date.now(), cost = DEFAULT_COST, holdHours = null }) {
   const trades = [];
   const open = [];
   const missing = [];
+  const base = baselineRules(preset.rules, holdHours); // 대조군 (보유시간은 과거 시험의 평균)
+  const baseTrades = [];
   for (const sym of preset.rules.symbols || []) {
     const candles = series[sym];
     if (!candles?.length) { missing.push(upbitMarketOf(sym)); continue; }
     const r = simulate(preset.rules, candles, { cost, symbol: sym, startAt });
     trades.push(...r.trades);
     if (r.open) open.push(r.open);
+    if (base) {
+      const b = simulate(base, candles, { cost, symbol: sym, startAt });
+      baseTrades.push(...b.trades, ...(b.open ? [b.open] : []));
+    }
   }
-  const s = summarizeTrades(trades, { from: startAt, to: now });
+  const span = { from: startAt, to: now };
+  const s = summarizeTrades(trades, span);
+  const withOpen = summarizeTrades([...trades, ...open], span);
+  const baseMean = summarizeTrades(baseTrades, span).net_mean;
   const reasons = {};
   for (const t of trades) reasons[t.reason] = (reasons[t.reason] || 0) + 1;
   const krw = (x) => (x == null ? null : Math.round((x / 100) * PAPER_KRW_PER_TRADE));
@@ -80,7 +96,9 @@ export function paperMember(preset, series, { startAt, now = Date.now(), cost = 
     ...s,
     won_sum: krw(s.sum),
     reasons,
-    verdict: paperVerdict(s, { startAt, now }),
+    net_with_open: withOpen.net_mean,
+    base_mean: baseMean,
+    verdict: paperVerdict(s, { startAt, now, withOpen, baseMean }),
     missing,
     open: open.map((o) => ({ coin: upbitMarketOf(o.symbol), entryAt: o.entryAt, entry: o.entry, last: o.last, net: r2(o.net) })),
     recent: [...trades].sort((a, b) => b.exitAt - a.exitAt).slice(0, 8)
@@ -126,6 +144,7 @@ export function paperSummary({ presets, state, results, coinSummary, madeAt, cos
           bt_verdict: bt[p.id]?.verdict?.verdict || null,
           ...(r ? {
             n: r.n, win_pct: r.win_pct, net_mean: r.net_mean, first_half: r.first_half, second_half: r.second_half, sum: r.sum, won_sum: r.won_sum, max_dd: r.max_dd,
+            net_with_open: r.net_with_open, base_mean: r.base_mean,
             reasons: r.reasons, verdict: r.verdict, missing: r.missing, open: r.open, recent: r.recent,
           } : { n: 0, verdict: { state: 'none', label: '아직 계산 못 함' } }),
         };

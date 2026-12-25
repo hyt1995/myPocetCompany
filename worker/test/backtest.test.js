@@ -1,7 +1,7 @@
 // 코인 규칙표 과거 시험 테스트 (외부 연결 없음)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backtestStrategy, netPct, roundTripCostPct, runBacktest, summarizeTrades, verdictOf } from '../src/backtest.js';
+import { backtestStrategy, netPct, roundTripCostPct, runBacktest, summarizeTrades, verdictOf, avgHoldHours, baselineRules } from '../src/backtest.js';
 import { coinSummary, dropOpenCandle, fetchUpbitCandles, upbitRowsToCandles } from '../src/backtest-cli.js';
 import { validateRules } from '../src/capabilities.js';
 import { COIN_PRESETS, upbitMarketOf } from '../src/coinPresets.js';
@@ -132,4 +132,30 @@ test('업비트 캔들: 최신이 앞인 응답을 시간순으로, 200개씩 �
   assert.equal(again.length, 450);
   assert.equal(urls.length, 1, '최근 뒤쪽만 한 번 더');
   assert.equal(dropOpenCandle(got, '1h', T0 + 449 * H + 10).length, 449);
+});
+
+test('대조군: 언제나 사고 손절·익절은 같고 평균 보유시간에 판다, 최근 1년 평균은 마지막 365일에 산 거래만', () => {
+  const p = COIN_PRESETS[0];
+  assert.equal(baselineRules(p.rules, null), null);
+  const b = baselineRules(p.rules, 24);
+  assert.deepEqual(b.exit, { stopLossPct: p.rules.exit.stopLossPct, takeProfitPct: p.rules.exit.takeProfitPct, maxHoldHours: 24 });
+  assert.equal(avgHoldHours([{ entryAt: 0, exitAt: 3 * H }, { entryAt: 0, exitAt: 6 * H }], '1h'), 5);
+  assert.equal(avgHoldHours([], '1h'), null);
+  const c = fake(1500, 3);
+  const r = backtestStrategy(p.rules, { BTCUSDT: c });
+  const nets = runBacktest(baselineRules(p.rules, r.hold_h), c).map((t) => t.net);
+  assert.equal(r.base_n, nets.length);
+  assert.ok(r.base_n > r.n, '대조군은 쉬지 않고 사므로 거래가 더 많다');
+  assert.equal(r.recent_n, r.n, '1500시간은 1년 안');
+});
+
+test('일봉 후보: 사고파는 날이 규칙 그대로 (28일 전보다 비싸짐 → 다음 날 시가에 삼)', () => {
+  const p = COIN_PRESETS.find((x) => x.id === 'coin_mom28_1d');
+  const px = (i) => (i < 40 ? 100 - i * 0.1 : i < 60 ? 96 + (i - 40) * 2 : 134 - (i - 60) * 2);
+  const c = Array.from({ length: 100 }, (_, i) => ({ time: T0 + i * 24 * H, open: px(i), high: px(i) + 0.01, low: px(i) - 0.01, close: px(i), volume: 1 }));
+  const t = runBacktest(p.rules, c);
+  assert.equal(t.length, 1);
+  const cross = c.findIndex((x, i) => i >= 29 && c[i - 1].close <= c[i - 29].close && x.close > c[i - 28].close);
+  assert.equal(t[0].entryAt, c[cross + 1].time);
+  assert.equal(t[0].entry, c[cross + 1].open);
 });

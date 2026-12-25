@@ -9,6 +9,8 @@
 //    같은 봉에서 둘 다 닿으면 손절로 본다 (보수적). 그다음 최대 보유시간·청산 조건은 봉 종가 확인 → 다음 봉 시가에 판다.
 //  - 종목마다 따로 (한 종목에 한 번에 1개, 물타기 없음). 동시 보유 한도는 보지 않는다 (종목별 신호의 질만 잰다).
 //  - 비용: 수수료(한쪽) + 체결 손해(한쪽)를 살 때·팔 때 둘 다. 업비트 원화 마켓 수수료 0.05% (2026-11 기준), 체결 손해 0.05% 가정.
+//  - 대조군: 같은 손절·익절 + 이 규칙표의 평균 보유시간으로 '아무 때나' 산 결과(baselineRules). 코인은 크게 오른 구간이 섞이면
+//    조건 없이 사도 평균이 플러스라, 대조군보다 나아야 '사는 조건'이 값을 한 것이다. 과거 시험 판정은 바꾸지 않고 옆에 적는다.
 //  - 판정: 거래 100번 이상 + 비용 뺀 거래당 평균·기간 앞 절반·뒤 절반 모두 플러스 = 통과 (stocklab 주식 과거 시험과 같은 기준).
 
 import { checkCondition, TIMEFRAME_MS } from './strategy.js';
@@ -119,6 +121,24 @@ export function verdictOf(s, minN = MIN_TRADES) {
   return { verdict: ok ? '통과' : '탈락', why: `평균 ${p(s.net_mean)}, 앞 ${p(s.first_half)} · 뒤 ${p(s.second_half)}` };
 }
 
+// 대조군 규칙표: 언제나 참인 조건으로 사고, 손절·익절은 그대로, 청산 조건 대신 평균 보유시간(holdHours)에 판다.
+export function baselineRules(rules, holdHours) {
+  if (!(holdHours > 0)) return null;
+  const { stopLossPct, takeProfitPct } = rules.exit || {};
+  return {
+    ...rules,
+    entry: { logic: 'all', conditions: [{ indicator: 'price', params: {}, op: '>', value: 0 }] },
+    exit: { stopLossPct, ...(takeProfitPct ? { takeProfitPct } : {}), maxHoldHours: holdHours },
+  };
+}
+
+// 거래들의 평균 보유시간 (봉 단위로 올림, 최소 1봉)
+export function avgHoldHours(trades, timeframe) {
+  if (!trades.length) return null;
+  const barH = TIMEFRAME_MS[timeframe] / 3600e3;
+  return Math.max(1, Math.round(mean(trades.map((t) => (t.exitAt - t.entryAt) / 3600e3)) / barH)) * barH;
+}
+
 // 규칙표 1개를 여러 종목에. series: { 'BTCUSDT': candles, ... }
 export function backtestStrategy(rules, seriesBySymbol, { cost = DEFAULT_COST, minN = MIN_TRADES } = {}) {
   const trades = [];
@@ -137,5 +157,10 @@ export function backtestStrategy(rules, seriesBySymbol, { cost = DEFAULT_COST, m
   const s = summarizeTrades(trades, span);
   const reasons = {};
   for (const t of trades) reasons[t.reason] = (reasons[t.reason] || 0) + 1;
-  return { ...s, days: span.from != null ? Math.round((span.to - span.from) / 86400e3) : 0, reasons, perSymbol, verdict: verdictOf(s, minN), trades };
+  const holdH = avgHoldHours(trades, rules.timeframe);
+  const base = baselineRules(rules, holdH);
+  const baseNets = base ? (rules.symbols || []).flatMap((sym) => (seriesBySymbol[sym]?.length ? runBacktest(base, seriesBySymbol[sym], { cost, symbol: sym }) : [])).map((t) => t.net) : [];
+  const recent = trades.filter((t) => t.entryAt >= to - 365 * 86400e3).map((t) => t.net);
+  const extra = { hold_h: holdH, base_mean: r2(mean(baseNets)), base_n: baseNets.length, recent_mean: r2(mean(recent)), recent_n: recent.length };
+  return { ...s, ...extra, days: span.from != null ? Math.round((span.to - span.from) / 86400e3) : 0, reasons, perSymbol, verdict: verdictOf(s, minN), trades };
 }

@@ -27,7 +27,7 @@ export const DIGEST_REFRESH_MIN = [5 * 60 + 50, 18 * 60 + 40]; // 06:00·19:00 �
 export const COIN_BT_AT_MIN = 5 * 60 + 20;
 export const COIN_BT_MAX_AGE_H = 20; // 결과 파일이 이보다 오래됐으면 (켤 때·05:20) 다시 돌린다
 export const COIN_BT_RETRY_H = 6; // 실패했으면 이 시간 안에는 다시 시도하지 않는다 (업비트에 계속 묻지 않게)
-export const COIN_BT_TIMEOUT_MIN = 20; // 이보다 오래 걸리면 멈춘다 (처음엔 1년치 캔들 약 450번 요청, 2~3분 예상)
+export const COIN_BT_TIMEOUT_MIN = 20; // 이보다 오래 걸리면 멈춘다 (처음엔 1시간봉 1년·4시간봉 3년·일봉 5년 약 700번 요청, 3~5분 예상)
 // 코인 모의 직원 (2026-12-25 저녁): 과거 시험 '통과' 규칙표만, 업비트 공개 캔들로 시작 시각 뒤 봉에 모의매매 (worker/src/coinpaper-cli.js).
 // 매시간 :03 (1시간봉이 끝난 직후) + 켤 때·과거 시험 뒤에 자식 프로세스로 띄운다. 통과한 규칙표가 없으면 업비트에 묻지 않고 바로 끝난다.
 export const COIN_PAPER_AT_MIN_OF_HOUR = 3;

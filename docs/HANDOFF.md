@@ -63,7 +63,7 @@ docs/HANDOFF.md → docs/PLAN.md → docs/DIRECTIVE.md → CLAUDE.md → docs/TR
 
 ## 6. 지금 열린 것 (2026-12-25)
 - 머지 대기: `feat/trading-scoreboard` — 판정 성적표(0-A)·뉴스 보도 후 몇 분 성적(0-B)·수급 404 다시 안 묻기·코인 과거 시험 매일 05:20 자동·
-  코인 모의 직원(과거 시험 통과 규칙표만, 매시간, 디지스트 0-4) + 이 문서들.
+  코인 모의 직원(과거 시험 통과 규칙표만, 매시간, 디지스트 0-4)·코인 일봉 추세 후보 3개와 대조군 비교 + 이 문서들.
 - 지워도 되는 옛 브랜치(사장님이 GitHub 에서): `feat/ops-lockfile`(필요 없어짐), `feat/trading-theme-followers`(메모뿐), 그리고 main 에 다 들어간 브랜치들.
   미머지지만 보관할 가치 있는 것: `feat/trading-improve-stock`(단계 B 기록), `feat/manual`, `feat/handoff-doc`, `feat/secretary-handoff`, `feat/stock-research` — 지우기 전 태그 권장.
 - 예약 작업: "투자운영사업부 아침 개발" 매일 06:00, "저녁 개발" 18:48 (둘 다 같은 순서, 결과는 폰 알림).

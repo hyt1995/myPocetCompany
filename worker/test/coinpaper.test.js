@@ -158,3 +158,22 @@ test('실행: 통과 없음이면 업비트에 안 묻고 끝, 통과하면 직�
   const cached = JSON.parse(readFileSync(join(dir, 'candles', 'KRW-BTC_1h.json'), 'utf8'));
   assert.ok(cached.length >= WARMUP_BARS);
 });
+
+test('2주 판정은 보유분까지, 한쪽 절반이 비면 보류, 대조군보다 못하면 실전 후보 아님', () => {
+  const late = { startAt: T0, now: T0 + 15 * D };
+  const losers = { n: 3, net_mean: -2, first_half: -2, second_half: -2 };
+  assert.equal(paperVerdict(losers, late).state, 'fail');
+  assert.equal(paperVerdict(losers, { ...late, withOpen: { n: 6, net_mean: 1, first_half: 1, second_half: 1 } }).state, 'plus', '들고 있는 이익까지 본다');
+  assert.equal(paperVerdict({ n: 0 }, { ...late, withOpen: { n: 1, net_mean: 2, first_half: 2, second_half: null } }).state, 'pending');
+  const good = { n: 25, net_mean: 0.5, first_half: 0.4, second_half: 0.6 };
+  assert.equal(paperVerdict(good, { ...late, baseMean: 0.2 }).state, 'pass');
+  assert.equal(paperVerdict(good, { ...late, baseMean: 0.8 }).state, 'plus');
+  assert.equal(paperVerdict(good, { ...late, withOpen: { n: 26, net_mean: -1, first_half: 1, second_half: -1 } }).state, 'pass', '20번 넘으면 판 거래로');
+});
+
+test('직원 계산에 대조군·보유분 포함 평균 (보유시간을 모르면 대조군 없음)', () => {
+  const series = { BTCUSDT: fake(900, 3) };
+  const o = { startAt: series.BTCUSDT[WARMUP_BARS].time, now: series.BTCUSDT.at(-1).time + H };
+  assert.equal(typeof paperMember(rsi, series, { ...o, holdHours: 10 }).base_mean, 'number');
+  assert.equal(paperMember(rsi, series, o).base_mean, null);
+});

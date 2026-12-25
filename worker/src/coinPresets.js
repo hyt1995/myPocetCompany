@@ -7,6 +7,8 @@
 
 const SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'XRPUSDT', 'SOLUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT', 'LINKUSDT'];
 const position = { quoteAmountUsdt: 20, maxOpenPositions: 8 };
+// 과거 시험 기간(일): 봉이 길수록 거래가 드물어 1년으로는 100번을 못 채운다 → 길게. 1시간봉은 업비트 요청 수 때문에 1년.
+export const BACKTEST_DAYS = { '1h': 365, '4h': 1095, '1d': 1825 };
 const base = (timeframe, checkEveryMinutes) => ({ market: 'binance_spot', symbols: SYMBOLS, timeframe, checkEveryMinutes, position });
 
 export const COIN_PRESETS = [
@@ -71,6 +73,39 @@ export const COIN_PRESETS = [
         ],
       },
       exit: { stopLossPct: 5, maxHoldHours: 336, logic: 'any', conditions: [{ indicator: 'macd_hist', params: { fast: 12, slow: 26, signal: 9 }, op: 'crosses_below', value: 0 }] },
+    },
+  },
+  // ---- 일봉 추세 3개 (2026-12-25 밤). 1시간봉보다 거래가 적어 왕복 비용 0.2% 의 짐이 작고, 비용을 넣고도 코인 추세·시계열 모멘텀이
+  // 남는다는 연구가 있다 (Zarattini 외 2025 "Catching Crypto Trends", Han·Kang·Ryu "Time-Series and Cross-Sectional Momentum…").
+  // 업비트 일봉은 한국 시간 09:00 에 끝난다. 승률은 20~35% 로 낮고 가끔 크게 버는 모양이라 연속 손실이 흔하다.
+  {
+    id: 'coin_mom28_1d',
+    name: '4주 모멘텀 (일봉)',
+    why: '28일 전보다 비싸지는 순간 사고, 다시 싸지면 판다. 시계열 모멘텀의 기본형.',
+    rules: {
+      ...base('1d', 1440),
+      entry: { logic: 'all', conditions: [{ indicator: 'price_change_pct', params: { lookbackBars: 28 }, op: 'crosses_above', value: 0 }] },
+      exit: { stopLossPct: 10, logic: 'any', conditions: [{ indicator: 'price_change_pct', params: { lookbackBars: 28 }, op: '<', value: 0 }] },
+    },
+  },
+  {
+    id: 'coin_sma20_1d',
+    name: '20일선 추세 (일봉)',
+    why: '종가가 20일 이동평균 위로 올라서면 사고, 아래로 내려가면 판다. 가장 단순한 추세 추종.',
+    rules: {
+      ...base('1d', 1440),
+      entry: { logic: 'all', conditions: [{ indicator: 'price', op: 'crosses_above', value: { indicator: 'sma', params: { period: 20 } } }] },
+      exit: { stopLossPct: 10, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'sma', params: { period: 20 } } }] },
+    },
+  },
+  {
+    id: 'coin_bb_break_1d',
+    name: '볼린저 상단 돌파 (일봉)',
+    why: '평소 폭(20일, 표준편차 2배)을 위로 뚫은 강한 상승만 사고, 중간선(20일 평균) 아래로 내려가면 판다.',
+    rules: {
+      ...base('1d', 1440),
+      entry: { logic: 'all', conditions: [{ indicator: 'bollinger_pct_b', params: { period: 20, stdDev: 2 }, op: 'crosses_above', value: 1 }] },
+      exit: { stopLossPct: 10, logic: 'any', conditions: [{ indicator: 'bollinger_pct_b', params: { period: 20, stdDev: 2 }, op: '<', value: 0.5 }] },
     },
   },
 ];
