@@ -47,6 +47,10 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   사는 순간(선택) `entry.setup: orb` = 시가 범위 돌파 (토스 1분봉 → 5분봉, day-trader-skill-kr 진입 타이머를 옮긴 `stocktrade/setups.mjs`, 출처 `stocktrade/THIRD_PARTY_NOTICES.md`).
   직원은 실제 주문을 내지 않는다. 테스트 `npm run test:stocktrade`.
 
+- 업비트 코인 실제 매매: `cointrade/` (별도 모듈, `/coins`) + 노트북 `worker/src/upbit/` (mpc-worker 안, 바이낸스와 따로). **사장님 버튼의 시장가 매수·매도만**, 자동 매매 없음, 기본 꺼짐.
+  확인창 → `COMMAND_SIGNING_SECRET` 서명 → 노트북이 서명·5분·`UPBIT_LIVE_ENABLED`(기본 false)·1번/하루 매수 한도·가격 2%·잔고를 확인 → 한 번만 보냄 (재전송 없음, 명령 id = 업비트 identifier).
+  한도·중복 판단은 Firestore 가 아니라 노트북 장부 `worker/data/upbit/journal.json`. 업비트 키는 노트북 `worker/.env` 에만 (허용 IP). 테스트 `npm run test:cointrade` + worker `npm test`.
+
 - 매일 개선 루프: `improve/` (별도 모듈, `/improve`). **계산은 노트북 프로그램 `improve/agent` (pm2 `mpc-improve`)** 가 장 운영일 15:40 에 한다
   (꺼져 있었으면 켤 때 따라잡음, `/improve` [지금 분석] 은 `mpc_imp_status/request` 리스너). 원자료 14일(장중 하루 기록·모의 체결의 entryContext)은
   노트북 파일 `stocktrade/worker/data/review/` (mpc-stock 이 씀, 14일 지나면 지움). 손실 원인을 나누고 제안 카드(전략 수정 / 시장조사 수정 / 개발 필요, 하루 최대 3장)
@@ -109,6 +113,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 시장조사 프로그램: `mpc_rsh_runs` (조사 1번 = 문서 1개: 키워드·결과 rows·진행 cursor) — `research/` 모듈만 쓴다
 - 국내 주식 매매: `mpc_stk_members` (+ `versions/v*`), `mpc_stk_ledger`, `mpc_stk_positions`, `mpc_stk_trades`, `mpc_stk_commands`, `mpc_stk_account/live`, `mpc_stk_status/worker` — `stocktrade/` 모듈만 쓴다.
   장중 하루 기록(5분 가격·후보·분위기·직원별 매수/안 산 이유)과 모의 체결 사본은 **노트북 파일** `stocktrade/worker/data/review/{days,fills}/` (14일, `stocktrade/review.mjs`). `mpc_stk_days` 는 12/18 부터 안 씀 (예전 문서는 처음 한 번 파일로 옮길 때만 읽음)
+- 업비트 코인 매매: `mpc_coin_commands`, `mpc_coin_trades` (문서 id = 명령 id), `mpc_coin_status/{worker|account}` — `cointrade/`·`worker/src/upbit/` 만 쓴다
 - 시장 현황판: `mpc_mw_latest/{coin|stock|brief}`, `mpc_mw_snapshots`, `mpc_mw_briefs`, `mpc_mw_status/{collector|request}`, `mpc_mw_settings/{current|v*}` — `marketwatch/` 모듈만 쓴다 (매매 프로그램은 읽기만)
 - 매일 개선 루프: `mpc_imp_cards` (제안 카드), `mpc_imp_runs/{날짜}` (하루 분석 요약), `mpc_imp_digest/latest` (디지스트), `mpc_imp_status/{run|request|agent}` (잠금·노트북 요청·노트북 상태) — `improve/` 모듈만 쓴다.
   주식·현황판 자료는 각 모듈의 공개 입구로만 읽고 바꾼다 (사이트 `stocktrade/index.js`·`marketwatch/index.js`, 노트북 `stocktrade/laptop.mjs`·`marketwatch/laptop.mjs` ← `improve/core/laptop.mjs`)
@@ -130,7 +135,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   직원 화면 탭: 학습(사진·URL·글) → 전략(버전·승인) → 프로그램(모드, 지금 실행, 모의/실제 매매) → 현황(수익률·보유·내역) → 대화·지침.
   부서 화면: 직원 목록(모의 수익률 순), [+ 직원 추가], 부서 공통 지침, 노트북 연결 상태.
 
-## 분리된 모듈 (marketing/, research/, board/, ops/, secretary/, marketwatch/, stocktrade/, improve/)
+## 분리된 모듈 (marketing/, research/, board/, ops/, secretary/, marketwatch/, stocktrade/, improve/, cointrade/)
 - **다른 기능을 고칠 때 모듈 폴더는 건드리지 않는다. 모듈을 고칠 때는 그 폴더 안에서만 고친다.**
 - `marketing/` = 마케팅사업부 (화면·API·데이터·지침). 구조는 `marketing/README.md`.
 - `research/` = 시장조사 프로그램 (네이버 숫자를 재는 고정 프로그램, AI 없음). 구조는 `research/README.md`.
@@ -153,7 +158,8 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `marketwatch/` = 시장 현황판 (수집기·화면·AI 분석·조사 설정). 구조는 `marketwatch/README.md`. 게시판은 `board/index.js` 공개 입구로만.
 - `stocktrade/` = 국내 주식 매매 (노트북 프로그램·화면·규칙표·실제 주문). 구조는 `stocktrade/README.md`. 시장 현황판 문서는 읽기만 (컬렉션 이름은 `MARKET_DOCS`).
 - `improve/` = 매일 개선 루프 (손실 원인·제안 카드·디지스트). 구조는 `improve/README.md`.
-- 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`, 노트북 관리 `mpc_ops_`, 비서 `mpc_sec_`, 시장 현황판 `mpc_mw_`, 국내 주식 매매 `mpc_stk_`, 개선 루프 `mpc_imp_`. 공용 `COL` 에 넣지 않는다.
+- `cointrade/` = 업비트 코인 실제 매매 (화면·API·서명·약속). 구조는 `cointrade/README.md`.
+- 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`, 노트북 관리 `mpc_ops_`, 비서 `mpc_sec_`, 시장 현황판 `mpc_mw_`, 국내 주식 매매 `mpc_stk_`, 개선 루프 `mpc_imp_`, 업비트 코인 매매 `mpc_coin_`. 공용 `COL` 에 넣지 않는다.
 - Vercel Cron: `vercel.json` → `/api/market/cron/analyze-1·2·3` (시장 현황판 AI 분석, 한국 08:50·12:20·16:20, 2시간 안 재실행 무시),
   `/api/marketing/cron/[job]`. (매일 개선 분석 크론은 12/18 에 없앰 — 노트북 mpc-improve 가 15:40 에 한다) 브리핑 weekly·weekly-2·weekly-3 (월 06·07·08시 한국, 함수 300초 안에서 이어서 진행), 검색어 기록 trends-1·2·3 (매일 09·15·21시).
   보호: `CRON_SECRET` 이 있으면 그 값, 없으면 브리핑은 월요일에만 + 주 1회 잠금, 검색어는 2시간 간격. Hobby 는 크론마다 하루 1번까지.

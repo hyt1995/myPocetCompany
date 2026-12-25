@@ -35,6 +35,10 @@ export default function Home() {
         국내 주식 매매 (모의매매·실제 주문) →
       </Link>
 
+      <Link href="/coins" className="enter">
+        코인 매매 (업비트 실제 주문) →
+      </Link>
+
       <Link href="/board" className="enter">
         회사 게시판 (부서 보고서) →
       </Link>

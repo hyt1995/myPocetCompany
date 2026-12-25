@@ -2,7 +2,7 @@
 // 규칙을 어기면 빌드가 실패해서 Vercel 에 배포되지 않는다.
 //
 // 모듈: marketing/ (마케팅사업부), research/ (시장조사 프로그램), board/ (회사 게시판), ops/ (노트북 관리), secretary/ (비서),
-//       marketwatch/ (시장 현황판), stocktrade/ (국내 주식 매매), improve/ (매일 개선 루프)
+//       marketwatch/ (시장 현황판), stocktrade/ (국내 주식 매매), improve/ (매일 개선 루프), cointrade/ (업비트 코인 매매)
 //
 // 규칙
 // 1. 모듈 안의 파일은 자기 모듈 안의 파일만 가져온다. (npm 패키지·node 내장은 괜찮다)
@@ -70,6 +70,12 @@ const MODULES = [
     label: '매일 개선 루프',
     wires: ['app/improve', 'app/api/improve'],
     entries: ['improve/client.js'],
+  },
+  {
+    dir: 'cointrade',
+    label: '업비트 코인 매매',
+    wires: ['app/coins', 'app/api/coins'],
+    entries: ['cointrade/client.js'], // 노트북 worker/src/upbit 은 protocol.mjs·signing.mjs 를 직접 가져온다 (worker 는 검사 밖)
   },
 ];
 const ALLOWED_SHARED_IMPORTS = [

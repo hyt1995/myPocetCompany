@@ -38,6 +38,20 @@ npm run coinpaper           # 보통은 mpc-improve 가 매시간 :03 에 자동
 - **안 하는 것:** 실제 주문·키·계좌·Firebase·AI. 바이낸스 mpc-worker 와 따로 (사이트 직원 화면에는 아직 안 보이고 디지스트 "0-4" 에만).
 - 파일: 명부 `data/coinpaper/state.json`, 결과 `data/coinpaper/summary.json`, 캔들은 과거 시험과 같은 `data/candles/` (새 봉만 더 받음).
 
+## 업비트 실제 주문 (사이트 `/coins`, 2026-12-25 밤, 기본 꺼짐)
+
+사장님이 누른 시장가 매수·매도만. 코드는 `src/upbit/`, 약속·서명은 저장소 `cointrade/`.
+
+1. 업비트 → Open API 관리: 권한은 **자산조회·주문조회·주문하기만** (출금 끔), 허용 IP 에 이 노트북 공인 IP (`curl -4 ifconfig.me`).
+2. `worker/.env` 에 `UPBIT_ACCESS_KEY`, `UPBIT_SECRET_KEY`. `COMMAND_SIGNING_SECRET` 은 Vercel 과 같은 값.
+3. 노트북 관리에서 mpc-worker [재시작] → `/coins` 에 잔고가 보이는지 확인 (아직 주문은 꺼짐).
+4. `.env` 의 `UPBIT_LIVE_ENABLED=true` → [재시작] → 6,000원쯤 사고 [전부 팔기] 로 확인.
+
+- 매수 한도: `UPBIT_LIVE_MAX_ORDER_KRW`(기본 5만 원)·`UPBIT_LIVE_MAX_DAILY_KRW`(기본 20만 원). 매도는 한도 없음, 계좌에 있는 그 코인을 판다. 손절 주문은 안 걸림.
+- 응답이 끊기면 다시 보내지 않고 조회만 한다. 확인이 안 되면 '모름'으로 두고 한도에는 쓴 것으로 센다.
+- 장부 `data/upbit/journal.json` 을 지우지 않는다 (중복 주문 방지·하루 한도의 기준).
+- 바로 멈추기: 노트북 관리에서 mpc-worker [끄기].
+
 ## 처음 설치 (Ubuntu 20.04)
 
 ```bash

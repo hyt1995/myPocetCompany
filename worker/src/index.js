@@ -13,6 +13,7 @@ import { heartbeat, initDb, onPendingCommands, onTradingMembers } from './db.js'
 import { log } from './log.js';
 import { enqueue } from './queue.js';
 import { stopAll, syncMembers } from './scheduler.js';
+import { startUpbit } from './upbit/index.js';
 
 const problems = checkConfig();
 if (problems.length) {
@@ -40,6 +41,12 @@ const stopCommands = onPendingCommands(
   (err) => log(`명령 구독 오류: ${err.message}`),
 );
 const stopMembers = onTradingMembers(syncMembers, (err) => log(`직원 구독 오류: ${err.message}`));
+let stopUpbit = () => {};
+try {
+  stopUpbit = startUpbit();
+} catch (err) {
+  log(`업비트 시작 오류 (나머지는 계속): ${err.message}`);
+}
 log('사이트 명령과 직원 설정 변경을 기다리는 중');
 
 function shutdown() {
@@ -48,6 +55,7 @@ function shutdown() {
   stopAll();
   stopCommands();
   stopMembers();
+  stopUpbit();
   process.exit(0);
 }
 process.on('SIGINT', shutdown);

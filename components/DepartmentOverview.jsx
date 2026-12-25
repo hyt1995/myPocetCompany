@@ -46,6 +46,11 @@ export default function DepartmentOverview({ dept }) {
         </Link>
       )}
       {dept.trading && (
+        <Link href="/coins" className="enter">
+          코인 매매 (업비트) →
+        </Link>
+      )}
+      {dept.trading && (
         <Link href="/improve" className="enter">
           매일 개선 제안 (손실 원인·전략 수정 카드) →
         </Link>

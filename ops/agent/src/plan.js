@@ -18,6 +18,7 @@ export const KNOWN_APPS = 'mpc-worker:worker,mpc-market:marketwatch/collector,mp
 // 다른 모듈의 공개 입구를 가져다 쓰는 프로그램: 그 파일들이 바뀌어도 재시작한다 (폴더 → 파일 목록).
 // mpc-improve 는 improve/core/laptop.mjs 연결선으로 stocktrade/laptop.mjs·marketwatch/laptop.mjs 와 그 안에서 가져오는 파일을 쓴다.
 export const APP_DEPS = {
+  worker: ['cointrade/protocol.mjs', 'cointrade/signing.mjs'],
   'improve/agent': [
     'improve/core/laptop.mjs',
     'stocktrade/laptop.mjs',
