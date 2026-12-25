@@ -14,6 +14,7 @@ export function workerStatusOf(s, now = Date.now()) {
   return {
     online: Boolean(s.lastSeenAt && now - s.lastSeenAt < WORKER_ONLINE_MS),
     lastSeenAt: s.lastSeenAt || null,
+    code: s.code || null, // 켤 때의 git 커밋 (2026-12-26~)
     lastTick: s.lastTick || null,
     session: s.session || null,
     errors: (s.errors || []).slice(0, 8),

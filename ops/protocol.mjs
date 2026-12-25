@@ -83,3 +83,13 @@ export function clip(text, max = MAX_OUTPUT_CHARS) {
   const s = String(text || '');
   return s.length > max ? '…(앞부분 생략)\n' + s.slice(s.length - max) : s;
 }
+
+// 노트북 저장소 커밋(연결 신호의 commit = "abc1234 제목 (12-25 20:57)")이 운영 사이트가 배포한 main 커밋과 다른가 (2026-12-26).
+// 운영(production)일 때만 비교. 미리보기는 기능 브랜치라 늘 달라서 비교하지 않는다. 노트북이 main 이 아니면 위의 다른 안내가 나온다.
+export function laptopBehind(site, agent) {
+  const laptop = String(agent?.commit || '').split(' ')[0].toLowerCase();
+  const deployed = String(site?.commit || '').toLowerCase();
+  if (!site?.production || !agent || agent.branch !== DEPLOY_BRANCH) return false;
+  if (!/^[0-9a-f]{7,40}$/.test(laptop) || !/^[0-9a-f]{7,40}$/.test(deployed)) return false;
+  return !(laptop.startsWith(deployed) || deployed.startsWith(laptop));
+}

@@ -3,7 +3,7 @@
 // 노트북 관리 버튼들. 열 때 상태를 한 번 읽고, 버튼을 누른 뒤에는 결과가 나올 때까지만 3초마다 확인한다.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ACTIONS, DEPLOY_BRANCH, STATUS_LABELS } from '../protocol.mjs';
+import { ACTIONS, DEPLOY_BRANCH, STATUS_LABELS, laptopBehind } from '../protocol.mjs';
 import { formatTime, useApi } from '../core/client';
 
 const POLL_MS = 3000;
@@ -108,6 +108,12 @@ export default function OpsPanel() {
           {agent.branch && agent.branch !== DEPLOY_BRANCH && (
             <p className="msg">
               노트북이 {DEPLOY_BRANCH} 가 아닌 <b>{agent.branch}</b> 에 있어요. 업데이트는 {DEPLOY_BRANCH} 만 받아요.
+            </p>
+          )}
+          {laptopBehind(overview?.site, agent) && (
+            <p className="msg error">
+              노트북 코드(<b>{String(agent.commit).split(' ')[0]}</b>)가 사이트({DEPLOY_BRANCH} <b>{overview.site.commit}</b>)보다 예전이에요.
+              머지한 기능이 노트북에서는 아직 안 돌아요 → 아래 [업데이트] 를 눌러 주세요. (눌렀는데도 이 줄이 남으면 [상태 보기]·결과의 이유를 확인)
             </p>
           )}
 

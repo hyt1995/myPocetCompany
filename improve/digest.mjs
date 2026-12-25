@@ -9,9 +9,10 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinPaper = null, coinPaperRun = null, now = Date.now() }) {
+export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinPaper = null, coinPaperRun = null, code = null, now = Date.now() }) {
   return {
     at: now,
+    code: { improve: code || null, stock: worker?.code || null, market: collector?.code || null },
     run,
     q2: q2Data(q2),
     bt: btData(bt),
@@ -22,9 +23,10 @@ export function digestData({ run = null, cards = [], worker = null, collector = 
     devApproved: cards.filter((c) => c.kind === 'dev' && c.status === 'approved'),
     open: cards.filter((c) => c.status === 'open'),
     decided: cards.filter((c) => c.status !== 'open').slice(0, 10),
-    worker: worker && { online: worker.online, lastSeenAt: worker.lastSeenAt, lastTick: worker.lastTick, session: worker.session, errors: worker.errors },
+    worker: worker && { online: worker.online, code: worker.code || null, lastSeenAt: worker.lastSeenAt, lastTick: worker.lastTick, session: worker.session, errors: worker.errors },
     collector: collector && {
       online: collector.online,
+      code: collector.code || null,
       lastSeenAt: collector.lastSeenAt,
       lastRuns: Object.fromEntries(Object.entries(collector.lastRuns || {}).map(([k, r]) => [k, { at: r.at, ok: r.ok, mode: r.mode || null, errors: (r.errors || []).slice(0, 5) }])),
       newsBody: collector.newsBody || null,
@@ -184,9 +186,17 @@ export function newsDelayMarkdown(L, run) {
   L.push('');
 }
 
+// 노트북 프로그램별 켤 때의 코드 버전 (git 커밋 앞 7자리). 기록이 없으면 2026-12-26 이전 코드 → [업데이트] 가 안 들어간 것.
+export function codeLine(code) {
+  const c = code || {};
+  const v = (x) => x || '기록 없음(12/26 이전 코드)';
+  return `노트북 코드 (켤 때 git 커밋): mpc-improve ${v(c.improve)} · mpc-stock ${v(c.stock)} · mpc-market ${v(c.market)} — GitHub main 맨 위 커밋과 다르면 노트북 관리 [업데이트] 가 아직 안 들어간 것`;
+}
+
 export function digestMarkdown(d) {
   const L = [];
   L.push(`# 투자운영 디지스트`, '', `요약 만든 시각: ${kstTime(d.at)} (한국 시간) · 개선 분석: ${d.run ? `${d.run.day} ${kstTime(d.run.at)}` : '아직 없음'}`, '');
+  L.push(codeLine(d.code), '');
   const tt = todayTrades(d.run);
   L.push(`## 0. 오늘 직원별 거래 (모의${tt[0]?.day ? `, ${tt[0].day}` : ''})`);
   if (!tt.length) L.push('- 아직 하루 기록이 없어요.');

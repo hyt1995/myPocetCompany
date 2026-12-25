@@ -1,15 +1,36 @@
 // 주식 매매 프로그램 설정 (.env)
 
+import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
+
+// 켤 때의 코드 버전 = 저장소 git 커밋 앞 7자리 (git 명령 없이 .git 파일만 읽음, 실패하면 null). 상태 문서 → 디지스트 '노트북 코드' (2026-12-26)
+export function gitHead(repoDir) {
+  const hex = (v) => (/^[0-9a-f]{7,40}$/.test(v) ? v.slice(0, 7) : null);
+  try {
+    const head = readFileSync(join(repoDir, '.git', 'HEAD'), 'utf8').trim();
+    if (!head.startsWith('ref:')) return hex(head);
+    const ref = head.slice(4).trim();
+    if (!/^refs\/[\w./-]+$/.test(ref) || ref.includes('..')) return null;
+    try {
+      return hex(readFileSync(join(repoDir, '.git', ref), 'utf8').trim());
+    } catch {
+      const line = readFileSync(join(repoDir, '.git', 'packed-refs'), 'utf8').split('\n').find((l) => l.trim().endsWith(` ${ref}`));
+      return line ? hex(line.trim().split(' ')[0]) : null;
+    }
+  } catch {
+    return null;
+  }
+}
 const yes = (v) => ['1', 'true', 'yes', 'on'].includes(String(v || '').trim().toLowerCase());
 
 export const config = {
   version: '1.0.0',
+  code: gitHead(resolve(ROOT, '../..')), // 켤 때의 git 커밋 (상태 문서 → 디지스트 '노트북 코드')
   host: env.STOCK_WORKER_NAME || hostname(),
   dataDir: resolve(ROOT, 'data'),
   firebase: {

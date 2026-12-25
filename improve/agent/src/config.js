@@ -4,6 +4,7 @@ import { hostname } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reviewDir } from '../../core/laptop.mjs';
+import { gitHead } from './plan.js';
 
 const AGENT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_DIR = resolve(AGENT_DIR, '../..');
@@ -11,6 +12,7 @@ const env = process.env;
 
 export const config = {
   version: '1.0.0',
+  code: gitHead(REPO_DIR), // 켤 때의 git 커밋 (디지스트 맨 위 '노트북 코드')
   host: env.IMPROVE_AGENT_NAME || hostname(),
   reviewDir: env.REVIEW_DIR ? resolve(env.REVIEW_DIR) : reviewDir(REPO_DIR), // 원자료 (노트북 mpc-stock 이 씀)
   strategiesSummary: env.STRATEGIES_SUMMARY_PATH ? resolve(env.STRATEGIES_SUMMARY_PATH) : resolve(REPO_DIR, 'stocklab', 'data', 'report', 'strategies_summary.json'), // stocklab 직원 규칙 과거 시험 (읽기만)

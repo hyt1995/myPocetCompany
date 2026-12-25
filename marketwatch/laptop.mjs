@@ -19,6 +19,7 @@ export function collectorStatusOf(s, now = Date.now()) {
   return {
     online: Boolean(s.lastSeenAt && now - s.lastSeenAt < COLLECTOR_ONLINE_MS),
     lastSeenAt: s.lastSeenAt || null,
+    code: s.code || null, // 켤 때의 git 커밋 (2026-12-26~)
     lastRuns: s.lastRuns || {},
     newsBody: s.newsBody || null,
   };

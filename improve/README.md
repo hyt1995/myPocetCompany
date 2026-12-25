@@ -18,6 +18,7 @@
   결과 파일이 20시간 안이면 건너뜀, 실패하면 6시간 동안 다시 안 함, 20분 넘으면 멈춤. 켤 때도 같은 판단. 상태(시각·성공·한 줄)는 `improve/agent/data/state.json` → 디지스트 0-3.
   매시간 :03 (+ 켤 때·05:20 과거 시험 뒤): 코인 모의 직원 `worker/src/coinpaper-cli.js` 를 자식 프로세스로 (과거 시험 '통과' 규칙표만, 시작 시각 뒤 업비트 봉으로 모의매매,
   주문·키·Firestore 없음, 통과 규칙표가 없으면 업비트에 안 묻고 끝, 5분 제한). 결과 `worker/data/coinpaper/summary.json` → 디지스트 0-4 (디지스트를 따로 다시 쓰지 않음).
+  디지스트 맨 위 '노트북 코드': mpc-improve·mpc-stock·mpc-market 이 켤 때의 git 커밋 7자리 (.git 파일만 읽음, 상태 문서에 같이 씀 → 읽기·쓰기 추가 0). GitHub main 맨 위와 다르면 [업데이트] 가 안 들어간 것 (2026-12-26).
 사이트 /improve [승인] → 전략: stocktrade saveRules(새 버전, by improve-card, 카드 만든 버전과 같을 때만)
                      → 시장조사: marketwatch saveSettings(새 버전)
                      → 개발: 디지스트에 올라가 다음 개발 세션이 만든다 → 머지 뒤 [완료 처리]

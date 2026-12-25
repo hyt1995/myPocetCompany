@@ -60,7 +60,7 @@ export async function loadOldReview(sinceDay, sinceMs) {
 export const addTrade = async (t) => (await addDoc(collection(db, COLLECTIONS.trades), clean(t))).id;
 export const saveAccount = (data) => setDoc(doc(db, COLLECTIONS.account, 'live'), clean({ ...data, at: Date.now() }));
 export const saveStatus = (fields) =>
-  setDoc(doc(db, COLLECTIONS.status, 'worker'), clean({ ...fields, lastSeenAt: Date.now(), host: config.host, version: config.version }), { merge: true });
+  setDoc(doc(db, COLLECTIONS.status, 'worker'), clean({ ...fields, lastSeenAt: Date.now(), host: config.host, version: config.version, code: config.code }), { merge: true });
 
 export function onMembers(handler, onError) {
   return onSnapshot(collection(db, COLLECTIONS.members), (snap) => handler(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), onError);

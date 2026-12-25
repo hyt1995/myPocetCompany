@@ -29,7 +29,7 @@ export function saveSnapshot(kind, data) {
 }
 
 export function saveStatus(fields) {
-  return setDoc(doc(db, COLLECTIONS.status, 'collector'), clean({ ...fields, lastSeenAt: Date.now(), host: config.host, version: config.version }), { merge: true });
+  return setDoc(doc(db, COLLECTIONS.status, 'collector'), clean({ ...fields, lastSeenAt: Date.now(), host: config.host, version: config.version, code: config.code }), { merge: true });
 }
 
 export function onSettings(handler, onError) {

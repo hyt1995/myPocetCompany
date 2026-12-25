@@ -53,6 +53,8 @@ export async function getOverview() {
   const agent = statusSnap.exists() ? statusSnap.data() : null;
   return {
     signingReady: signingReady(),
+    // 사이트(Vercel)가 배포한 커밋. 운영 사이트(main)일 때만 노트북 버전과 비교한다 (미리보기는 다른 브랜치라 비교 안 함)
+    site: { commit: (process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7) || null, production: process.env.VERCEL_ENV === 'production' },
     agent: agent && {
       online: Boolean(agent.lastSeenAt && Date.now() - agent.lastSeenAt < AGENT_ONLINE_MS),
       lastSeenAt: agent.lastSeenAt || null,

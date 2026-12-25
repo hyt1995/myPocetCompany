@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { createRunner } from '../agent/src/actions.js';
 import { run } from '../agent/src/exec.js';
 import { changedApps, managedApps, needsInstall, parseApps, secretValues, selfChanged, summarizePm2 } from '../agent/src/plan.js';
-import { ACTIONS, canonicalString, checkRequest, clip, maskSecrets } from '../protocol.mjs';
+import { ACTIONS, canonicalString, checkRequest, clip, laptopBehind, maskSecrets } from '../protocol.mjs';
 import { sign, signingSecret, verify } from '../signing.mjs';
 
 test('정해진 버튼만, 정해진 값만 받는다', () => {
@@ -256,4 +256,17 @@ test('pm2 에 없는 프로그램: .env 가 있으면 처음 켜고 pm2 save, �
   assert.match(t.readCalls(), /pm2 start npm --name mpc-market --cwd .*marketwatch\/collector -- start/);
   assert.match(t.readCalls(), /pm2 save/);
   assert.match(r.output, /처음 등록/);
+});
+
+test('노트북이 운영 사이트(main)보다 예전 코드면 알려 준다 (미리보기·다른 브랜치·기록 없음은 비교 안 함)', () => {
+  const site = { commit: '4335d93', production: true };
+  const agent = (commit, branch = 'main') => ({ branch, commit });
+  assert.equal(laptopBehind(site, agent('0184799 넓은 손절 쌍둥이 (12-24 13:34)')), true);
+  assert.equal(laptopBehind(site, agent('4335d93 업비트 수동 (12-25 20:57)')), false);
+  assert.equal(laptopBehind(site, agent('4335d93a 업비트 (12-25 20:57)')), false); // 노트북 %h 가 더 길어도 같은 커밋
+  assert.equal(laptopBehind({ ...site, production: false }, agent('0184799 x')), false);
+  assert.equal(laptopBehind(site, agent('0184799 x', 'feat/x')), false);
+  assert.equal(laptopBehind(site, agent(null)), false);
+  assert.equal(laptopBehind({ commit: null, production: true }, agent('0184799 x')), false);
+  assert.equal(laptopBehind(site, null), false);
 });

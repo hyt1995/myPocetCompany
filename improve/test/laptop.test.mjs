@@ -327,3 +327,31 @@ test('디지스트 0-4 코인 모의 직원: 없음·직원 없음(이유)·표(
   assert.match(md, /빠진 코인 KRW-AVAX/);
   assert.ok(md.indexOf('## 0-3.') < md.indexOf('## 0-4.') && md.indexOf('## 0-4.') < md.indexOf('## 1.'));
 });
+
+test('노트북 코드 버전: .git 파일에서 커밋 앞 7자리 (브랜치·packed-refs·detached·없음), 디지스트 맨 위에 프로그램별로', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { gitHead } = await import('../agent/src/plan.js');
+  const sha = '4335d93aa1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const repo = (files) => {
+    const dir = mkdtempSync(join(tmpdir(), 'githead-'));
+    for (const [f, text] of Object.entries(files)) {
+      mkdirSync(join(dir, '.git', f, '..'), { recursive: true });
+      writeFileSync(join(dir, '.git', f), text);
+    }
+    return dir;
+  };
+  assert.equal(gitHead(repo({ HEAD: 'ref: refs/heads/main\n', 'refs/heads/main': `${sha}\n` })), '4335d93');
+  assert.equal(gitHead(repo({ HEAD: 'ref: refs/heads/main\n', 'packed-refs': `# pack-refs\n0184799aa1b2c3d4e5f60718293a4b5c6d7e8f90 refs/heads/dev\n${sha} refs/heads/main\n` })), '4335d93');
+  assert.equal(gitHead(repo({ HEAD: `${sha}\n` })), '4335d93');
+  assert.equal(gitHead(repo({ HEAD: 'ref: refs/heads/main\n' })), null);
+  assert.equal(gitHead(repo({ HEAD: 'ref: ../../etc/passwd\n' })), null);
+  assert.equal(gitHead(join(tmpdir(), 'no-such-repo-xyz')), null);
+
+  const d = digestData({ code: '4335d93', worker: { online: true, code: '0184799', lastSeenAt: 1 }, collector: { online: true, lastSeenAt: 1 }, now: Date.parse('2026-12-26T00:00:00Z') });
+  assert.deepEqual(d.code, { improve: '4335d93', stock: '0184799', market: null });
+  const md = digestMarkdown(d);
+  assert.match(md, /노트북 코드 \(켤 때 git 커밋\): mpc-improve 4335d93 · mpc-stock 0184799 · mpc-market 기록 없음\(12\/26 이전 코드\)/);
+  assert.match(digestMarkdown(digestData({ now: 1 })), /mpc-improve 기록 없음/); // 예전 저장 자료여도 깨지지 않음
+});
