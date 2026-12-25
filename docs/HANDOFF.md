@@ -62,7 +62,8 @@ docs/HANDOFF.md → docs/PLAN.md → docs/DIRECTIVE.md → CLAUDE.md → docs/TR
 - 사장님은 길고 조심스러운 계획보다 **바로 만들어서 모의로 돌리는 것**을 원한다. 묻는 건 꼭 필요한 한 가지만.
 
 ## 6. 지금 열린 것 (2026-12-25)
-- 머지 대기: `feat/upbit-manual` — 업비트 수동 실제 주문 `/coins` (기본 꺼짐).
+- 머지 대기: `feat/coin-flow` — 코인 전략 20개·모의 성적 `/coins` (노트북 코드 버전 표시 `feat/trading-laptop-version` 포함).
+- main 에 머지됨: `feat/upbit-manual` — 업비트 수동 실제 주문 `/coins` (기본 꺼짐).
 - 12/25 밤 main 에 머지됨: `feat/trading-scoreboard` — 판정 성적표(0-A)·뉴스 보도 후 몇 분 성적(0-B)·수급 404 다시 안 묻기·코인 과거 시험 매일 05:20 자동·
   코인 모의 직원(과거 시험 통과 규칙표만, 매시간, 디지스트 0-4)·코인 일봉 추세 후보 3개와 대조군 비교 + 이 문서들.
 - 지워도 되는 옛 브랜치(사장님이 GitHub 에서): `feat/ops-lockfile`(필요 없어짐), `feat/trading-theme-followers`(메모뿐), 그리고 main 에 다 들어간 브랜치들.

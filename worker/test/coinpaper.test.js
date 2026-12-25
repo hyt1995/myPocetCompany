@@ -126,8 +126,9 @@ test('실행: 통과 없음이면 업비트에 안 묻고 끝, 통과하면 직�
   const btc = fake(1400, 3);
   const getJsonFn = async (url) => { calls += 1; return fakeUpbit({ BTCUSDT: btc })(url); };
   const quiet = () => {};
+  const trend = COIN_PRESETS.filter((p) => !p.group);
 
-  const r0 = await runPaper({ now: btc[700].time, getJsonFn, dataDir: dir, log: quiet });
+  const r0 = await runPaper({ now: btc[700].time, getJsonFn, dataDir: dir, log: quiet, sleepMs: 0, presets: trend });
   assert.equal(r0.members, 0);
   assert.equal(calls, 0, '과거 시험 결과 없음 → 업비트 안 부름');
   assert.match(JSON.parse(readFileSync(join(dir, 'coinpaper', 'summary.json'), 'utf8')).note, /과거 시험 결과가 아직 없어요/);
@@ -135,14 +136,14 @@ test('실행: 통과 없음이면 업비트에 안 묻고 끝, 통과하면 직�
   mkdirSync(join(dir, 'backtest'), { recursive: true });
   writeFileSync(join(dir, 'backtest', 'coin_summary.json'), JSON.stringify(summaryWith({ coin_rsi_rebound: '통과', coin_bb_rebound: '탈락' })));
   const start = btc[700].time + 1;
-  const r1 = await runPaper({ now: start, getJsonFn, dataDir: dir, log: quiet });
+  const r1 = await runPaper({ now: start, getJsonFn, dataDir: dir, log: quiet, sleepMs: 0, presets: trend });
   assert.equal(r1.members, 1);
   assert.ok(calls > 0);
   const st = JSON.parse(readFileSync(join(dir, 'coinpaper', 'state.json'), 'utf8'));
   assert.equal(st.members.coin_rsi_rebound.startAt, start);
 
   const later = btc.at(-1).time + 2 * H;
-  const r2 = await runPaper({ now: later, getJsonFn, dataDir: dir, log: quiet });
+  const r2 = await runPaper({ now: later, getJsonFn, dataDir: dir, log: quiet, sleepMs: 0, presets: trend });
   assert.equal(r2.members, 1);
   const sum = JSON.parse(readFileSync(join(dir, 'coinpaper', 'summary.json'), 'utf8'));
   assert.equal(sum.kind, 'coin_paper');

@@ -8,7 +8,9 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { backtestStrategy, roundTripCostPct } from './backtest.js';
-import { BACKTEST_DAYS, COIN_PRESETS, upbitMarketOf } from './coinPresets.js';
+import { loadSeries, needsList } from './coinData.js';
+import { needsOf } from './coinFeatures.js';
+import { COIN_PRESETS, daysOf, upbitMarketOf } from './coinPresets.js';
 import { TIMEFRAME_MS } from './strategy.js';
 
 const WORKER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -75,7 +77,7 @@ export function coinSummary(results, { madeAt, days, cost, coins }) {
     coins,
     fee_pct: cost.feePct, slip_pct: cost.slipPct, cost: Math.round(roundTripCostPct(cost) * 1000) / 1000,
     strategies: Object.fromEntries(results.map(({ preset, r }) => [preset.id, {
-      name: preset.name, timeframe: preset.rules.timeframe, days: r.days, n: r.n, win_pct: r.win_pct, net_mean: r.net_mean,
+      name: preset.name, group: preset.group || '추세', control: Boolean(preset.control), timeframe: preset.rules.timeframe, days: r.days, n: r.n, win_pct: r.win_pct, net_mean: r.net_mean,
       first_half: r.first_half, second_half: r.second_half, first_n: r.first_n, second_n: r.second_n, max_dd: r.max_dd, sum: r.sum,
       hold_h: r.hold_h, base_mean: r.base_mean, base_n: r.base_n, recent_mean: r.recent_mean, recent_n: r.recent_n,
       reasons: r.reasons, verdict: r.verdict,
@@ -99,51 +101,53 @@ export async function getJson(url) {
   throw new Error('업비트 요청이 너무 많다고 해요 (429) — 잠시 뒤 다시');
 }
 
+// 업비트 봉 (저장 파일 + 모자란 것만). 끝난 봉만 돌려준다. 같은 실행 안에서는 한 번만 받는다. 저장 파일은 줄이지 않는다.
+export function upbitSource({ now, dataDir = DATA_DIR, getJsonFn = getJson, sleepMs = 120 }) {
+  const memo = new Map();
+  return async (symbol, timeframe, since) => {
+    const key = `${symbol}|${timeframe}`;
+    const old = memo.get(key);
+    if (old && old.since <= since) return old.all.filter((c) => c.time >= since);
+    const file = resolve(dataDir, 'candles', `${upbitMarketOf(symbol)}_${timeframe}.json`);
+    const cached = loadCache(file);
+    const have = cached.filter((c) => c.time >= since);
+    const fresh = await fetchUpbitCandles(upbitMarketOf(symbol), timeframe, { since, until: now, getJson: getJsonFn, have, sleepMs });
+    const m = new Map([...cached, ...fresh].map((c) => [c.time, c]));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify([...m.values()].sort((x, y) => x.time - y.time)));
+    const all = dropOpenCandle(fresh, timeframe, now);
+    memo.set(key, { since, all });
+    return all;
+  };
+}
+
 function loadCache(path) {
   try { return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : []; } catch { return []; }
 }
 
 async function main() {
   const onlyDays = arg('days', null);
-  const daysOf = (tf) => onlyDays ?? BACKTEST_DAYS[tf] ?? 365;
   const cost = { feePct: arg('fee', 0.05), slipPct: arg('slip', 0.05) };
   const now = Date.now();
-  mkdirSync(resolve(DATA_DIR, 'candles'), { recursive: true });
   mkdirSync(dirname(SUMMARY_PATH), { recursive: true });
 
-  const need = new Map(); // timeframe → symbols
-  for (const p of COIN_PRESETS) {
-    const set = need.get(p.rules.timeframe) || new Set();
-    p.rules.symbols.forEach((s) => set.add(s));
-    need.set(p.rules.timeframe, set);
-  }
-  const data = {}; // timeframe → symbol → candles
-  for (const [tf, syms] of need) {
-    data[tf] = {};
-    const since = now - daysOf(tf) * 86400e3;
-    for (const sym of syms) {
-      const market = upbitMarketOf(sym);
-      const file = resolve(DATA_DIR, 'candles', `${market}_${tf}.json`);
-      try {
-        const have = loadCache(file).filter((c) => c.time >= since - 30 * 86400e3);
-        const all = await fetchUpbitCandles(market, tf, { since, until: now, getJson, have });
-        writeFileSync(file, JSON.stringify(all));
-        data[tf][sym] = dropOpenCandle(all, tf, now);
-        console.log(`캔들 ${market} ${tf}: ${data[tf][sym].length}개`);
-      } catch (e) {
-        console.log(`캔들 ${market} ${tf} 받기 실패: ${e.message} (이 코인은 빼고 시험)`);
-      }
-    }
-  }
+  const presets = COIN_PRESETS.filter((p) => !p.noBacktest);
+  const days_ = (p) => onlyDays ?? daysOf(p);
+  const needs = needsList(presets, (p) => now - days_(p) * 86400e3, needsOf);
+  const getUpbit = upbitSource({ now });
+  const { series: data, problems } = await loadSeries(needs, { dataDir: DATA_DIR, now, getUpbit });
+  for (const [tf, m] of Object.entries(data)) console.log(`캔들 ${tf}: 코인 ${Object.keys(m).length}개`);
+  if (!Object.keys(data).length) throw new Error('업비트 캔들을 하나도 못 받았어요 (인터넷·업비트 상태 확인). 예전 결과 파일은 그대로 둡니다.');
 
-  const got = Object.values(data).reduce((a, m) => a + Object.keys(m).length, 0);
-  if (!got) throw new Error('업비트 캔들을 하나도 못 받았어요 (인터넷·업비트 상태 확인). 예전 결과 파일은 그대로 둡니다.');
-
-  const results = COIN_PRESETS.map((preset) => ({ preset, r: backtestStrategy(preset.rules, data[preset.rules.timeframe] || {}, { cost }) }));
+  const results = presets.map((preset) => {
+    const from = now - days_(preset) * 86400e3;
+    const mine = Object.fromEntries(Object.entries(data[preset.rules.timeframe] || {}).map(([s, c]) => [s, c.filter((k) => k.time >= from)]));
+    return { preset, r: backtestStrategy(preset.rules, mine, { cost }) };
+  });
   const coins = [...new Set(COIN_PRESETS.flatMap((p) => p.rules.symbols))].map(upbitMarketOf);
   const kst = new Date(now + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
-  const days = Math.max(...[...need.keys()].map(daysOf));
-  const summary = coinSummary(results, { madeAt: kst, days, cost, coins });
+  const days = Math.max(...presets.map(days_));
+  const summary = { ...coinSummary(results, { madeAt: kst, days, cost, coins }), problems };
   writeFileSync(SUMMARY_PATH, JSON.stringify(summary, null, 2));
 
   console.log(`\n코인 규칙표 과거 시험 — 최대 ${days}일 · 왕복 비용 ${summary.cost}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스`);

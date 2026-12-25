@@ -1,10 +1,11 @@
 // 업비트 실제 매매 (사장님 버튼) — mpc-worker 안에서 바이낸스와 따로 돈다. 여기서 오류가 나도 나머지는 계속 돈다.
 // 명령은 리스너로만 받는다 (주기적으로 읽지 않음). 연결 신호만 5분마다 1번 쓴다.
 
+import { readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collection, doc, onSnapshot, query, runTransaction, setDoc, where } from 'firebase/firestore';
-import { COLLECTIONS } from '../../../cointrade/protocol.mjs';
+import { COLLECTIONS, paperView } from '../../../cointrade/protocol.mjs';
 import { config } from '../config.js';
 import { getDb } from '../db.js';
 import { log } from '../log.js';
@@ -13,6 +14,7 @@ import { openJournal } from './journal.js';
 import { executeOrder, readAccount, recoverOrder } from './orders.js';
 
 const JOURNAL = resolve(dirname(fileURLToPath(import.meta.url)), '../../data/upbit/journal.json');
+const PAPER = resolve(dirname(fileURLToPath(import.meta.url)), '../../data/coinpaper/summary.json'); // 모의 직원 성적 (mpc-improve 가 매시간 씀)
 const clean = (v) => JSON.parse(JSON.stringify(v ?? null));
 
 export function startUpbit() {
@@ -30,6 +32,15 @@ export function startUpbit() {
 
   const write = (col, id, data) => setDoc(doc(db, col, id), clean(data), { merge: true });
   const beat = () => write(COLLECTIONS.status, 'worker', { lastSeenAt: Date.now(), host: config.host, hasKeys: live.hasKeys, enabled: live.enabled && !journalError, hasSecret: Boolean(live.secret), maxOrderKrw: live.maxOrderKrw, maxDailyKrw: live.maxDailyKrw });
+  // 모의 직원 성적 → /coins 화면. 파일이 바뀌었을 때만 (매시간 1번 쓰기)
+  let paperAt = 0;
+  async function publishPaper() {
+    let at;
+    try { at = statSync(PAPER).mtimeMs; } catch { return; } // 아직 없음
+    if (at === paperAt) return;
+    await setDoc(doc(db, COLLECTIONS.status, 'paper'), clean(paperView(JSON.parse(readFileSync(PAPER, 'utf8')))));
+    paperAt = at;
+  }
   const finish = (id, fields) => write(COLLECTIONS.commands, id, { ...fields, finishedAt: Date.now() });
 
   async function refresh() {
@@ -93,6 +104,7 @@ export function startUpbit() {
   };
 
   enqueue('연결 신호', beat);
+  enqueue('모의 성적', publishPaper);
   if (live.hasKeys) {
     if (journal) {
       enqueue('못 끝낸 주문 확인', async () => {
@@ -101,7 +113,10 @@ export function startUpbit() {
     }
     enqueue('잔고', refresh);
   }
-  const timer = setInterval(() => beat().catch((e) => log(`업비트 연결 신호 오류: ${e.message}`)), config.heartbeatMs);
+  const timer = setInterval(() => {
+    beat().catch((e) => log(`업비트 연결 신호 오류: ${e.message}`));
+    publishPaper().catch((e) => log(`모의 성적 올리기 오류: ${e.message}`));
+  }, config.heartbeatMs);
   const stop = onSnapshot(
     query(collection(db, COLLECTIONS.commands), where('status', '==', 'pending')),
     (snap) => snap.docChanges().forEach((ch) => ch.type === 'added' && enqueue('명령', () => handle(ch.doc.id))),

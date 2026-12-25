@@ -5,10 +5,13 @@
 // 종목은 지금 형식(바이낸스 USDT 이름)으로 적고, 과거 시험은 같은 코인의 업비트 원화 마켓(KRW-BTC 등)으로 한다.
 // 숫자는 널리 쓰는 기본값으로 정해 두고 시험 결과를 보고 고치지 않는다 (고르면 과최적화). 판정 뒤 새 후보로 추가한다.
 
+import { FLOW_PRESETS } from './coinFlowPresets.js';
+
 const SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'XRPUSDT', 'SOLUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT', 'LINKUSDT'];
 const position = { quoteAmountUsdt: 20, maxOpenPositions: 8 };
 // 과거 시험 기간(일): 봉이 길수록 거래가 드물어 1년으로는 100번을 못 채운다 → 길게. 1시간봉은 업비트 요청 수 때문에 1년.
 export const BACKTEST_DAYS = { '1h': 365, '4h': 1095, '1d': 1825 };
+export const daysOf = (preset) => preset.days ?? BACKTEST_DAYS[preset.rules.timeframe] ?? 365;
 const base = (timeframe, checkEveryMinutes) => ({ market: 'binance_spot', symbols: SYMBOLS, timeframe, checkEveryMinutes, position });
 
 export const COIN_PRESETS = [
@@ -108,6 +111,7 @@ export const COIN_PRESETS = [
       exit: { stopLossPct: 10, logic: 'any', conditions: [{ indicator: 'bollinger_pct_b', params: { period: 20, stdDev: 2 }, op: '<', value: 0.5 }] },
     },
   },
+  ...FLOW_PRESETS,
 ];
 
 // 'BTCUSDT' → 'KRW-BTC' (과거 시험은 업비트 원화 마켓)

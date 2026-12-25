@@ -6,7 +6,7 @@
 export const COLLECTIONS = {
   commands: 'mpc_coin_commands', // 사이트 → 노트북
   trades: 'mpc_coin_trades', // 실제 체결 기록 (문서 id = 명령 id)
-  status: 'mpc_coin_status', // 노트북 → 사이트 ('worker' 연결·설정, 'account' 잔고)
+  status: 'mpc_coin_status', // 노트북 → 사이트 ('worker' 연결·설정, 'account' 잔고, 'paper' 모의 직원 성적)
 };
 
 export const COMMAND_TTL_MS = 5 * 60_000; // 5분 안에 처리되지 않은 명령은 무효
@@ -37,6 +37,19 @@ export function checkOrder(o) {
     if (o.krw != null) out.push('매도에 매수 금액이 들어 있어요.');
   }
   return out;
+}
+
+// 모의 직원 결과 파일(worker/data/coinpaper/summary.json) → 화면용. 필요한 칸만, 도는 직원 먼저·성적 순.
+export function paperView(doc) {
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  const members = (Array.isArray(doc?.members) ? doc.members : []).slice(0, 60).map((m) => ({
+    id: String(m.id), name: String(m.name || m.id), group: String(m.group || ''), control: Boolean(m.control), ended: Boolean(m.ended_at),
+    startAt: num(m.start_at), n: num(m.n) ?? 0, win: num(m.win_pct), avg: num(m.net_mean), withOpen: num(m.net_with_open), base: num(m.base_mean), won: num(m.won_sum),
+    bt: m.bt_verdict ? String(m.bt_verdict) : null, verdict: String(m.verdict?.label || ''), pass: m.verdict?.state === 'pass',
+    open: (Array.isArray(m.open) ? m.open : []).slice(0, 16).map((o) => ({ coin: String(o.coin || '').replace('KRW-', ''), net: num(o.net) })),
+  }));
+  members.sort((a, b) => Number(a.ended) - Number(b.ended) || (b.won ?? -Infinity) - (a.won ?? -Infinity));
+  return { madeAt: String(doc?.made_at || ''), krwPerTrade: num(doc?.krw_per_trade), note: String(doc?.note || ''), problems: (doc?.problems || []).map(String).slice(0, 8), members };
 }
 
 // 서명할 문자열. 앞의 'upbit' 로 토스·바이낸스 명령 서명과 섞어 쓰지 못하게 한다.

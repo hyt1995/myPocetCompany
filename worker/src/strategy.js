@@ -23,8 +23,10 @@ export const TIMEFRAME_MS = {
 };
 
 function valueAt(candles, spec, cache) {
+  // 'x:이름' = coinFeatures.js 가 봉에 붙여 둔 자료 (업비트 코인 모의·과거 시험만. 다른 규칙표는 검사에서 막힌다)
+  const isX = spec.indicator.startsWith('x:');
   const key = JSON.stringify([spec.indicator, spec.params || {}]);
-  if (!cache.has(key)) cache.set(key, series(candles, spec));
+  if (!cache.has(key)) cache.set(key, isX ? candles.map((c) => c.x?.[spec.indicator.slice(2)] ?? null) : series(candles, spec));
   return cache.get(key);
 }
 
@@ -39,7 +41,7 @@ export function checkCondition(candles, cond, cache = new Map(), t = candles.len
 
   const l0 = left[t];
   const r0 = r(t);
-  const label = conditionText(cond); // AI가 쓴 description 이 아니라 규칙 그대로
+  const label = cond.indicator.startsWith('x:') ? `${cond.indicator} ${cond.op} ${cond.value}` : conditionText(cond); // AI가 쓴 description 이 아니라 규칙 그대로
   if (l0 == null || r0 == null) {
     return { ok: false, label, detail: '데이터 부족' };
   }

@@ -6,7 +6,7 @@
 // - 05:50·18:40: 디지스트의 카드·프로그램 상태만 새로 (06:00·19:00 개발 세션이 본다).
 // - 05:20 (매일, 2026-12-25~): 코인 규칙표 과거 시험(worker/src/backtest-cli.js, 업비트 공개 캔들)을 자식 프로세스로 돌린다.
 //   결과 파일이 20시간 안에 있으면 건너뜀, 실패하면 6시간 동안 다시 안 함. 켤 때도 같은 판단. Firestore·AI 안 씀.
-// - 매시간 :03 (2026-12-25 저녁~): 코인 모의 직원(worker/src/coinpaper-cli.js) — 과거 시험 '통과' 규칙표만, 업비트 공개 캔들로 모의매매.
+// - 매시간 :03 (2026-12-25 저녁~): 코인 모의 직원(worker/src/coinpaper-cli.js) — 과거 시험에서 탈락하지 않은 규칙표 + 뉴스형, 공개 자료로 모의매매. 외국 뉴스 RSS 는 3분마다.
 //   켤 때·05:20 과거 시험 뒤에도. 결과 파일은 디지스트 "0-4" (디지스트를 따로 다시 쓰지 않음 → Firestore 쓰기 추가 없음).
 // - /improve [지금 분석]·카드 결정: mpc_imp_status/request 를 리스너로 받아 분석 또는 디지스트 새로.
 // AI 를 쓰지 않는다 (비용 0). 서명·토큰 없음 (돈·코드를 움직이지 않는다).
@@ -31,7 +31,7 @@ import {
 } from '../../core/laptop.mjs';
 import { planDaily } from '../../daily.mjs';
 import { digestData, digestMarkdown, scrubSecrets } from '../../digest.mjs';
-import { COIN_BT_AT_MIN, COIN_BT_TIMEOUT_MIN, COIN_PAPER_AT_MIN_OF_HOUR, COIN_PAPER_TIMEOUT_MIN, DIGEST_REFRESH_MIN, RUN_AT_MIN, STRATEGY_LOOKBACK_DAYS, kstDate } from '../../protocol.mjs';
+import { COIN_BT_AT_MIN, COIN_BT_TIMEOUT_MIN, COIN_NEWS_EVERY_MIN, COIN_PAPER_AT_MIN_OF_HOUR, COIN_PAPER_TIMEOUT_MIN, DIGEST_REFRESH_MIN, RUN_AT_MIN, STRATEGY_LOOKBACK_DAYS, kstDate } from '../../protocol.mjs';
 import { checkConfig, config, secretValues } from './config.js';
 import { analysisDue, coinBacktestDue, freshRequest, lastLine, msUntilKst, msUntilMinuteOfHour } from './plan.js';
 import {
@@ -157,6 +157,20 @@ async function runCoinPaper(trigger) {
   await runWorkerChild({ cli: config.coinPaperCli, timeoutMin: COIN_PAPER_TIMEOUT_MIN, stateKey: 'coinPaper', label: '코인 모의 직원', repeatQuiet: true }, trigger);
 }
 
+// 외국 코인 뉴스: 줄(enqueue) 밖에서 3분마다. 앞의 것이 안 끝났으면 건너뛴다. 실패는 상태가 바뀔 때만 적는다.
+let newsBusy = false;
+let newsOk = null;
+function readCoinNews() {
+  if (newsBusy || !existsSync(config.coinNewsCli)) return;
+  newsBusy = true;
+  execFile(process.execPath, [config.coinNewsCli], { cwd: dirname(dirname(config.coinNewsCli)), timeout: 60_000 }, (err, stdout, stderr) => {
+    newsBusy = false;
+    const ok = !err;
+    if (ok !== newsOk) (ok ? log(`외국 코인 뉴스 읽기 정상: ${lastLine(stdout)}`) : noteError('외국 코인 뉴스', new Error(lastLine(stderr) || err.message)));
+    newsOk = ok;
+  });
+}
+
 function everyHour(minuteOfHour, name, fn) {
   const arm = () =>
     setTimeout(() => {
@@ -273,6 +287,9 @@ async function main() {
     if (await coinBacktestIfDue('daily')) await runCoinPaper('과거 시험 뒤'); // 새로 통과한 규칙표가 있으면 바로 시작
   });
   everyHour(COIN_PAPER_AT_MIN_OF_HOUR, '매시간 코인 모의 직원', () => runCoinPaper('hourly'));
+
+  readCoinNews();
+  setInterval(readCoinNews, COIN_NEWS_EVERY_MIN * 60_000);
 
   await enqueue('켤 때 따라잡기', () => catchUp('catchup'));
   await enqueue('켤 때 디지스트', () => refreshDigest('켤 때'));

@@ -13,6 +13,7 @@
 //    조건 없이 사도 평균이 플러스라, 대조군보다 나아야 '사는 조건'이 값을 한 것이다. 과거 시험 판정은 바꾸지 않고 옆에 적는다.
 //  - 판정: 거래 100번 이상 + 비용 뺀 거래당 평균·기간 앞 절반·뒤 절반 모두 플러스 = 통과 (stocklab 주식 과거 시험과 같은 기준).
 
+import { trimToFeatures } from './coinFeatures.js';
 import { checkCondition, TIMEFRAME_MS } from './strategy.js';
 
 export const DEFAULT_COST = { feePct: 0.05, slipPct: 0.05 };
@@ -33,8 +34,8 @@ export function roundTripCostPct(cost = DEFAULT_COST) {
 
 function conditionsAt(candles, conditions, logic, cache, t) {
   if (!Array.isArray(conditions) || conditions.length === 0) return false;
-  const oks = conditions.map((c) => checkCondition(candles, c, cache, t).ok);
-  return logic === 'any' ? oks.some(Boolean) : oks.every(Boolean);
+  const ok = (c) => checkCondition(candles, c, cache, t).ok;
+  return logic === 'any' ? conditions.some(ok) : conditions.every(ok);
 }
 
 // 한 종목 시험. candles: 시간순 완성 봉 [{ time, open, high, low, close, volume }]
@@ -67,10 +68,14 @@ export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', sta
     if (pos && pendingExit) { close(i, c.open, pendingExit); pendingExit = null; }
     if (pos && pos.i <= i) {
       // 산 봉(시가에 삼)부터 손절·익절을 본다. 시가가 이미 손절가 아래(갭)면 시가에.
-      const stop = exit.stopLossPct ? pos.price * (1 - exit.stopLossPct / 100) : null;
+      // 따라가는 손절(trailingStopPct): 산 뒤 '앞 봉까지'의 고가에서 N% 아래. 같은 봉의 고가는 순서를 모르므로 쓰지 않는다.
+      const fixed = exit.stopLossPct ? pos.price * (1 - exit.stopLossPct / 100) : null;
+      const trail = exit.trailingStopPct ? pos.high * (1 - exit.trailingStopPct / 100) : null;
+      const stop = fixed == null ? trail : trail == null ? fixed : Math.max(fixed, trail);
       const take = exit.takeProfitPct ? pos.price * (1 + exit.takeProfitPct / 100) : null;
-      if (stop != null && c.low <= stop) close(i, Math.min(stop, c.open), '손절');
+      if (stop != null && c.low <= stop) close(i, Math.min(stop, c.open), stop === fixed ? '손절' : '따라가는 손절');
       else if (take != null && c.high >= take) close(i, Math.max(take, c.open), '익절');
+      if (pos) pos.high = Math.max(pos.high, c.high);
     }
     if (i === candles.length - 1) break; // 마지막 봉 뒤에는 살 봉이 없다
     if (pos) {
@@ -79,7 +84,7 @@ export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', sta
       else if (conditionsAt(candles, exit.conditions, exit.logic || 'any', cache, i)) pendingExit = '청산 조건';
     } else if (candles[i + 1].time >= startAt && conditionsAt(candles, entry.conditions, entry.logic, cache, i)) {
       const n = candles[i + 1];
-      pos = { i: i + 1, at: n.time, price: n.open };
+      pos = { i: i + 1, at: n.time, price: n.open, high: n.open };
     }
   }
   const last = candles.at(-1);
@@ -124,11 +129,11 @@ export function verdictOf(s, minN = MIN_TRADES) {
 // 대조군 규칙표: 언제나 참인 조건으로 사고, 손절·익절은 그대로, 청산 조건 대신 평균 보유시간(holdHours)에 판다.
 export function baselineRules(rules, holdHours) {
   if (!(holdHours > 0)) return null;
-  const { stopLossPct, takeProfitPct } = rules.exit || {};
+  const { stopLossPct, takeProfitPct, trailingStopPct } = rules.exit || {};
   return {
     ...rules,
     entry: { logic: 'all', conditions: [{ indicator: 'price', params: {}, op: '>', value: 0 }] },
-    exit: { stopLossPct, ...(takeProfitPct ? { takeProfitPct } : {}), maxHoldHours: holdHours },
+    exit: { stopLossPct, ...(takeProfitPct ? { takeProfitPct } : {}), ...(trailingStopPct ? { trailingStopPct } : {}), maxHoldHours: holdHours },
   };
 }
 
@@ -140,9 +145,10 @@ export function avgHoldHours(trades, timeframe) {
 }
 
 // 규칙표 1개를 여러 종목에. series: { 'BTCUSDT': candles, ... }
-export function backtestStrategy(rules, seriesBySymbol, { cost = DEFAULT_COST, minN = MIN_TRADES } = {}) {
+export function backtestStrategy(rules, allSeries, { cost = DEFAULT_COST, minN = MIN_TRADES } = {}) {
   const trades = [];
   const perSymbol = {};
+  const seriesBySymbol = Object.fromEntries(Object.entries(allSeries).map(([s, c]) => [s, trimToFeatures(c, rules)]));
   let from = Infinity; let to = -Infinity;
   for (const sym of rules.symbols || []) {
     const candles = seriesBySymbol[sym];

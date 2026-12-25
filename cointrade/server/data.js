@@ -20,14 +20,15 @@ const publicCommand = (c) => ({
 });
 
 export async function getOverview() {
-  const [worker, account, trades, commands] = await Promise.all([
+  const [worker, account, paper, trades, commands] = await Promise.all([
     one(COLLECTIONS.status, 'worker'),
     one(COLLECTIONS.status, 'account'),
+    one(COLLECTIONS.status, 'paper'),
     recent(COLLECTIONS.trades, 'at', 15),
     recent(COLLECTIONS.commands, 'createdAt', 12),
   ]);
   const online = Boolean(worker?.lastSeenAt && Date.now() - worker.lastSeenAt < WORKER_ONLINE_MS);
-  return { worker: { ...(worker || {}), online }, account, trades, commands: commands.map(publicCommand), canSign: Boolean(secretOf()) };
+  return { worker: { ...(worker || {}), online }, account, paper, trades, commands: commands.map(publicCommand), canSign: Boolean(secretOf()) };
 }
 
 async function upbitPublic(path) {

@@ -1,6 +1,7 @@
 // 코인 규칙표 과거 시험 테스트 (외부 연결 없음)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { validateCoinRules } from '../src/coinFeatures.js';
 import { backtestStrategy, netPct, roundTripCostPct, runBacktest, summarizeTrades, verdictOf, avgHoldHours, baselineRules } from '../src/backtest.js';
 import { coinSummary, dropOpenCandle, fetchUpbitCandles, upbitRowsToCandles } from '../src/backtest-cli.js';
 import { validateRules } from '../src/capabilities.js';
@@ -26,7 +27,7 @@ function fake(n, seed = 1) {
 
 test('후보 규칙표 5개가 지금 규칙 검사를 통과하고 종목은 업비트 원화 마켓으로 바뀐다', () => {
   assert.ok(COIN_PRESETS.length >= 5);
-  for (const p of COIN_PRESETS) assert.deepEqual(validateRules(p.rules), [], p.id);
+  for (const p of COIN_PRESETS) assert.deepEqual(validateCoinRules(p.rules), [], p.id);
   assert.equal(new Set(COIN_PRESETS.map((p) => p.id)).size, COIN_PRESETS.length);
   assert.equal(upbitMarketOf('BTCUSDT'), 'KRW-BTC');
   assert.throws(() => upbitMarketOf('KRW-BTC'));

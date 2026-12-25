@@ -11,7 +11,8 @@
     "start": "node --env-file=.env src/index.js",
     "test": "node --test test/*.test.js",
     "backtest": "node src/backtest-cli.js",
-    "coinpaper": "node src/coinpaper-cli.js"
+    "coinpaper": "node src/coinpaper-cli.js",
+    "coinnews": "node src/coinnews-cli.js"
   },
   "dependencies": {
     "ccxt": "^4.4.0",
