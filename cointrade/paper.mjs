@@ -1,10 +1,9 @@
-// 코인 모의 직원 ('앞으로 시험') — 순수 로직. 실행은 노트북 worker/src/paper-cli.js (mpc-coin 이 매시간 + 전략이 바뀌면 바로).
+// 코인 모의 직원 ('앞으로 시험') — 순수 로직. 실행은 노트북 worker/src/paper-cli.js (mpc-coin 이 15분마다 + 전략이 바뀌면 바로).
 //
 // 직원 = 사이트에서 고치는 전략 1개 (Firestore mpc_coin_members → 노트북 data/members.json).
 // 언제 시작하나:
-//   과거 시험(지금 규칙표로 한 것) 판정이 '통과' 또는 '보류'(거래 100번이 안 됨) → 시작. '탈락' → 시작 안 함 (비교용은 시작).
-//   뉴스를 쓰는 전략은 과거 자료가 없어 바로 시작.
-//   한 번 시작하면 판정(거래 20번 또는 2주)까지 그대로 — 다음 날 과거 시험이 '탈락'으로 바뀌어도 안 멈춘다.
+//   켜져 있으면 바로. 과거 시험을 기다리지 않고, 과거 시험에서 탈락해도 돈다 (사장님 결정 2026-12-26: 지금 시세로 판단).
+//   과거 시험은 참고 숫자. 단 '실전 후보'가 되려면 모의와 과거 시험을 둘 다 통과해야 한다 (paperVerdict btOk).
 //   규칙표를 고치거나 껐다 켜면 처음부터 다시 (예전 성적과 섞지 않음). 모의에서 탈락하면 성적을 남기고 꺼진다 (비교용은 계속).
 // 어떻게 사고파나: 과거 시험과 같은 함수(backtest.mjs simulate)를 시작 시각 뒤의 실제 업비트 봉에만 적용한다.
 //   봉이 끝나면 확인 → 다음 봉 시가에 삼, 손절·익절은 봉 저가·고가, 같은 비용. 매번 시작 시각부터 다시 계산하므로 노트북이 꺼져 있던 동안도 따라잡는다.
@@ -33,8 +32,8 @@ export const staleMembers = (members, summary) => members.filter((m) => hasBackt
 export const runKeyOf = (m) => `${rulesKeyOf(m.rules)}|${m.activatedAt || 0}`;
 
 // 명부 맞추기. state.members[id] = { runKey, startAt, last(마지막 결과), ended }
-// status: running 도는 중 · off 사장님이 끔 · ended 모의 탈락으로 꺼짐 · waiting 과거 시험 기다림 · rejected 과거 시험 탈락
-export function syncRoster(state, members, btSummary, now = Date.now()) {
+// status: running 도는 중 · off 사장님이 끔 · ended 모의 탈락으로 꺼짐
+export function syncRoster(state, members, now = Date.now()) {
   const out = {};
   const status = {};
   const started = [];
@@ -43,9 +42,6 @@ export function syncRoster(state, members, btSummary, now = Date.now()) {
     const same = old && old.runKey === runKeyOf(m);
     if (!m.active) { if (same) out[m.id] = old; status[m.id] = 'off'; continue; }
     if (same) { out[m.id] = old; status[m.id] = old.ended ? 'ended' : 'running'; continue; }
-    const v = btVerdictOf(btSummary, m);
-    if (hasBacktest(m.rules) && !v) { status[m.id] = 'waiting'; continue; }
-    if (v === '탈락' && !m.control) { status[m.id] = 'rejected'; continue; }
     out[m.id] = { runKey: runKeyOf(m), startAt: now };
     status[m.id] = 'running';
     started.push(m.id);

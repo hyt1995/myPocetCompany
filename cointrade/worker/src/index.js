@@ -1,8 +1,8 @@
 // 코인 매매 프로그램 (노트북, pm2 이름 mpc-coin). 사이트 /coins 는 전략만 고치고, 나머지는 전부 여기서 한다.
 //
 //   전략      Firestore mpc_coin_members 를 리스너로 → data/members.json. 기본 직원이 없으면 만들어 넣는다.
-//             바뀌면 바로: 그 전략만 과거 시험 → 모의매매 다시 시작
-//   매일 05:20 전체 과거 시험 · 매시간 :03 모의매매 계산 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
+//             바뀌면 바로: 모의매매 새로 시작 → 그 전략만 과거 시험 (참고용)
+//   매일 05:20 전체 과거 시험 · 15분마다 모의매매 계산 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
 //   실제 주문  사장님 버튼 → 서명된 명령 → upbit/ (기본 꺼짐)
 // AI 를 쓰지 않는다.
 
@@ -18,7 +18,7 @@ import { checkMembers, loadMembers, saveMembers } from './members.js';
 import { migrate } from './migrate.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
-import { FULL_BACKTEST_AT, NEWS_EVERY_MS, PAPER_MINUTE, fullDue, msUntilKst, msUntilMinute } from './schedule.js';
+import { FULL_BACKTEST_AT, NEWS_EVERY_MS, PAPER_MINUTES, fullDue, msUntilKst, msUntilMinute } from './schedule.js';
 import { createMembers, initDb, mergeDoc, onMembers, putDoc, upgradeMember } from './store.js';
 import { startOrders } from './upbit/index.js';
 
@@ -67,11 +67,20 @@ const enqueue = (name, fn) => {
   return tail;
 };
 const paper = (why) => run('paper', 'paper-cli.js', [], 10, why);
-async function backtest(why) {
+async function backtest(why) { // 했으면 true
   if (fullDue({ fullAt: readJson(F.backtest, null)?.full_at || 0, lastFailAt: runs.backtest?.ok === false ? runs.backtest.at : 0, now: Date.now() })) await run('backtest', 'backtest-cli.js', [], 40, why);
   else if (staleMembers(loadMembers(DATA_DIR), readJson(F.backtest, null)).length) await run('backtest', 'backtest-cli.js', ['--stale'], 40, why);
+  else return false;
+  return true;
 }
-const both = (why) => enqueue(why, async () => { await backtest(why); await publish(); await paper(why); });
+// 모의매매를 먼저 (과거 시험을 기다리지 않는다). 과거 시험은 참고용으로 그 뒤에
+const both = (why) => enqueue(why, async () => { await paper(why); await publish(); if (await backtest(why)) await paper(why); });
+let paperQueued = false; // 과거 시험이 오래 걸려도 계산이 쌓이지 않게
+const paperOnly = (why) => {
+  if (paperQueued) return;
+  paperQueued = true;
+  enqueue(why, () => { paperQueued = false; return paper(why); });
+};
 
 const every = (ms, fn) => { const arm = () => setTimeout(() => { fn(); arm(); }, ms() + 5000); arm(); };
 
@@ -112,7 +121,7 @@ writeJson(F.runs, runs);
 onMembers((list) => membersChanged(list).catch((e) => log(`전략 받기 오류: ${e.message}`)), (e) => log(`전략 구독 오류: ${e.message}`));
 if (readJson(F.members, null)) both('켤 때');
 every(() => msUntilKst(FULL_BACKTEST_AT, Date.now()), () => both('매일 05:20'));
-every(() => msUntilMinute(PAPER_MINUTE, Date.now()), () => both('매시간'));
+for (const m of PAPER_MINUTES) every(() => msUntilMinute(m, Date.now()), () => (m === PAPER_MINUTES[0] ? both('매시간') : paperOnly('15분마다')));
 
 let newsBusy = false;
 let newsPaper = null;
@@ -126,7 +135,7 @@ const readNews = async () => {
   if (lastNewsAt() === before) return;
   enqueue('새 뉴스', () => {}); // 기사 목록을 사이트에 바로
   // 산 봉이 끝나야 거래가 잡힌다: 11분 뒤 모의 계산 한 번 (그 사이 온 기사는 같이)
-  newsPaper ||= setTimeout(() => { newsPaper = null; enqueue('새 뉴스', () => paper('새 뉴스')); }, 11 * 60e3);
+  newsPaper ||= setTimeout(() => { newsPaper = null; paperOnly('새 뉴스'); }, 11 * 60e3);
 };
 readNews();
 setInterval(readNews, NEWS_EVERY_MS);

@@ -125,10 +125,10 @@ const pp = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 0-4. 코인 모의 직원 (업비트, 과거 시험 통과 규칙표를 시작 시각 뒤 실제 봉에 — '앞으로 시험')
 export function coinPaperMarkdown(L, cp, run) {
-  L.push('## 0-4. 코인 모의 직원 (업비트 공개 시세, 주문 없음 · 과거 시험 탈락은 빼고, 뉴스형은 바로)');
-  if (run) L.push(`- 자동 실행(노트북 mpc-coin, 매시간 :03 + 전략이 바뀌면): 마지막 ${kstTime(run.at)} ${run.ok ? `성공 (${run.sec ?? '-'}초)` : `**실패** — ${run.message || '이유 기록 없음'}`}`);
+  L.push('## 0-4. 코인 모의 직원 (업비트 공개 시세, 주문 없음 · 과거 시험과 상관없이 바로 시작)');
+  if (run) L.push(`- 자동 실행(노트북 mpc-coin, 15분마다 + 전략이 바뀌면): 마지막 ${kstTime(run.at)} ${run.ok ? `성공 (${run.sec ?? '-'}초)` : `**실패** — ${run.message || '이유 기록 없음'}`}`);
   if (!cp) {
-    L.push('- 아직 없음: 노트북 mpc-coin 을 켜면 바로·매시간 돌려요. 과거 시험(0-3)에서 \'통과·보류\'한 규칙표와 뉴스형이 직원이 돼요.', '');
+    L.push('- 아직 없음: 노트북 mpc-coin 을 켜면 바로·15분마다 돌려요.', '');
     return;
   }
   if (!cp.members.length) {
@@ -232,7 +232,7 @@ export function digestMarkdown(d) {
   L.push('');
 
   const cb = d.coinBt;
-  L.push('## 0-3. 코인 전략 과거 시험 (업비트 공개 캔들, 탈락만 빼고 0-4 코인 모의 직원으로 자동 시작)');
+  L.push('## 0-3. 코인 전략 과거 시험 (업비트 공개 캔들, 참고용 — 0-4 모의는 이 결과와 상관없이 시작)');
   const cr = d.coinBtRun;
   if (cr) L.push(`- 자동 실행(노트북 mpc-coin, 매일 05:20 + 전략이 바뀌면): 마지막 ${kstTime(cr.at)} ${cr.ok ? `성공 (${cr.sec ?? '-'}초)` : `**실패** — ${cr.message || '이유 기록 없음'}`}`);
   if (!cb) L.push(cr && !cr.ok ? '- 아직 결과 없음 (위 실패 이유 확인, 6시간 뒤 다시 시도). 직접 돌리려면 노트북에서 `cd cointrade/worker && npm run backtest`.' : '- 아직 없음: 노트북 mpc-coin 을 켜면 바로·매일 05:20 자동으로 돌려요 (직접: `cd cointrade/worker && npm run backtest`). 결과는 다음 디지스트부터 보여요.');

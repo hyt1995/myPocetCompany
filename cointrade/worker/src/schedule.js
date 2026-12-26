@@ -1,7 +1,7 @@
 // 언제 돌릴지 (순수 함수, 한국 시간)
 const MIN = 60e3; const H = 3600e3; const DAY = 86400e3;
 export const FULL_BACKTEST_AT = 5 * 60 + 20; // 05:20
-export const PAPER_MINUTE = 3; // 매시간 :03 (봉이 끝난 뒤)
+export const PAPER_MINUTES = [3, 18, 33, 48]; // 모의 계산 15분마다 (봉이 끝난 뒤)
 export const NEWS_EVERY_MS = 3 * MIN;
 
 export const msUntilKst = (minuteOfDay, now) => { const t = (now + 9 * H) % DAY; return (minuteOfDay * MIN - t + DAY) % DAY || DAY; };

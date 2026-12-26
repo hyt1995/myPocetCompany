@@ -1,6 +1,6 @@
 'use client';
 
-// 전략(직원) 목록과 고치기. 여기서는 전략만 저장한다. 저장하면 노트북 mpc-coin 이 받아 과거 시험 → 모의매매를 다시 한다.
+// 전략(직원) 목록과 고치기. 여기서는 전략만 저장한다. 저장하면 노트북 mpc-coin 이 받아 모의매매를 새로 시작하고, 과거 시험(참고용)도 다시 한다.
 
 import { useState } from 'react';
 import { describeRules, validateRules } from '../rules.mjs';
@@ -9,9 +9,9 @@ import { cls, pct, won } from './format';
 import RuleEditor from './RuleEditor';
 
 const STATUS = {
-  running: '모의매매 중', off: '꺼짐', ended: '모의 탈락 → 꺼짐', waiting: '과거 시험 기다리는 중', rejected: '과거 시험 탈락 → 모의 안 함', bad: '전략 검사 실패 → 실행 안 함',
+  running: '모의매매 중', off: '꺼짐', ended: '모의 탈락 → 꺼짐', waiting: '곧 시작', bad: '전략 검사 실패 → 실행 안 함',
 };
-const RANK = { running: 0, waiting: 1, bad: 2, ended: 3, rejected: 4, off: 5 };
+const RANK = { running: 0, waiting: 1, bad: 2, ended: 3, off: 4 };
 
 // 노트북 결과는 '그 버전'의 것만 보여 준다. 방금 고쳤거나 켰으면 아직 옛 결과라서 기다리는 중으로 본다.
 export function viewOf(m, results) {
@@ -21,7 +21,7 @@ export function viewOf(m, results) {
   const paper = r.paper?.version === v && r.paper.activatedAt === (m.activatedAt || 0) ? r.paper : null;
   let status = r.status || 'waiting';
   if (!m.active) status = 'off';
-  else if (status === 'off' || (['running', 'ended'].includes(status) && !paper) || (status === 'rejected' && !bt)) status = 'waiting';
+  else if (!['running', 'ended', 'bad'].includes(status) || (['running', 'ended'].includes(status) && !paper)) status = 'waiting';
   return { status, why: r.why || '', bt, paper };
 }
 
@@ -75,7 +75,7 @@ function Member({ m, view, busy, act, api }) {
           )}
           {edit ? (
             <RuleEditor member={m} busy={busy} onCancel={() => setEdit(false)} onSave={async (rules, reason) => {
-              if (await act('저장했어요. 노트북이 과거 시험부터 다시 해요. 몇 분 뒤 새로고침해 주세요.', { action: 'saveRules', memberId: m.id, rules, reason, version: m.rulesVersion || 1 })) setEdit(false);
+              if (await act('저장했어요. 노트북이 모의매매를 새로 시작해요. 1~2분 뒤 새로고침해 주세요.', { action: 'saveRules', memberId: m.id, rules, reason, version: m.rulesVersion || 1 })) setEdit(false);
             }} />
           ) : (
             <div className="row">
@@ -134,7 +134,7 @@ export default function Strategies({ members, results, online, api, reload }) {
     <section className="panel ask">
       <h2>전략 {members.length}개 (모의 {list.filter((x) => x.view.status === 'running').length}개 도는 중)</h2>
       <p className="hint">
-        가짜 돈으로 한 번에 {won(results?.krwPerTrade || 1000000)}씩 사는 시험이에요. 비용을 뺀 값이고, 진 전략은 자동으로 꺼져요.
+        지금 시세를 15분마다 받아 가짜 돈으로 한 번에 {won(results?.krwPerTrade || 1000000)}씩 사는 시험이에요. 비용을 뺀 값이고, 거래 20번이나 2주 뒤 진 전략은 자동으로 꺼져요. 과거 시험은 참고용이에요.
         {results?.paperAt ? ` 마지막 계산 ${results.paperAt}` : ''}
       </p>
       {!online && <p className="msg error">노트북 프로그램(mpc-coin)이 연결 안 됨. 전략은 저장되지만 계산은 켜진 뒤에 해요.</p>}

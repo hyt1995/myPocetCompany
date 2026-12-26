@@ -1,4 +1,4 @@
-// 코인 모의매매 (노트북): npm run paper — 보통은 mpc-coin 이 매시간 :03 + 전략이 바뀌면 바로 자식 프로세스로 띄운다.
+// 코인 모의매매 (노트북): npm run paper — 보통은 mpc-coin 이 15분마다 + 전략이 바뀌면 바로 자식 프로세스로 띄운다.
 //   전략 사본(data/members.json) + 과거 시험 결과로 명부를 맞추고(paper.mjs syncRoster), 시작 시각 뒤 업비트 봉으로 계산한다.
 //   결과: data/coinpaper/summary.json. 키·주문·Firestore·AI 없음.
 
@@ -18,13 +18,13 @@ export async function runPaper({ now = Date.now(), dataDir = DATA_DIR, cost = DE
   const f = files(dataDir);
   const members = loadMembers(dataDir);
   const bt = readJson(f.backtest, null);
-  const { state, status, started } = syncRoster(readJson(f.paperState, {}), members, bt, now);
+  const { state, status, started } = syncRoster(readJson(f.paperState, {}), members, now);
   writeJson(f.paperState, state); // 시작 시각을 먼저 남긴다 (아래에서 시세를 못 받아도)
   for (const id of started) log(`모의 시작: ${members.find((m) => m.id === id).name}`);
   const running = members.filter((m) => status[m.id] === 'running');
   const save = (note = '', problems = []) => writeJson(f.paper, paperSummary({ members, state, status, btSummary: bt, madeAt: kst(now), cost, note, problems }));
   if (!running.length) {
-    const note = '지금 도는 코인 모의 직원이 없어요 (과거 시험을 기다리거나, 꺼져 있거나, 탈락)';
+    const note = '지금 도는 코인 모의 직원이 없어요 (꺼져 있거나 모의에서 탈락)';
     save(note);
     return { running: 0, message: note };
   }

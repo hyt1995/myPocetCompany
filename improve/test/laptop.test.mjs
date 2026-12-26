@@ -294,7 +294,7 @@ test('디지스트 0-4 코인 모의 직원: 없음·직원 없음(이유)·표(
   const now = at('2026-12-27', '05:50');
   const none = digestMarkdown(digestData({ now }));
   assert.match(none, /## 0-4\. 코인 모의 직원/);
-  assert.match(none, /통과·보류.한 규칙표와 뉴스형이 직원이 돼요/);
+  assert.match(none, /켜면 바로·15분마다 돌려요/);
   assert.equal(coinPaperData({ kind: 'coin', members: [] }), null, '다른 파일 모양은 무시');
 
   const empty = digestMarkdown(digestData({ coinPaper: { kind: 'coin_paper', made_at: '2026-12-27 05:03', members: [], note: '과거 시험을 통과한 규칙표가 없어 코인 모의 직원이 없어요' }, now }));
@@ -310,7 +310,7 @@ test('디지스트 0-4 코인 모의 직원: 없음·직원 없음(이유)·표(
     }],
   };
   const md = digestMarkdown(digestData({ coinPaper: doc, coinPaperRun: { at: at('2026-12-27', '05:03'), ok: true, ms: 4000, trigger: 'hourly', message: 'x' }, now }));
-  assert.match(md, /자동 실행\(노트북 mpc-coin, 매시간 :03 \+ 전략이 바뀌면\): 마지막 2026-12-27 05:03 성공 \(4초\)/);
+  assert.match(md, /자동 실행\(노트북 mpc-coin, 15분마다 \+ 전략이 바뀌면\): 마지막 2026-12-27 05:03 성공 \(4초\)/);
   assert.match(md, /\| RSI 과매도 반등 \(1시간봉\) \| 1h \| 2026-12-26 05:25 \| 3 \| 67% \| \+0\.41% \| \+0\.38% \| \+0\.15% \| \+0\.2% \| \+0\.6% \| \+12,300원 \| SOL \+0\.3% \| 통과 \| \*\*판정 전 \(거래 3\/20 · 1\/14일\)\*\* \|/);
   assert.match(md, /빠진 코인 KRW-AVAX/);
   assert.ok(md.indexOf('## 0-3.') < md.indexOf('## 0-4.') && md.indexOf('## 0-4.') < md.indexOf('## 1.'));

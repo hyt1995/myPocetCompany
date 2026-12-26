@@ -40,28 +40,20 @@ test('simulate = runBacktest (기본), startAt 앞에서는 안 사고, 끝에 �
   }
 });
 
-test('명부: 과거 시험을 기다렸다가 시작, 탈락이면 안 함, 시작한 뒤에는 판정까지 그대로', () => {
+test('명부: 켜져 있으면 바로 시작하고 판정까지 시작 시각 그대로. 고치거나 껐다 켜면 새로', () => {
   const t1 = T0 + 10 * D;
-  const go = (st, m, sum, now = t1) => { const r = syncRoster(st, [m], sum, now); return [r.status[m.id], r.state.members[m.id]?.startAt, r]; };
-  assert.equal(go({}, rsi, null)[0], 'waiting');
-  assert.equal(go({}, rsi, bt(rsi, '탈락'))[0], 'rejected');
-  assert.equal(go({}, { ...rsi, control: true }, bt(rsi, '탈락'))[0], 'running', '비교용은 시작');
-  const a = go({}, rsi, bt(rsi, '보류'));
-  assert.deepEqual(a.slice(0, 2), ['running', t1]);
-  assert.deepEqual(go(a[2].state, rsi, bt(rsi, '탈락'), t1 + D).slice(0, 2), ['running', t1]);
-});
-
-test('사이트에서 고치면: 과거 시험부터 다시, 모의는 새 시작 시각. 껐다 켜도 새로', () => {
-  const t1 = T0 + 10 * D;
-  const a = syncRoster({}, [rsi], bt(rsi, '통과'), t1).state;
+  const start = (r) => r.state.members[rsi.id]?.startAt;
+  const a = syncRoster({}, [rsi], t1);
+  assert.deepEqual([a.status[rsi.id], start(a), a.started], ['running', t1, [rsi.id]], '과거 시험 결과가 없어도 시작');
+  const same = syncRoster(a.state, [rsi], t1 + D);
+  assert.deepEqual([start(same), same.started], [t1, []]);
   const m2 = { ...rsi, rulesVersion: 2, rules: { ...rsi.rules, exit: { ...rsi.rules.exit, stopLossPct: 2.5 } } };
-  assert.deepEqual(staleMembers([rsi, m2], bt(rsi, '통과')).map((m) => m.rulesVersion), [2]);
-  const w = syncRoster(a, [m2], bt(rsi, '통과'), t1 + D);
-  assert.equal(w.status[rsi.id], 'waiting', '예전 규칙표의 과거 시험으로 시작하지 않는다');
-  assert.equal(syncRoster(w.state, [m2], bt(m2, '통과'), t1 + 2 * D).state.members[rsi.id].startAt, t1 + 2 * D);
-  const off = syncRoster(a, [{ ...rsi, active: false }], bt(rsi, '통과'), t1 + D);
+  assert.equal(start(syncRoster(a.state, [m2], t1 + D)), t1 + D);
+  assert.deepEqual(staleMembers([rsi, m2], bt(rsi, '통과')).map((m) => m.rulesVersion), [2], '과거 시험은 고친 전략만 다시');
+  const off = syncRoster(a.state, [{ ...rsi, active: false }], t1 + D);
   assert.equal(off.status[rsi.id], 'off');
-  assert.equal(syncRoster(off.state, [{ ...rsi, activatedAt: t1 + 2 * D }], bt(rsi, '통과'), t1 + 2 * D).state.members[rsi.id].startAt, t1 + 2 * D);
+  assert.equal(start(syncRoster(off.state, [{ ...rsi, activatedAt: t1 + 2 * D }], t1 + 2 * D)), t1 + 2 * D);
+  assert.equal(syncRoster({ members: { [rsi.id]: { ...a.state.members[rsi.id], ended: 1 } } }, [rsi], t1 + D).status[rsi.id], 'ended');
 });
 
 test('모의 판정: 거래 20번 또는 시작 뒤 2주, 통과는 평균·앞·뒤 절반 모두 플러스 + 20번', () => {

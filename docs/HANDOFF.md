@@ -62,7 +62,7 @@ docs/HANDOFF.md → docs/PLAN.md → docs/DIRECTIVE.md → CLAUDE.md → docs/TR
 - 사장님은 길고 조심스러운 계획보다 **바로 만들어서 모의로 돌리는 것**을 원한다. 묻는 건 꼭 필요한 한 가지만.
 
 ## 6. 지금 열린 것 (2026-12-25)
-- 머지됨(12/26): `feat/coin-news-sell` 외국 뉴스 호재에 사고 악재에 팔기(모의). 그 앞 `feat/coin-module` — 코인 매매를 `cointrade/`(노트북 mpc-coin)로 분리, 사이트는 전략 편집만. 바이낸스 `mpc-worker` 삭제. `feat/coin-flow`(전략 20개)·`feat/trading-laptop-version` 포함. 머지 뒤 [업데이트] → mpc-coin [켜기].
+- 머지됨(12/26): `feat/coin-paper-now` 코인 모의는 과거 시험을 안 기다리고 바로 시작·15분마다. `feat/coin-news-sell` 외국 뉴스 호재에 사고 악재에 팔기(모의). 그 앞 `feat/coin-module` — 코인 매매를 `cointrade/`(노트북 mpc-coin)로 분리, 사이트는 전략 편집만. 바이낸스 `mpc-worker` 삭제. `feat/coin-flow`(전략 20개)·`feat/trading-laptop-version` 포함. 머지 뒤 [업데이트] → mpc-coin [켜기].
 - main 에 머지됨: `feat/upbit-manual` — 업비트 수동 실제 주문 `/coins` (기본 꺼짐).
 - 12/25 밤 main 에 머지됨: `feat/trading-scoreboard` — 판정 성적표(0-A)·뉴스 보도 후 몇 분 성적(0-B)·수급 404 다시 안 묻기·코인 과거 시험 매일 05:20 자동·
   코인 모의 직원(과거 시험 통과 규칙표만, 매시간, 디지스트 0-4)·코인 일봉 추세 후보 3개와 대조군 비교 + 이 문서들.
