@@ -127,7 +127,7 @@ export default function Strategies({ members, results, online, api, reload }) {
   const warns = [
     ...Object.values(results?.jobs || {}).filter((j) => j && !j.ok).map((j) => j.message),
     ...(results?.problems || []),
-    ...(badFeeds.length ? [`못 읽는 외국 뉴스: ${badFeeds.join(', ')}`] : []),
+    ...(badFeeds.length ? [`못 읽는 뉴스·공지: ${badFeeds.join(', ')}`] : []),
   ];
   const row = ({ m, view }) => <Member key={`${m.id}-${m.rulesVersion}`} m={m} view={view} busy={busy} act={act} api={api} />;
   return (
@@ -146,6 +146,19 @@ export default function Strategies({ members, results, online, api, reload }) {
       )}
       {msg && <p className="msg">{msg}</p>}
       {err && <p className="msg error">{err}</p>}
+      {results?.money && (
+        <p className="hint">
+          시장에 들어온 돈: 비트코인 ETF 5일 <b className={cls(results.money.etf)}>{results.money.etf == null ? '모름' : `${results.money.etf > 0 ? '+' : ''}${(results.money.etf / 100).toFixed(1)}억 달러`}</b> ({results.money.etfDate})
+          {' · '}스테이블코인 7일 <b className={cls(results.money.stable)}>{pct(results.money.stable)}</b>
+          <br />자료: SoSoValue · <a href="https://www.tftc.io/bitcoin-etf-flows" target="_blank" rel="noreferrer">TFTC</a> · DefiLlama
+        </p>
+      )}
+      {results?.blocked?.length > 0 && (
+        <details>
+          <summary>거래소 경고 코인 {results.blocked.length}개 (모든 전략이 안 삼)</summary>
+          <p className="hint">{results.blocked.map((b) => `${b.coin} (${b.why})`).join(', ')}</p>
+        </details>
+      )}
       {results?.news && (
         <details>
           <summary>외국 기사 {results.news.length}개 (읽고 판단한 것)</summary>

@@ -14,6 +14,7 @@
 
 import { trimToFeatures } from './features.mjs';
 import { checkCondition } from './indicators.mjs';
+import { blockedAt } from './notices.mjs';
 import { TIMEFRAME_MS } from './rules.mjs';
 
 export const DEFAULT_COST = { feePct: 0.05, slipPct: 0.05 };
@@ -45,8 +46,9 @@ export function runBacktest(rules, candles, opts = {}) {
 
 // runBacktest 와 같은 계산 + 끝에 들고 있는 것(open). 코인 모의 직원(paper.mjs, 앞으로 시험)도 이 함수 하나를 쓴다.
 //   startAt: 이 시각 이후에 시작하는 봉(산 봉의 시가 시각 ≥ startAt)에서만 산다 — 앞쪽 봉은 지표 계산에만 쓴다. 기본은 처음부터.
+//   blocks: 거래소 경고(notices.mjs). 경고 중이면 안 사고, 들고 있으면 다음 봉에 판다. 과거 시험에는 자료가 없어 안 씀.
 //   open: { symbol, entryAt, entry, bars, last, lastAt, net(지금 종가에 팔면, 비용 뺀 %) } | null
-export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', startAt = -Infinity } = {}) {
+export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', startAt = -Infinity, blocks = [] } = {}) {
   const trades = [];
   const exit = rules.exit || {};
   const entry = rules.entry || {};
@@ -80,9 +82,10 @@ export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', sta
     if (i === candles.length - 1) break; // 마지막 봉 뒤에는 살 봉이 없다
     if (pos) {
       const held = c.time + tfMs - pos.at;
-      if (exit.maxHoldHours && held >= exit.maxHoldHours * 3600e3) pendingExit = '최대 보유시간';
+      if (blockedAt(blocks, symbol, c.time + tfMs)) pendingExit = '거래소 경고';
+      else if (exit.maxHoldHours && held >= exit.maxHoldHours * 3600e3) pendingExit = '최대 보유시간';
       else if (conditionsAt(candles, exit.conditions, exit.logic || 'any', cache, i)) pendingExit = (exit.conditions || []).some((x) => x.indicator === 'news_bad_min' && checkCondition(candles, x, cache, i)) ? '악재 기사' : '청산 조건';
-    } else if (candles[i + 1].time >= startAt && conditionsAt(candles, entry.conditions, entry.logic, cache, i)) {
+    } else if (candles[i + 1].time >= startAt && !blockedAt(blocks, symbol, c.time + tfMs) && conditionsAt(candles, entry.conditions, entry.logic, cache, i)) {
       const n = candles[i + 1];
       pos = { i: i + 1, at: n.time, price: n.open, high: n.open };
     }

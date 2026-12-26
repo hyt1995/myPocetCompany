@@ -3,11 +3,12 @@
 //
 // 큰손·개미: 바이낸스 API 는 최근 30일만 준다 → 지난 날은 공개 파일(data.binance.vision, 하루 1개 zip), 그 뒤는 API.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { addFeatures } from '../../features.mjs';
 import { TIMEFRAME_MS, needsOf } from '../../rules.mjs';
+import { loadMoney } from './money-data.js';
+import { readJson, writeJson } from './store-json.js';
 
 const H = 3600e3;
 const DAY = 86400e3;
@@ -15,14 +16,7 @@ const SPOT = 'https://api.binance.com';
 const FUT = 'https://fapi.binance.com';
 const FILES = 'https://data.binance.vision/data/futures/um/daily/metrics';
 
-export const readJson = (path, dflt) => {
-  try { return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : dflt; } catch { return dflt; }
-};
-export function writeJson(path, data) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(`${path}.tmp`, JSON.stringify(data));
-  renameSync(`${path}.tmp`, path);
-}
+export { readJson, writeJson };
 
 // 파일 1개짜리 zip 풀기 (바이낸스 공개 파일)
 export function unzipOne(buf) {
@@ -143,6 +137,11 @@ export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = http
   const from = (list, u) => Math.min(...list.map((n) => n.uses[u] ?? Infinity)); // 안 쓰면 Infinity
   const btcFrom = from(needs, 'btc');
   const btc = Number.isFinite(btcFrom) ? await attempt('비트코인 일봉', 'BTC', () => getUpbit('BTC', '1d', btcFrom - 210 * DAY), null) : null;
+  let money = {};
+  if (needs.some((n) => n.uses.etf != null || n.uses.stable != null)) {
+    money = await loadMoney({ dataDir, now, getJson });
+    for (const p of money.problems) problems.set(p, ['BTC']);
+  }
   const usdt = {};
   for (const tf of new Set(needs.filter((n) => n.uses.kimchi).map((n) => n.timeframe))) {
     const since = from(needs.filter((n) => n.timeframe === tf), 'kimchi');
@@ -185,7 +184,7 @@ export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = http
       flow = new Map(rows.map(([t, close, qv, tbq]) => [t, { close, qv, tbq }]));
     }
     const mineNews = u.news ? news.filter((n) => n.coin === sym || n.coin === 'ALL') : null;
-    (out[tf] ||= {})[sym] = addFeatures(candles, tf, { flow, derivs: perSym[sym].derivs, funding: perSym[sym].funding, usdt: usdt[tf], btc, news: mineNews });
+    (out[tf] ||= {})[sym] = addFeatures(candles, tf, { flow, derivs: perSym[sym].derivs, funding: perSym[sym].funding, usdt: usdt[tf], btc, news: mineNews, etf: u.etf != null ? money.etf : null, stable: u.stable != null ? money.stable : null });
   }
   for (const [k, syms] of problems) log(`자료 문제 — ${k} (${syms.length > 6 ? `${syms.length}개 코인` : syms.join(', ')})`);
   return { series: out, problems: [...problems].map(([k, s]) => `${k} (${s.length}개)`) };

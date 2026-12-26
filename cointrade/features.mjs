@@ -44,8 +44,8 @@ export function asOf(rows, maxAgeMs) {
 const H = 3600e3;
 const chg = (a, b) => (a != null && b ? (a / b - 1) * 100 : null);
 
-// data: { flow: Map(봉 시각 → { qv, tbq, close }), derivs: [{ at, top, all, oi }], funding: [{ at, rate }], usdt: Map(봉 시각 → 원), news: [{ at, good }], btc: 비트코인 일봉 }
-export function addFeatures(candles, timeframe, { flow = null, derivs = null, funding = null, usdt = null, news = null, btc = null } = {}) {
+// data: { flow: Map(봉 시각 → { qv, tbq, close }), derivs: [{ at, top, all, oi }], funding: [{ at, rate }], usdt: Map(봉 시각 → 원), news: [{ at, good }], btc: 비트코인 일봉, etf·stable: money.mjs 줄 }
+export function addFeatures(candles, timeframe, { flow = null, derivs = null, funding = null, usdt = null, news = null, btc = null, etf = null, stable = null } = {}) {
   const tf = TIMEFRAME_MS[timeframe];
   const n = candles.length;
   const zBars = Z_BARS[timeframe];
@@ -56,6 +56,24 @@ export function addFeatures(candles, timeframe, { flow = null, derivs = null, fu
     let hi = 0;
     for (let j = i - hb; j < i; j += 1) hi = Math.max(hi, candles[j].high);
     col.breakout[i] = (candles[i].close / hi - 1) * 100;
+  }
+  // 변동성 돌파·시각: 하루 = 업비트 일봉과 같은 한국 시간 09:00 ~ 다음 날 09:00
+  if (tf < 24 * H) {
+    let day = null; let prev = null; // { d, open, hi, lo, n }
+    for (let i = 0; i < n; i += 1) {
+      const c = candles[i];
+      const d = Math.floor(c.time / (24 * H));
+      if (day?.d !== d) { prev = day; day = { d, open: c.open, hi: c.high, lo: c.low, n: 0 }; }
+      day.hi = Math.max(day.hi, c.high); day.lo = Math.min(day.lo, c.low); day.n += 1;
+      col.day_hour[i] = (c.time + tf - d * 24 * H) / H;
+      const range = prev && prev.d === d - 1 && prev.n * tf >= 0.8 * 24 * H ? prev.hi - prev.lo : 0; // 전날 봉이 거의 다 있을 때만
+      if (range > 0) col.vol_break[i] = Math.max(-100, Math.min(100, (c.close - day.open) / range));
+    }
+  }
+  for (const [name, rows, age] of [['etf_5d', etf, 6 * 24 * H], ['stable_7d', stable, 4 * 24 * H]]) {
+    if (!rows?.length) continue;
+    const at = asOf(rows, age);
+    for (let i = 0; i < n; i += 1) col[name][i] = at(candles[i].time + tf)?.v ?? null;
   }
   if (flow?.size) {
     const f = candles.map((c) => flow.get(c.time) || null);

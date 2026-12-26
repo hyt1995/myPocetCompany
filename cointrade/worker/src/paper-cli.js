@@ -29,15 +29,16 @@ export async function runPaper({ now = Date.now(), dataDir = DATA_DIR, cost = DE
     return { running: 0, message: note };
   }
   const needs = needsList(running, (m) => state.members[m.id].startAt - WARMUP_BARS * TIMEFRAME_MS[m.rules.timeframe]);
+  const newsLog = readJson(newsPath(dataDir), {});
   const { series, problems } = await loadSeries(needs, {
     dataDir, now, log, getUpbit: upbitSource({ now, dataDir, getJsonFn: getUpbitJson, sleepMs }), getJson: getBinance, getBuffer, budgetMs: 90_000,
-    news: readJson(newsPath(dataDir), {}).signals || [],
+    news: newsLog.signals || [],
   });
   if (!Object.keys(series).length) throw new Error('업비트 캔들을 하나도 못 받았어요 (인터넷·업비트 상태 확인). 예전 결과는 그대로 둡니다.');
   for (const m of running) {
     const s = state.members[m.id];
     const b = btOf(bt, m);
-    const r = paperMember(m.rules, series[m.rules.timeframe] || {}, { startAt: s.startAt, now, cost, holdHours: b?.hold_h ?? null, btOk: !hasBacktest(m.rules) || b?.verdict?.verdict === '통과' });
+    const r = paperMember(m.rules, series[m.rules.timeframe] || {}, { startAt: s.startAt, now, cost, holdHours: b?.hold_h ?? null, blocks: newsLog.blocks || [], btOk: !hasBacktest(m.rules) || b?.verdict?.verdict === '통과' });
     s.last = r;
     // 진 직원은 끈다 (성적은 남김). 자료를 못 받은 코인이 있고 거래가 적으면 다음에 다시 본다
     if (r.verdict.state === 'fail' && !m.control && (!r.missing.length || r.n >= PAPER_MIN_TRADES)) { s.ended = now; status[m.id] = 'ended'; log(`모의 탈락 → 끔: ${m.name}`); }

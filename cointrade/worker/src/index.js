@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { staleMembers } from '../../paper.mjs';
+import { activeBlocks } from '../../notices.mjs';
 import { missingMembers, presetUpgrades } from '../../presets.mjs';
 import { COLLECTIONS, strategyView } from '../../protocol.mjs';
 import { config, configProblems } from './config.js';
@@ -16,6 +17,7 @@ import { readJson, writeJson } from './data.js';
 import { log } from './log.js';
 import { checkMembers, loadMembers, saveMembers } from './members.js';
 import { migrate } from './migrate.js';
+import { moneyPath } from './money-data.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
 import { FULL_BACKTEST_AT, NEWS_EVERY_MS, PAPER_MINUTES, fullDue, msUntilKst, msUntilMinute } from './schedule.js';
@@ -54,7 +56,8 @@ function run(kind, cli, args, timeoutMin, why) {
 // 결과를 사이트로. 내용이 바뀌었을 때만 1번 쓴다.
 async function publish() {
   const news = readJson(newsPath(DATA_DIR), {});
-  const view = strategyView({ backtest: readJson(F.backtest, null), paper: readJson(F.paper, null), bad: badMembers, runs, feeds: news.feeds, news: news.signals });
+  const m = readJson(moneyPath(DATA_DIR), null);
+  const view = strategyView({ backtest: readJson(F.backtest, null), paper: readJson(F.paper, null), bad: badMembers, runs, feeds: news.feeds, news: news.signals, blocks: activeBlocks(news.blocks, Date.now()), money: m && { etf: m.etf?.rows?.at(-1), stable: m.stable?.rows?.at(-1) } });
   const key = JSON.stringify(view);
   if (key === lastPublished) return;
   await putDoc(COLLECTIONS.status, 'strategies', view);

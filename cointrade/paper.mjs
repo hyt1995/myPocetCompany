@@ -70,7 +70,7 @@ export function paperVerdict(s, { startAt, now, withOpen = s, baseMean = null, b
 }
 
 // 직원 1명 계산. series: { BTC: 완성 봉[] } (시작 시각 앞 WARMUP_BARS 봉 포함)
-export function paperMember(rules, series, { startAt, now = Date.now(), cost = DEFAULT_COST, holdHours = null, btOk = true }) {
+export function paperMember(rules, series, { startAt, now = Date.now(), cost = DEFAULT_COST, holdHours = null, btOk = true, blocks = [] }) {
   const trades = [];
   const open = [];
   const missing = [];
@@ -79,11 +79,11 @@ export function paperMember(rules, series, { startAt, now = Date.now(), cost = D
   for (const sym of rules.coins) {
     const candles = series[sym];
     if (!candles?.length) { missing.push(`KRW-${sym}`); continue; }
-    const r = simulate(rules, candles, { cost, symbol: sym, startAt });
+    const r = simulate(rules, candles, { cost, symbol: sym, startAt, blocks });
     trades.push(...r.trades);
     if (r.open) open.push(r.open);
     if (base) {
-      const b = simulate(base, candles, { cost, symbol: sym, startAt });
+      const b = simulate(base, candles, { cost, symbol: sym, startAt, blocks });
       baseTrades.push(...b.trades, ...(b.open ? [b.open] : []));
     }
   }

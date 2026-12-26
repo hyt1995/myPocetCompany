@@ -18,6 +18,8 @@ const goodNews = (min) => x('news_good_min', '<=', min);
 const noBad = x('news_bad_min', '>', 60); // 1시간 안에 악재가 없을 때만
 const sellOnBad = (min) => ({ logic: 'any', conditions: [x('news_bad_min', '<=', min)] });
 
+const sellAt9 = { logic: 'any', conditions: [x('day_hour', '>=', 24)] }; // 다음 날 오전 9시
+
 export const PRESETS = [
   {
     id: 'coin_rsi_rebound',
@@ -174,6 +176,11 @@ export const PRESETS = [
     rules: rules('15m', [goodNews(60), noBad, breakUp], { stopLossPct: 4, trailingStopPct: 5, maxHoldHours: 72, ...sellOnBad(30) }) },
   { id: 'coin_news_keep_5m', group: '뉴스', control: true, name: '외국 호재 + 거래량, 악재에 안 팔기 (5분봉, 비교용)', why: '첫 번째 뉴스 전략에서 악재 매도만 뺀 것. 악재에 파는 게 값을 하는지 재는 기준.',
     rules: rules('5m', [goodNews(30), noBad, x('vol_x', '>', 3), chgPct(3, '>', 0.5)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24 }) },
+  // ---- 변동성 돌파 (래리 윌리엄스, 국내 코인 자동매매에서 널리 쓰는 형태. 거의 매일 거래. 0.5 배는 흔히 쓰는 값 하나만)
+  { id: 'coin_volbreak_15m', group: '변동성', control: true, name: '변동성 돌파 기본형 (15분봉, 비교용)', why: '오전 9시 가격에서 어제 움직인 폭의 절반을 넘게 오르면 사고, 다음 날 오전 9시에 판다.',
+    rules: rules('15m', [x('vol_break', 'crosses_above', 0.5)], { stopLossPct: 5, ...sellAt9 }) },
+  { id: 'coin_volbreak_money_15m', group: '변동성', name: '변동성 돌파 + 돈이 들어올 때만 (15분봉)', why: '위와 같지만 비트코인 ETF 5일 순유입과 스테이블코인 7일 변화가 둘 다 플러스일 때만 산다.',
+    rules: rules('15m', [x('vol_break', 'crosses_above', 0.5), x('etf_5d', '>', 0), x('stable_7d', '>', 0)], { stopLossPct: 5, ...sellAt9 }) },
 ];
 
 // 아직 없는 기본 직원 → 만들 문서. ids = 지금 있는 직원 id

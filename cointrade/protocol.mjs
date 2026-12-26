@@ -43,7 +43,7 @@ export function checkOrder(o) {
 
 // 노트북 결과 파일들 → 사이트 화면용 문서 1개 (mpc_coin_status/strategies). 필요한 칸만.
 //   members[id] = { status, why, bt: 과거 시험, paper: 모의 성적 }
-export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {}, news = [] }) {
+export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {}, news = [], blocks = [], money = null }) {
   const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
   const members = {};
   for (const [id, status] of Object.entries(paper?.status || {})) members[id] = { status };
@@ -74,6 +74,8 @@ export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {},
     problems: [...new Set([...(backtest?.problems || []), ...(paper?.problems || [])])].map(String).slice(0, 8),
     jobs: { backtest: job(runs.backtest), paper: job(runs.paper), news: job(runs.news) },
     feeds: Object.fromEntries(Object.entries(feeds || {}).map(([k, f]) => [k, Boolean(f?.ok)])),
+    blocked: blocks.slice(0, 100).map((b) => ({ coin: String(b.coin), why: b.why === 'binance' ? '바이낸스 상장폐지' : '업비트 유의종목' })),
+    money: money ? { etf: num(money.etf?.v), etfDate: String(money.etf?.date || ''), stable: num(money.stable?.v), stableDate: String(money.stable?.date || '') } : null,
     news: [...articles.values()].slice(0, 15),
     members,
   };

@@ -41,6 +41,10 @@ export const INDICATORS = {
   funding: feature('펀딩비(%)', [-5, 5], 'funding', '플러스 = 오른다에 건 쪽이 돈을 냄'),
   btc_trend: feature('비트코인이 200일 평균보다(%)', [-100, 1000], 'btc', '0 위면 상승장, 아래면 하락장'),
   kimchi_z: feature('김치프리미엄 쏠림', [-20, 20], 'kimchi', '0 = 평소, 1 이상 = 국내가 과열'),
+  vol_break: feature('변동성 돌파(배)', [-100, 100], null, '오늘 오전 9시 가격에서 어제 움직인 폭(고가−저가)의 몇 배 올랐나. 0.5 를 위로 넘으면 흔히 쓰는 변동성 돌파. 일봉에는 못 씀'),
+  day_hour: feature('오전 9시부터 지난 시간', [0, 24], null, '24 이상 = 하루가 끝나는 다음 날 오전 9시. 파는 조건에 쓰면 매일 9시에 팜. 일봉에는 못 씀'),
+  etf_5d: feature('비트코인 ETF 5일 순유입(백만 달러)', [-100000, 100000], 'etf', '플러스 = 최근 거래일 5일 동안 미국 비트코인 ETF 에 돈이 들어옴 (SoSoValue·TFTC, 하루 넘게 늦음)'),
+  stable_7d: feature('스테이블코인 7일 변화(%)', [-100, 1000], 'stable', '플러스 = 코인을 살 수 있는 달러 코인이 늘어남 (DefiLlama)'),
   news_good_min: feature('외국 호재 기사 뒤(분)', [0, 100000], 'news', '30 이하 = 호재를 본 지 30분 안. 과거 자료가 없어 과거 시험 없이 모의만'),
   news_bad_min: feature('외국 악재 기사 뒤(분)', [0, 100000], 'news', '파는 조건에 "15 이하" = 악재를 보면 바로 팜 (봉 길이 이상으로). 사는 조건에 "60 보다 큼" = 1시간 안에 악재가 없을 때만. 거래소 해킹 같은 시장 전체 악재도 포함'),
 };
@@ -129,6 +133,7 @@ export function validateRules(input) {
     if (c.indicator === 'news_good_min') bad('호재는 사는 조건에만 쓸 수 있어요. 악재에 팔려면 "외국 악재 기사 뒤(분)"를 고르세요.');
     else if (['<', '<='].includes(c.op) && c.value < TIMEFRAME_MS[input.timeframe] / 60e3) bad(`악재에 파는 시간은 봉 길이(${TIMEFRAME_MS[input.timeframe] / 60e3}분) 이상이어야 해요. 짧으면 악재를 놓쳐요.`);
   }
+  if (input.timeframe === '1d' && featuresUsed({ entry: { conditions: entry.conditions.filter(Boolean) }, exit: { conditions: exitConds.filter(Boolean) } }).some((f) => ['vol_break', 'day_hour'].includes(f))) bad('변동성 돌파·시각은 일봉에 쓸 수 없어요. 15분봉이나 1시간봉으로 고르세요.');
   const ok = problems.length === 0;
   return { ok, problems, rules: ok ? { coins: [...coins], timeframe: input.timeframe, entry, exit } : null };
 }
