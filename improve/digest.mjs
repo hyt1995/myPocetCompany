@@ -187,6 +187,28 @@ export function newsDelayMarkdown(L, run) {
   L.push('');
 }
 
+// 0-C. 수혜주 — 오늘 AI 테마 vs 테마 사전 (2026-12-26 저녁~)
+export function themeBoardMarkdown(L, run) {
+  L.push('## 0-C. 수혜주 — 오늘 AI 테마 vs 테마 사전 (모의, 비용 뺀 값)');
+  const tb = run?.themeBoard;
+  if (!tb) {
+    L.push('- 아직 없음: 다음 장 운영일 15:40 분석(노트북 mpc-improve 업데이트 뒤)부터 보여요.', '');
+    return;
+  }
+  if (!tb.rows?.length) {
+    L.push('- 켜진 수혜주 직원이 없어요.', '');
+    return;
+  }
+  L.push('- 같은 사는 조건·팔기에서 \'어느 테마를 보나\'만 다름: 수혜주 A = 오늘 AI 분석 테마 앞 6종목, 테마 사전 = 지난 10일 분석 테마 중 대장이 오른 것부터. 사전 직원은 테마 출처별로 나눠 봄');
+  L.push('', '| 직원 | 거래 | 승률 | 거래당 평균 | 앞 절반 | 뒤 절반 | 손익 합 | 오늘 테마 (거래·평균) | 테마 사전 (거래·평균) |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  const part = (s) => (s ? (s.n ? `${s.n}번 ${pp(s.avgPct)}` : '0번') : '-');
+  for (const r of tb.rows) {
+    const a = r.all || {};
+    L.push(`| ${r.name} | ${a.n ?? 0} | ${a.winRate == null ? '-' : `${a.winRate}%`} | ${pp(a.avgPct)} | ${pp(a.firstPct)} | ${pp(a.secondPct)} | ${a.n ? won(a.pnl) : '-'} | ${part(r.today)} | ${part(r.fromBook)} |`);
+  }
+  L.push('');
+}
+
 // 노트북 프로그램별 켤 때의 코드 버전 (git 커밋 앞 7자리). 기록이 없으면 2026-12-26 이전 코드 → [업데이트] 가 안 들어간 것.
 export function codeLine(code) {
   const c = code || {};
@@ -205,6 +227,7 @@ export function digestMarkdown(d) {
   L.push('');
   scoreboardMarkdown(L, d.run);
   newsDelayMarkdown(L, d.run);
+  themeBoardMarkdown(L, d.run);
 
   const q = d.q2;
   L.push('## 0-1. 대장주 급등 → 같은 테마 덜 오른 종목 (stocklab Q2-2 C 묶음, 과거 분봉)');

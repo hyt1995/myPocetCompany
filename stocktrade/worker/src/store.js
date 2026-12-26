@@ -66,6 +66,13 @@ export function onMembers(handler, onError) {
   return onSnapshot(collection(db, COLLECTIONS.members), (snap) => handler(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), onError);
 }
 
+// 테마 사전 처음 채우기 (노트북 파일 themebook.json 이 없을 때만 한 번): AI 분석 기록 최근 것 (읽기 많아야 max 개). 읽기만.
+export async function loadRecentBriefs(sinceMs, max) {
+  // 최근 것부터 max 개 → 오래된 순으로 돌려준다 (사전에 차례로 더하게)
+  const snap = await getDocs(query(collection(db, MARKET_DOCS.briefsCol), where('at', '>=', sinceMs), orderBy('at', 'desc'), limit(max)));
+  return snap.docs.map((d) => ({ id: d.id, at: d.data().at, stock: { themes: d.data().stock?.themes || [] } })).reverse();
+}
+
 export function onMarket(handler, onError) {
   const subs = ['stock', 'brief', 'news'].map((k) =>
     onSnapshot(doc(db, MARKET_DOCS.col, MARKET_DOCS[k]), (snap) => handler(k, snap.exists() ? snap.data() : null), onError),

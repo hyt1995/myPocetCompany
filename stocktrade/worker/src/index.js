@@ -7,10 +7,12 @@
 //   직원(전략)은 실제 주문을 내지 않는다.
 // 실행: npm start (계속), npm run check (토스 연결만 확인하고 끝)
 
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, flowFresh, flowKeep, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
 import { orbSignal, volSignal } from '../../setups.mjs';
-import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, pendingStatusSymbols, resolveUniverse, tallyDay } from '../../engine.mjs';
+import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, pendingStatusSymbols, resolveUniverse, tallyDay, themeBookLeaders, usesThemeBook } from '../../engine.mjs';
+import { BOOK_KEEP_DAYS, BOOK_SEED_LIMIT, bookSummary, emptyBook, mergeBrief } from '../../themebook.mjs';
 import { RISK_STATUS_TTL_MS, RISK_WARN_TTL_MS, riskOfStatus } from '../../risk.mjs';
 import { newDayRecord, recordTick, trackedSymbols } from '../../replay.mjs';
 import { KEEP_DAYS, appendFill, backfillReview, isBackfilled, keepFrom, loadDayFile, pruneReview, saveDayFile } from '../../review.mjs';
@@ -22,6 +24,7 @@ import {
   finishCommand,
   initDb,
   loadOldReview,
+  loadRecentBriefs,
   loadState,
   onMarket,
   onMembers,
@@ -38,7 +41,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const toss = createToss({ ...config.toss, tokenPath: resolve(config.dataDir, 'token.json') });
 
 const members = new Map();
-const market = { stock: null, brief: null, news: null };
+const market = { stock: null, brief: null, news: null, themeBook: null }; // themeBook = 테마 사전 (노트북 파일, ../../themebook.mjs)
 let ledgers = new Map();
 let positions = new Map();
 let session = { date: null, open: null };
@@ -49,6 +52,7 @@ let lastTick = null;
 const riskCache = { info: new Map(), warn: new Map() }; // 위험 점검: 종목 정보 10분·유의사항(VI 포함) 1분 기억 (메모리만)
 let dayRec = null; // 오늘 장중 기록 (노트북 파일 data/review/days/{날짜}.json) — 개선 루프(mpc-improve)가 '다시 돌려 보기'·'놓친 기회'에 쓴다
 const reviewDir = resolve(config.dataDir, 'review');
+const themeBookPath = resolve(config.dataDir, 'themebook.json');
 const recentErrors = [];
 
 function noteError(where, err) {
@@ -106,6 +110,51 @@ async function recordPaperTrade(t) {
   }
 }
 
+// ---------------------------------------------------------------- 테마 사전 (테마 사전 직원 universe.themeBookDays 용)
+// AI 분석 문서가 리스너로 올 때마다 더하고 파일에 쓴다 (Firestore 읽기 추가 0). 파일이 없을 때만 켤 때 한 번 최근 분석 기록을 읽어 채운다.
+function loadThemeBook() {
+  try {
+    if (existsSync(themeBookPath)) return JSON.parse(readFileSync(themeBookPath, 'utf8'));
+  } catch (err) {
+    noteError('테마 사전 파일 읽기', err);
+  }
+  return null;
+}
+function saveThemeBook(book) {
+  try {
+    mkdirSync(config.dataDir, { recursive: true });
+    writeFileSync(`${themeBookPath}.tmp`, JSON.stringify(book));
+    renameSync(`${themeBookPath}.tmp`, themeBookPath);
+  } catch (err) {
+    noteError('테마 사전 파일 쓰기', err);
+  }
+}
+async function initThemeBook() {
+  let book = loadThemeBook();
+  if (!book?.themes) {
+    book = emptyBook();
+    try {
+      const briefs = await loadRecentBriefs(Date.now() - BOOK_KEEP_DAYS * 86_400_000, BOOK_SEED_LIMIT);
+      for (const b of briefs) book = mergeBrief(book, b);
+      log(`테마 사전 처음 채움: AI 분석 기록 ${briefs.length}개 읽음`);
+    } catch (err) {
+      noteError('테마 사전 처음 채우기 (오늘부터 분석이 올 때마다 쌓음)', err);
+    }
+    saveThemeBook(book);
+  }
+  market.themeBook = book;
+  if (market.brief) addBriefToBook(market.brief);
+  const s = bookSummary(book, Date.now(), 10);
+  log(`테마 사전: 지난 10일 테마 ${s.themes}개 · 수혜주 ${s.followers}종목 (더한 분석 ${s.briefs}개)`);
+}
+function addBriefToBook(brief) {
+  if (!market.themeBook || !brief?.id) return;
+  const next = mergeBrief(market.themeBook, brief);
+  if (next === market.themeBook) return;
+  market.themeBook = next;
+  saveThemeBook(next);
+}
+
 // 처음 한 번만: 파일이 비어 있으면 예전 Firestore 기록(지난 14일 mpc_stk_days·모의 체결)을 파일로 옮긴다.
 async function backfillOnce() {
   if (isBackfilled(reviewDir)) return;
@@ -133,9 +182,20 @@ async function runTick(why = 'timer', onlyIds = null) {
     const want = new Set();
     const names = new Map();
     const universes = new Map();
+    const bookLeaders = new Set(); // 테마 사전 직원 때문에만 묻는 대장주 (하루 기록에는 기준을 넘은 대장만 남긴다)
+    const bookIds = [];
     for (const m of list) {
       for (const p of positions.get(m.id) || []) want.add(p.symbol);
       if (!m.active) continue;
+      // 테마 사전 직원: 대장 현재가를 먼저 받아야 어느 수혜주를 볼지 정해진다 → 여기서는 대장만, 현재가를 받은 뒤 다시 고른다
+      if (usesThemeBook(m.rules)) {
+        for (const l of themeBookLeaders(m.rules, market, nowMs)) {
+          want.add(l.symbol);
+          names.set(l.symbol, l.name);
+          bookLeaders.add(l.symbol);
+        }
+        bookIds.push(m.id);
+      }
       const u = resolveUniverse(m.rules, market, nowMs);
       universes.set(m.id, u);
       for (const x of u) {
@@ -147,6 +207,14 @@ async function runTick(why = 'timer', onlyIds = null) {
         }
       }
     }
+    // 테마 사전 대장 말고도 필요한 종목 (보유·다른 직원이 살펴볼 종목·하루 기록 종목)
+    const otherWant = new Set();
+    for (const m of list) for (const p of positions.get(m.id) || []) otherWant.add(p.symbol);
+    for (const u of universes.values()) for (const x of u) {
+      otherWant.add(x.symbol);
+      if (x.leader) otherWant.add(x.leader.symbol);
+    }
+    for (const s of trackedSymbols(dayRec, market, nowMs)) otherWant.add(s);
     // 하루 기록용: 후보 위 10개·AI 지켜볼 종목·오늘 이미 기록 중인 종목도 같이 묻는다 (토스 현재가 한 번에, 판단에는 영향 없음)
     const decisionWant = want.size;
     const decisionSet = new Set(want);
@@ -160,17 +228,46 @@ async function runTick(why = 'timer', onlyIds = null) {
     const quotes = await toss.prices([...want]);
     // 전일 종가가 없는 종목은 일봉에서 (하루 한 번만 묻고 기억)
     if (baseCache.date !== t.date) baseCache = { date: t.date, map: new Map() };
-    for (const [sym, q] of quotes) {
-      if (q.base || !decisionSet.has(sym)) continue; // 기록만 하는 종목은 일봉을 따로 묻지 않는다
-      if (!baseCache.map.has(sym)) {
-        try {
-          baseCache.map.set(sym, await toss.prevClose(sym, t.date));
-        } catch (err) {
-          noteError(`전일 종가 ${sym}`, err);
-          baseCache.map.set(sym, null);
+    const fillBases = async (qs) => {
+      for (const [sym, q] of qs) {
+        if (q.base || !decisionSet.has(sym)) continue; // 기록만 하는 종목은 일봉을 따로 묻지 않는다
+        if (!baseCache.map.has(sym)) {
+          try {
+            baseCache.map.set(sym, await toss.prevClose(sym, t.date));
+          } catch (err) {
+            noteError(`전일 종가 ${sym}`, err);
+            baseCache.map.set(sym, null);
+          }
+        }
+        q.base = baseCache.map.get(sym);
+      }
+    };
+    await fillBases(quotes);
+    // 테마 사전 직원: 대장 등락률을 본 뒤 수혜주를 고르고, 아직 안 물은 수혜주만 토스에 한 번 더 묻는다
+    const liveLeaders = new Set();
+    if (bookIds.length) {
+      const extra = new Set();
+      for (const id of bookIds) {
+        const m = members.get(id);
+        const u = resolveUniverse(m.rules, market, nowMs, quotes);
+        universes.set(id, u);
+        for (const x of u) {
+          if (x.leader) liveLeaders.add(x.leader.symbol);
+          names.set(x.symbol, x.name);
+          decisionSet.add(x.symbol);
+          if (!quotes.has(x.symbol)) extra.add(x.symbol);
         }
       }
-      q.base = baseCache.map.get(sym);
+      if (extra.size) {
+        try {
+          const more = await toss.prices([...extra]);
+          await fillBases(more);
+          for (const [sym, q] of more) quotes.set(sym, q);
+        } catch (err) {
+          noteError('테마 사전 수혜주 현재가', err);
+        }
+      }
+      await fillBases(quotes); // 기록용으로만 물었던 종목이 수혜주가 됐으면 전일 종가도 (하루 한 번 기억)
     }
     const signals = await setupSignals(list, universes, nowMs);
     const flows = await loadFlows(list, universes, t.date, nowMs);
@@ -228,7 +325,9 @@ async function runTick(why = 'timer', onlyIds = null) {
       await saveLedger(m.id, ledger);
     }
     try {
-      recordTick(dayRec, { nowMs, market, quotes, names, members: recorded, signals, risk });
+      // 테마 사전 때문에만 물은 대장주는 기준을 넘은 것만 기록 (하루 기록 종목 칸 60개를 다른 직원 몫으로 남김)
+      const recQuotes = bookLeaders.size ? new Map([...quotes].filter(([sym]) => !bookLeaders.has(sym) || liveLeaders.has(sym) || otherWant.has(sym))) : quotes;
+      recordTick(dayRec, { nowMs, market, quotes: recQuotes, names, members: recorded, signals, risk });
       saveDayFile(reviewDir, dayRec);
     } catch (err) {
       noteError('하루 기록 저장', err);
@@ -577,6 +676,7 @@ async function main() {
   initDb();
   ({ ledgers, positions } = await loadState());
   await backfillOnce().catch((err) => noteError('예전 원자료 옮기기', err));
+  await initThemeBook().catch((err) => noteError('테마 사전', err));
 
   onMembers(
     (list) => {
@@ -594,6 +694,7 @@ async function main() {
     (k, d) => {
       const prevAt = market[k]?.at;
       market[k] = d;
+      if (k === 'brief' && d) addBriefToBook(d);
       // 새 뉴스 속보 신호 → 뉴스 직원만 바로 판단 (5분 판단과 겹치면 runTick 이 알아서 건너뜀)
       if (k === 'news' && d?.at && d.at !== prevAt) {
         const ids = [...members.values()].filter((m) => m.rulesOk && m.active && m.rules.universe.source === 'news_flash').map((m) => m.id);

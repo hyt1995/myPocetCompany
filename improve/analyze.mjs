@@ -5,6 +5,7 @@
 //   summarize()        직원별 성과·반복 손실 원인
 //   scoreboard()       직원별 판정 성적표 (비용 뺀 거래당 평균·기간 앞·뒤 절반·손익분기 승률·판정 진행, 2026-12-24 저녁)
 //   newsDelayBoard()   뉴스 속보: 첫 보도 후 몇 분 뒤 샀나별 성적
+//   themeBoard()       수혜주 직원: 오늘 AI 테마로 산 거래 vs 테마 사전(지난 분석 테마)으로 산 거래 (2026-12-26 저녁)
 //   strategyProposals() "그 조건이었다면 안 샀을 거래"를 지난 기록에서 빼 보는 계산 → 규칙표 한 칸 바꾸기 제안
 //   researchProposals() 뉴스를 안 찾아본 후보에서 손실이 몰리면 → 조사 설정 바꾸기 제안
 //   replayProposals()  장중 하루 기록(stocktrade mpc_stk_days)으로 규칙표를 바꿔 '다시 돌려 본' 숫자 → 사기·팔기 조건 한 칸 바꾸기 제안
@@ -70,6 +71,8 @@ export function roundTrip(t) {
     setup: e.setup ?? null,
     delayMin: fin(e.news?.delayMin),
     newsStrength: fin(e.news?.strength),
+    // 2026-12-26 저녁: 수혜주 테마가 어디서 왔나 (true = 테마 사전, false = 오늘 AI 분석, null = 테마 직원 아님·예전 기록)
+    themeFromBook: e.theme ? Boolean(e.theme.fromBook) : null,
     costs: tripCosts(t),
   };
 }
@@ -220,6 +223,28 @@ export function newsDelayBoard(trips, members) {
     rows: rowsOf(news.filter((t) => t.memberId === id)),
   }));
   return { trades: news.length, all: rowsOf(news), byMember };
+}
+
+// 수혜주(theme_followers) 직원: 직원별 전체 + 테마가 어디서 왔나(오늘 AI 분석 / 테마 사전)로 나눈 성적.
+// 테마 사전 직원의 '사전' 칸이 '오늘' 칸보다 나쁘면 지난 테마를 넓힌 게 손해, 비슷하거나 나으면 기회를 늘린 것.
+export function themeBoard(trips, members) {
+  const pick = (s) => ({ n: s.n, winRate: s.winRate, avgPct: s.avgPct, avgWon: s.avgWon, pnl: s.pnl, firstPct: s.firstPct, secondPct: s.secondPct });
+  const rows = [];
+  for (const m of members) {
+    if (m.rules?.universe?.source !== 'theme_followers') continue;
+    const mine = trips.filter((t) => t.memberId === m.id);
+    if (!mine.length && !m.active) continue;
+    const book = Boolean(m.rules.universe.themeBookDays);
+    rows.push({
+      memberId: m.id,
+      name: m.name,
+      book,
+      all: pick(tradeStats(mine)),
+      today: book ? pick(tradeStats(mine.filter((t) => t.themeFromBook === false))) : null,
+      fromBook: book ? pick(tradeStats(mine.filter((t) => t.themeFromBook === true))) : null,
+    });
+  }
+  return { rows };
 }
 
 // ---------------------------------------------------------------- 전략 수정 제안 (규칙표 한 칸)

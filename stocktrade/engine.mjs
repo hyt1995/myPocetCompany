@@ -5,6 +5,7 @@ import { ORB_MAX_SIGNAL_AGE_MIN, PAPER_SLIPPAGE, flowBlockReason, ceilTick, floo
 import { exitPlan, planExitReason } from './exits.mjs';
 import { riskBlockReason } from './risk.mjs';
 import { hhmm } from './setups.mjs';
+import { bookThemes, themeKey } from './themebook.mjs';
 
 const round2 = (x) => Math.round(x * 100) / 100;
 
@@ -50,8 +51,39 @@ export function freshNews(newsDoc, nowMs, { maxAgeMin = 20, minStrength = 1 } = 
     .sort((a, b) => b.pubAt - a.pubAt);
 }
 
+// 테마 사전 직원(theme_followers + universe.themeBookDays)이 볼 테마: 오늘 AI 분석 테마 먼저, 그다음 사전에서 지난 N일 안에 나온 테마 (같은 이름은 한 번).
+// market.themeBook 이 없으면(예전 하루 기록 다시 돌려 보기 등) 오늘 테마만.
+export const usesThemeBook = (rules) => rules?.universe?.source === 'theme_followers' && rules.universe.themeBookDays > 0;
+export function themesForBook(rules, { brief, themeBook } = {}, nowMs) {
+  const out = [];
+  const seen = new Set();
+  const DAY = 86_400_000;
+  for (const t of briefForToday(brief, nowMs)?.stock?.themes || []) {
+    const k = themeKey(t?.name);
+    if (!k || !t?.leader?.symbol || seen.has(k)) continue;
+    seen.add(k);
+    out.push({ name: t.name, leader: t.leader, followers: t.followers || [], today: true, daysAgo: 0 });
+  }
+  for (const t of bookThemes(themeBook, nowMs, rules.universe.themeBookDays)) {
+    const k = themeKey(t.name);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ name: t.name, leader: t.leader, followers: t.followers || [], today: false, daysAgo: Math.max(0, Math.floor((nowMs - t.lastAt) / DAY)) });
+  }
+  return out;
+}
+// 노트북이 먼저 현재가를 받아 둘 대장주 (테마 사전 직원만). 대장 등락률을 본 뒤에야 어느 수혜주를 볼지 정해진다.
+export function themeBookLeaders(rules, market, nowMs) {
+  if (!usesThemeBook(rules)) return [];
+  const m = new Map();
+  for (const t of themesForBook(rules, market, nowMs)) if (!m.has(t.leader.symbol)) m.set(t.leader.symbol, { symbol: t.leader.symbol, name: t.leader.name });
+  return [...m.values()];
+}
+
 // 규칙표의 종목 고르기 → [{ symbol, name, base, warnings, inWatch, inAvoid }]
-export function resolveUniverse(rules, { stock, brief, news }, nowMs) {
+// quotes(Map 종목 → { price, base })는 테마 사전 직원만 쓴다: 대장이 filters.leaderMinPct 이상 오른 테마만, 많이 오른 대장의 테마부터 수혜주를 고른다.
+// quotes 가 없으면 테마 사전 직원은 빈 목록 (노트북은 themeBookLeaders 로 대장 현재가를 먼저 받고 다시 부른다). 다른 직원은 quotes 를 안 본다.
+export function resolveUniverse(rules, { stock, brief, news, themeBook }, nowMs, quotes = null) {
   const today = briefForToday(brief, nowMs);
   const watch = new Map((today?.stock?.watch || []).map((w) => [w.symbol, w]));
   const avoid = new Set((today?.stock?.avoid || []).map((w) => w.symbol));
@@ -64,6 +96,22 @@ export function resolveUniverse(rules, { stock, brief, news }, nowMs) {
   const flash = new Map();
   if (rules.universe.source === 'news_flash') {
     for (const s of freshNews(news, nowMs, { maxAgeMin: rules.filters.newsMaxAgeMin, minStrength: rules.filters.newsMinStrength })) if (!flash.has(s.symbol)) flash.set(s.symbol, s);
+    list = [...flash.keys()];
+  } else if (usesThemeBook(rules)) {
+    const ranked = [];
+    for (const t of quotes ? themesForBook(rules, { brief, themeBook }, nowMs) : []) {
+      const lq = quotes.get(t.leader.symbol);
+      if (!lq?.price || !lq?.base) continue;
+      const chg = round2((lq.price / lq.base - 1) * 100);
+      if (chg >= rules.filters.leaderMinPct) ranked.push({ t, chg });
+    }
+    ranked.sort((a, b) => b.chg - a.chg);
+    for (const { t } of ranked) {
+      for (const x of t.followers) {
+        if (!x?.symbol || x.symbol === t.leader.symbol || flash.has(x.symbol)) continue;
+        flash.set(x.symbol, { theme: t.name, name: x.name, leader: { symbol: t.leader.symbol, name: t.leader.name }, book: t.today ? null : { daysAgo: t.daysAgo } });
+      }
+    }
     list = [...flash.keys()];
   } else if (rules.universe.source === 'theme_followers' || rules.universe.source === 'theme_leaders') {
     // AI 분석 오늘의 테마 → 수혜주(대장 정보를 붙여서) 또는 대장주. 같은 종목이 여러 테마에 있으면 처음 것.
@@ -87,7 +135,7 @@ export function resolveUniverse(rules, { stock, brief, news }, nowMs) {
       inWatch: watch.has(symbol),
       inAvoid: avoid.has(symbol),
       candRank: candRank.get(symbol) || null, // 현황판 후보 순위 (뉴스는 위에서부터 moverNews 개만 찾아본다)
-      ...(flash.get(symbol)?.theme ? { theme: flash.get(symbol).theme, ...(flash.get(symbol).leader ? { leader: flash.get(symbol).leader } : {}) } : {}),
+      ...(flash.get(symbol)?.theme ? { theme: flash.get(symbol).theme, ...(flash.get(symbol).leader ? { leader: flash.get(symbol).leader } : {}), ...(flash.get(symbol).book ? { themeBook: flash.get(symbol).book } : {}) } : {}),
       ...(flash.get(symbol)?.pubAt ? { news: { title: flash.get(symbol).title, pubAt: flash.get(symbol).pubAt, strength: flash.get(symbol).strength, tags: flash.get(symbol).tags || [], link: flash.get(symbol).link || null } } : {}),
     };
   });
@@ -241,7 +289,8 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
       return out;
     }
   }
-  if (['market_watch', 'theme_followers', 'theme_leaders'].includes(rules.universe.source) && !briefForToday(market.brief, nowMs)) {
+  // 테마 사전 직원은 지난 분석의 테마로도 사므로 오늘 분석을 기다리지 않는다 (오늘 분석이 없으면 'AI 피할 종목' 거르기만 빠진다)
+  if (['market_watch', 'theme_followers', 'theme_leaders'].includes(rules.universe.source) && !usesThemeBook(rules) && !briefForToday(market.brief, nowMs)) {
     out.notes.push('오늘 AI 분석이 아직 없어서 새로 사지 않음');
     return out;
   }
@@ -253,7 +302,7 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
   let cash = ledger.cash;
   let left = cap - newToday;
 
-  for (const u of resolveUniverse(rules, market, nowMs)) {
+  for (const u of resolveUniverse(rules, market, nowMs, quotes)) {
     if (slots <= 0 || left <= 0) break;
     const skip = (why) => out.skipped.push({ symbol: u.symbol, name: u.name, why });
     if (held.has(u.symbol)) {
@@ -337,9 +386,9 @@ export function decideTick({ rules, ledger, positions, quotes, market, nowMs, si
       skip('모의 현금 부족');
       continue;
     }
-    const themeWhy = u.theme ? `테마 ${u.theme}${lead ? ` (대장 ${lead.name} ${lead.changePct}%)` : ' 대장'}, ` : '';
+    const themeWhy = u.theme ? `테마 ${u.theme}${lead ? ` (대장 ${lead.name} ${lead.changePct}%)` : ' 대장'}${u.themeBook ? ` [테마 사전, ${u.themeBook.daysAgo ? `${u.themeBook.daysAgo}일 전 분석` : '오늘 앞선 분석'}]` : ''}, ` : '';
     const newsWhy = u.news ? `호재 보도 ${Math.max(0, Math.round((nowMs - u.news.pubAt) / 60000))}분 뒤 (${u.news.tags.join('·') || '호재'}): ${u.news.title.slice(0, 40)}, ` : '';
-    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, setup: gate.setup, ...(u.news ? { news: { ...u.news, delayMin: Math.round((nowMs - u.news.pubAt) / 60000) } } : {}), ...(u.theme ? { theme: { name: u.theme, leader: lead } } : {}), ...(f.requireNetBuy && flows?.get(u.symbol) ? { flow: { foreignNet: flows.get(u.symbol).foreignNet, instNet: flows.get(u.symbol).instNet } } : {}), ...(xp.plan ? { plan: xp.plan } : {}), reason: `${gate.reason}${themeWhy}${newsWhy}${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
+    out.buys.push({ symbol: u.symbol, name: u.name, price: q.price, qty, changePct: chg, inWatch: u.inWatch, candRank: u.candRank, setup: gate.setup, ...(u.news ? { news: { ...u.news, delayMin: Math.round((nowMs - u.news.pubAt) / 60000) } } : {}), ...(u.theme ? { theme: { name: u.theme, leader: lead, ...(u.themeBook ? { fromBook: true, daysAgo: u.themeBook.daysAgo } : {}) } } : {}), ...(f.requireNetBuy && flows?.get(u.symbol) ? { flow: { foreignNet: flows.get(u.symbol).foreignNet, instNet: flows.get(u.symbol).instNet } } : {}), ...(xp.plan ? { plan: xp.plan } : {}), reason: `${gate.reason}${themeWhy}${newsWhy}${u.inWatch ? 'AI 지켜볼 종목, ' : ''}등락률 ${chg}%` });
     cash -= fill * qty + tradeCosts('buy', fill, qty).fee;
     slots -= 1;
     left -= 1;

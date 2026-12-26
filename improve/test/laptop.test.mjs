@@ -282,6 +282,35 @@ test('planDaily 기록에 판정 성적표·뉴스 지연별 성적이 들어간
   assert.ok(!JSON.stringify(r.record).includes('null,"to"'));
 });
 
+test('수혜주: 오늘 AI 테마 vs 테마 사전 거래를 나눠 보고 디지스트 0-C 에 (2026-12-26 저녁)', async () => {
+  const { themeBoard, roundTrip } = await import('../analyze.mjs');
+  const th = (fill0, fromBook) => ({ ...fill0, entryContext: { ...fill0.entryContext, source: 'theme_followers', theme: { name: '원전', leader: { symbol: '400000', name: '대장', changePct: 6 }, ...(fromBook ? { fromBook: true, daysAgo: 2 } : {}) } } });
+  const trips = [
+    th(fill({ member: 'stk-follow-a', day: '2026-12-28', pnlPct: 2 }), false),
+    th(fill({ member: 'stk-follow-a-book', day: '2026-12-28', pnlPct: 3 }), false),
+    th(fill({ member: 'stk-follow-a-book', day: '2026-12-29', pnlPct: -1 }), true),
+    th(fill({ member: 'stk-follow-a-book', day: '2026-12-30', pnlPct: -2 }), true),
+    fill({ member: 'stk-control', day: '2026-12-28', pnlPct: 5 }),
+  ].map(roundTrip);
+  assert.equal(trips[2].themeFromBook, true);
+  assert.equal(trips[1].themeFromBook, false);
+  assert.equal(trips[4].themeFromBook, null);
+  const tf = (id, name, extra = {}) => ({ id, name, active: true, rules: { universe: { source: 'theme_followers', max: 6, ...extra } } });
+  const members = [tf('stk-follow-a', '수혜주 A (대장 +5%)'), tf('stk-follow-a-book', '수혜주 A (테마 사전 10일)', { themeBookDays: 10 }), { id: 'stk-control', name: '대조군', active: true, rules: { universe: { source: 'market_candidates' } } }];
+  const b = themeBoard(trips, members);
+  assert.deepEqual(b.rows.map((r) => [r.memberId, r.book, r.all.n]), [['stk-follow-a', false, 1], ['stk-follow-a-book', true, 3]]);
+  const book = b.rows[1];
+  assert.deepEqual([book.today.n, book.today.avgPct, book.fromBook.n, book.fromBook.avgPct], [1, 3, 2, -1.5]);
+  assert.equal(b.rows[0].today, null);
+  const run = { day: '2026-12-30', at: at('2026-12-30', '15:40'), trigger: 'laptop', tradesWeek: 5, members: [], blockers: [], scoreDays: 14, scoreboard: [], newsDelay: { trades: 0, all: [], byMember: [] }, themeBoard: b };
+  const md = digestMarkdown(digestData({ run, now: at('2026-12-30', '18:40') }));
+  assert.match(md, /## 0-C\. 수혜주 — 오늘 AI 테마 vs 테마 사전/);
+  assert.match(md, /\| 수혜주 A \(테마 사전 10일\) \| 3 \| 33\.33% \| 0% \|[^\n]*\| 1번 \+3% \| 2번 -1\.5% \|/);
+  assert.match(md, /\| 수혜주 A \(대장 \+5%\) \| 1 \|[^\n]*\| - \| - \|/);
+  const old = digestMarkdown(digestData({ run: { ...run, themeBoard: undefined }, now: run.at }));
+  assert.match(old, /0-C[^\n]*\n- 아직 없음: 다음 장 운영일 15:40/);
+});
+
 test('매시간 :03 까지 남은 시간 (지금이 :03 이면 다음 시간)', () => {
   const H = 3600_000;
   const base = Date.UTC(2026, 11, 26, 3, 0, 0);

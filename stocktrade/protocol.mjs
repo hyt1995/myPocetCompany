@@ -28,7 +28,7 @@ export const COLLECTIONS = {
   status: 'mpc_stk_status',
   days: 'mpc_stk_days',
 };
-export const MARKET_DOCS = { col: 'mpc_mw_latest', stock: 'stock', brief: 'brief', news: 'news' }; // news = 뉴스 속보 신호 (marketwatch/newsflash.mjs, 수집기가 씀)
+export const MARKET_DOCS = { col: 'mpc_mw_latest', stock: 'stock', brief: 'brief', news: 'news', briefsCol: 'mpc_mw_briefs' }; // news = 뉴스 속보 신호 (marketwatch/newsflash.mjs, 수집기가 씀)
 
 export const WORKER_ONLINE_MS = 12 * 60_000;
 export const COMMAND_TTL_MS = 5 * 60_000; // 실제 주문 명령은 5분 지나면 실행 안 함
@@ -128,6 +128,7 @@ export const RULE_FIELDS = {
     source: { type: 'enum', values: Object.keys(SOURCES), desc: '종목을 어디서 고를지' },
     symbols: { type: 'symbols', desc: 'fixed 일 때 종목코드 6자리 목록 (최대 20개)' },
     max: { ...int(1, 10), desc: '한 번에 살펴볼 종목 수 (위에서부터)' },
+    themeBookDays: { ...int(1, 20), optional: true, desc: 'theme_followers: 오늘 AI 분석 테마에 더해 지난 이 일수 안 AI 분석에 나온 테마(테마 사전)도 본다. 대장이 오른 테마부터' },
   },
   filters: {
     stockMoodMin: { ...int(0, 100), nullable: true, desc: '주식 분위기 점수가 이보다 낮으면 새로 사지 않음 (null = 안 봄)' },
@@ -235,6 +236,7 @@ export function validateRules(rules) {
     const th = out.universe.source === 'theme_followers';
     if (th && out.filters.leaderMinPct === undefined) problems.push('theme_followers 는 filters.leaderMinPct 가 있어야 해요.');
     if (!th && out.filters.leaderMinPct !== undefined) problems.push('filters.leaderMinPct 는 universe.source 가 theme_followers 일 때만 써요.');
+    if (!th && out.universe.themeBookDays !== undefined) problems.push('universe.themeBookDays 는 universe.source 가 theme_followers 일 때만 써요.');
     if (e0(out).setup === 'vol' && out.entry.surgeX === undefined) problems.push('entry.setup vol 은 entry.surgeX 가 있어야 해요.');
     if (e0(out).setup !== 'vol' && out.entry.surgeX !== undefined) problems.push('entry.surgeX 는 entry.setup 이 vol 일 때만 써요.');
     if (!nf && (out.filters.newsMaxAgeMin !== undefined || out.filters.newsMinStrength !== undefined)) problems.push('filters.newsMaxAgeMin·newsMinStrength 는 universe.source 가 news_flash 일 때만 써요.');
@@ -273,6 +275,11 @@ export function describeRules(r) {
   const lines = [];
   const u = r.universe;
   lines.push(`종목: ${SOURCES[u.source]}${u.source === 'fixed' ? ` (${u.symbols.join(', ')})` : ''} 중 위에서 ${u.max}개를 살펴봐요.`);
+  if (u.themeBookDays)
+    lines.push(
+      `테마 사전: 오늘 AI 분석 테마에 더해 지난 ${u.themeBookDays}일 안 AI 분석에 나온 테마도 봐요 (노트북이 분석이 올 때마다 모아 둠). ` +
+        `대장주가 기준 이상 오른 테마만, 많이 오른 대장의 테마부터 수혜주를 살펴봐요. 오늘 분석이 아직 없어도 사요 (그때는 'AI 피할 종목' 거르기만 빠짐).`,
+    );
   const f = r.filters;
   const cond = [];
   if (f.stockMoodMin != null) cond.push(`주식 분위기 점수 ${f.stockMoodMin} 이상`);
@@ -336,7 +343,9 @@ export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-sto
 - 모의매매: 직원별 모의 장부(현금·보유·손익), 수수료·매도세 반영, 주 단위, 호가 단위.
 - 실제 주문: 사장님이 화면에서 누른 서명된 명령만 (시장가·지정가, 매수·매도, 취소). 노트북 .env 의 TOSS_LIVE_ENABLED=true 일 때만,
   한 번 주문 금액 한도 TOSS_LIVE_MAX_ORDER_KRW 안에서만. 직원(전략)은 실제 주문을 내지 않는다.
-못 하는 일: 기사 본문·AI 로 호재 판단(news_flash 는 제목 규칙만), 테마·대장·수혜 목록은 AI 분석(하루 2~3번)에 있는 것만(장중 새 테마는 다음 분석 때), 개인·기관 세부(연기금 등) 수급(장중엔 안 나옴), 순매수 금액(수량만 나옴), 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
+- 테마 사전(선택, universe.themeBookDays, theme_followers 만): 노트북이 AI 분석이 올 때마다 테마·대장·수혜를 파일에 모아 두고, 지난 N일 안에 나온 테마 중
+  대장주가 filters.leaderMinPct 이상 오른 테마의 수혜주를 많이 오른 대장 순으로 본다 (대장 현재가를 먼저 받고 → 수혜주). 오늘 분석이 없어도 산다.
+못 하는 일: 기사 본문·AI 로 호재 판단(news_flash 는 제목 규칙만), 테마·대장·수혜 목록은 AI 분석(하루 2~3번)에서 나온 것만(테마 사전도 지난 분석을 모은 것, 장중 새 테마는 다음 분석 때, 공개 테마 분류 페이지는 안 읽음), 개인·기관 세부(연기금 등) 수급(장중엔 안 나옴), 순매수 금액(수량만 나옴), 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
   ETF·우선주 거르기·상한가·호가창 밀림·DART 공시 점검(아직), 보유 종목 팔 때 VI 확인, 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
 
 // ---------------------------------------------------------------- 기본 직원 (처음 열 때 만든다)
@@ -450,6 +459,10 @@ PRESETS.push(
   { id: 'stk-news-flow', name: '뉴스 속보 + 외국인·기관 순매수', startActive: false, desc: '"뉴스 속보 단타" 와 같은 호재 종목을, 오늘 외국인이나 기관이 순매수하고 있을 때만 사요.', rules: { ...NEWS_FLASH_RULES(1), filters: { ...NEWS_FLASH_RULES(1).filters, requireNetBuy: 'either' } } },
   { id: 'stk-news-volume', name: '뉴스 속보 + 거래량 확인', startActive: false, desc: '"뉴스 속보 단타" 와 같은 호재 종목을, 5분봉 거래량이 앞 평균의 2배 넘게 터진 걸 확인하고 사요 (뉴스가 진짜 돈을 끌어오는지).',
     rules: { ...NEWS_FLASH_RULES(1), entry: { windowStart: '09:15', windowEnd: '14:30', maxNewPerDay: 0, setup: 'vol', surgeX: 2 } } },
+  // 2026-12-26 저녁: 테마 사전 (지시서 #10 3-2 출처 ①). 수혜주 A 와 사는 조건·팔기·숫자가 같고 '어느 테마를 보나'만 다르다 → A 와 짝으로 비교.
+  // 12/24(켠 첫날 오후) 수혜주 직원이 살펴본 종목은 4개뿐 — 오늘 분석 테마 최대 4 × 수혜 3 중 앞 6개만 본다. 10일은 결과를 보기 전에 정함 — 판정 전에 안 바꾼다.
+  { id: 'stk-follow-a-book', name: '수혜주 A (테마 사전 10일)', startActive: false, desc: '수혜주 A 와 같고, 오늘 AI 분석 테마만이 아니라 지난 10일 AI 분석에 나온 테마 중 대장이 +5% 넘게 오른 테마의 덜 오른 수혜주를 사요 (많이 오른 대장의 테마부터).',
+    rules: { ...THEME_RULES({ leaderMinPct: 5 }), universe: { source: 'theme_followers', max: 6, themeBookDays: 10 } } },
 );
 
 // 이미 있는 직원 규칙표에 한 번만 적용할 변경 (사장님 지시). 사이트가 /stocks 를 열 때 아직 안 받은 직원에게 새 버전으로 저장한다.
@@ -500,6 +513,7 @@ export const ROSTER_ADDITIONS = [
   { id: 'stk-news-volume', preset: 'stk-news-volume' },
   { id: 'stk-follow-a-flow', preset: 'stk-follow-a-flow' },
   { id: 'stk-news-flow', preset: 'stk-news-flow' },
+  { id: 'stk-follow-a-book', preset: 'stk-follow-a-book' }, // 2026-12-26 테마 사전 (수혜주 A 와 짝)
   // 2026-12-24 사장님 결정: '넓은 손절' 쌍둥이 — 사는 조건은 원본 지금 규칙표 그대로, 팔기만 손절 -5% / 익절 +8% (산 직후 출렁임에 팔리는지 비교)
   { id: 'stk-control-wide', twinOfName: '대조군: 분위기 무시', mutate: 'wideExit', name: '대조군 (넓은 손절)' },
   { id: 'stk-theme-leader-wide', twinOf: 'stk-theme-leader', mutate: 'wideExit', name: '테마 대장주 단타 (넓은 손절)' },
