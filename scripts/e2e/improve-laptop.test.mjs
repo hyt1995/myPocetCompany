@@ -44,3 +44,37 @@ test('끝에서 끝까지: mpc-stock 이 쓴 파일 → readReview → planDaily
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('끝에서 끝까지: mpc-stock 이 하루 동안 수혜주 반응을 기록(react 칸) → 파일 → readReview → planDaily 0-D 숫자 (2026-12-27)', async () => {
+  const { reactionReport, reactNeed, recordReact } = await import('../../stocktrade/react.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'imp-react-'));
+  try {
+    const day = '2026-12-28';
+    const brief = { id: `${day}_0850`, at: at(day, '08:50'), stock: { themes: [{ name: '원전', leader: { symbol: '400000', name: '대장' }, followers: [{ symbol: '400001', name: '수혜1' }, { symbol: '400002', name: '수혜2' }] }], watch: [], avoid: [] } };
+    const market = { stock: null, brief, news: null, themeBook: null };
+    const rec = newDayRecord(day);
+    // 대장: 09:05 +2% 에서 5분마다 +0.5%p → 09:35 +5% 에 닿음. 수혜1 은 그 뒤 5분마다 +0.3%, 수혜2 는 −0.2%
+    for (let i = 0; i < 75; i += 1) {
+      const nowMs = tickMs(day, i);
+      const quotes = new Map([['400000', { price: 10200 + i * 50, base: 10000 }]]);
+      recordTick(rec, { nowMs, market, quotes, members: [] });
+      const need = reactNeed(rec, market, nowMs, quotes);
+      const rq = new Map([...quotes].filter(([s]) => need.has(s)));
+      if (need.has('400001')) rq.set('400001', { price: 10100 + i * 30, base: 10000 });
+      if (need.has('400002')) rq.set('400002', { price: Math.max(9000, 10000 - i * 20), base: 10000 });
+      recordReact(rec, { nowMs, market, quotes: rq });
+    }
+    assert.equal(rec.react.th['원전'].i, 6, '09:35 에 닿음');
+    saveDayFile(dir, rec);
+    const review = readReview(dir, keepFrom(day, 14));
+    const members = reviewMembers([], []);
+    const r = planDaily({ review: { members, trades: [], days: review.days }, settings: { stock: {} }, existing: [], now: at(day, '15:40'), trigger: 'laptop', tools: { ...tools, reaction: reactionReport } });
+    const x = r.record.reaction;
+    assert.deepEqual([x.days, x.themeDays, x.samples], [1, 1, 2]);
+    assert.ok(x.horizons[0].follower.n === 2 && x.horizons[2].follower.n === 2);
+    assert.equal(x.sim.n, 2, '둘 다 그때 +2.8%·−1.2% → 수혜주 A 범위 안');
+    assert.ok(Object.keys(rec.syms).every((s) => s === '400000'), '하루 기록 syms 에는 수혜주가 안 들어감');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -5,7 +5,7 @@
 //   review   { members(reviewMembers 모양), trades(모의 체결, 최신 먼저), days(장중 하루 기록) }
 //   settings 시장 현황판 조사 설정 (settingsOf(...).settings)
 //   existing 최근 카드 (중복·거절 기록 비교용)
-//   tools    { replay, validate, describe, fidelity, missed, minDays } — stocktrade 공개 입구에서 받아 넘긴다 (이 파일은 다른 모듈을 가져오지 않는다)
+//   tools    { replay, validate, describe, fidelity, missed, reaction, minDays } — stocktrade 공개 입구에서 받아 넘긴다 (이 파일은 다른 모듈을 가져오지 않는다)
 
 import { devProposals, newsDelayBoard, planCards, themeBoard, replayProposals, researchProposals, scoreboard, setPath, strategyProposals, summarize, tripsOf } from './analyze.mjs';
 import { LOOKBACK_DAYS, STRATEGY_LOOKBACK_DAYS, kstDate } from './protocol.mjs';
@@ -19,6 +19,15 @@ function withRules(p, member, tools) {
   const v = tools.validate(rules);
   if (!v.ok) return null;
   return { ...p, newRules: v.rules, describe: tools.describe(v.rules) };
+}
+
+// 반응표 계산이 실패해도 하루 분석 전체는 계속 (기록 형식이 이상한 날 등)
+function safeReaction(fn, records) {
+  try {
+    return fn(records);
+  } catch (err) {
+    return { error: String(err?.message || err).slice(0, 200) };
+  }
 }
 
 export function planDaily({ review, settings, existing = [], now = Date.now(), trigger = 'laptop', tools }) {
@@ -93,6 +102,8 @@ export function planDaily({ review, settings, existing = [], now = Date.now(), t
     scoreboard: scoreboard(allTrips, review.members, now),
     newsDelay: newsDelayBoard(allTrips, review.members),
     themeBoard: themeBoard(allTrips, review.members), // 2026-12-26 저녁
+    // 2026-12-27: 대장 +5% 에 닿은 테마의 수혜주 전부가 그 뒤 몇 % 움직였나 (사지 않아도, 하루 기록 react 칸, 디지스트 0-D)
+    reaction: tools.reaction ? safeReaction(tools.reaction, records) : null,
     scoreDays: STRATEGY_LOOKBACK_DAYS,
     cards: [], // 저장한 뒤 채운다 (id 가 필요)
     expired: expire.length,

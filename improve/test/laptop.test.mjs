@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { analysisDue, freshRequest, msUntilKst, msUntilMinuteOfHour, runAtMs } from '../agent/src/plan.js';
-import { MIN_REPLAY_DAYS, describeRules, missedReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
+import { MIN_REPLAY_DAYS, describeRules, missedReport, reactionReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
 import { planDaily } from '../daily.mjs';
 import { btData, coinBtData, coinBtRunData, coinPaperData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
 import { CARD_OPEN_DAYS, RUN_AT_MIN } from '../protocol.mjs';
@@ -11,6 +11,7 @@ import { CARD_OPEN_DAYS, RUN_AT_MIN } from '../protocol.mjs';
 const KST = 9 * 3600_000;
 const at = (d, hhmm) => Date.parse(`${d}T${hhmm}:00Z`) - KST;
 const DAY = 86400_000;
+const round2 = (x) => Math.round(x * 100) / 100;
 const tools = { replay: replayRules, validate: validateRules, describe: describeRules, fidelity: replayFidelity, missed: missedReport, minDays: MIN_REPLAY_DAYS };
 
 const RULES = {
@@ -309,6 +310,38 @@ test('수혜주: 오늘 AI 테마 vs 테마 사전 거래를 나눠 보고 디�
   assert.match(md, /\| 수혜주 A \(대장 \+5%\) \| 1 \|[^\n]*\| - \| - \|/);
   const old = digestMarkdown(digestData({ run: { ...run, themeBoard: undefined }, now: run.at }));
   assert.match(old, /0-C[^\n]*\n- 아직 없음: 다음 장 운영일 15:40/);
+});
+
+test('수혜주 반응표: 하루 기록 react 칸 → planDaily 기록 reaction → 디지스트 0-D (2026-12-27)', () => {
+  const now = at('2026-12-29', '15:40');
+  const members = reviewMembers([{ id: 'stk-follow-a', name: '수혜주 A (대장 +5%)', active: true, rules: RULES, rulesVersion: 1 }], [{ id: 'stk-follow-a', returnPct: 0, equity: 10_000_000 }]);
+  const px = (i0, list) => [...Array(i0).fill(null), ...list];
+  const day = {
+    day: '2026-12-29', t0: 545, step: 5, n: 75, tk: [5, 6, 7, 8, 9, 10, 11], mood: [], age: [], brief: [], cand: [], watch: [], avoid: [], syms: {}, members: {}, setups: {}, risk: {},
+    react: { v: 1, lp: 5, th: { 원전: { n: '원전', o: 1, d: 0, i: 5, lc: 6.5, L: { s: '400000', n: '대장주', b: 10000, px: px(5, [10650, 10700, 10800, 10900]) },
+      f: { 400001: { n: '수혜1', b: 10000, px: px(5, [10100, 10200, 10300, 10450, 10600]) }, 400002: { n: '수혜2', b: 10000, px: px(5, [10000, 9900, 9700]) } } } } },
+  };
+  const r = planDaily({ review: { members, trades: [], days: [day] }, settings: { stock: {} }, existing: [], now, trigger: 'laptop', tools: { ...tools, reaction: reactionReport } });
+  const x = r.record.reaction;
+  assert.deepEqual([x.days, x.themeDays, x.samples, x.sim.n], [1, 1, 2, 2]);
+  assert.deepEqual([x.sim.winRate, x.sim.avgNet], [50, round2((4 - 0.43 - 2.5 - 0.43) / 2)]);
+  assert.doesNotThrow(() => JSON.stringify(r.record));
+  const run = { ...r.record, scoreboard: [], newsDelay: { trades: 0, all: [], byMember: [] } };
+  const md = digestMarkdown(digestData({ run, now: at('2026-12-29', '18:40') }));
+  assert.match(md, /## 0-D\. 대장 \+5% 닿은 뒤 수혜주 반응/);
+  assert.match(md, /기록 1일 \(2026-12-29~2026-12-29\) · 대장이 닿은 테마 1번 · 수혜주 표본 2개/);
+  assert.match(md, /\| 15분 뒤 \| \+3\.47% \| \+3\.47% \| 100% \| 1 \| \+2\.35% \|/);
+  assert.match(md, /\*\*수혜주 A 식으로 샀다면\*\*[^\n]*2번 · 승률 50%/);
+  assert.match(md, /\| 12-29 \| 09:30 \| 원전 \| 대장주 \+6\.5% \| 수혜\d \|/);
+  // 예전 기록(반응표 없음)·계산 실패·표본 없음
+  const old = digestMarkdown(digestData({ run: { ...run, reaction: undefined }, now: run.at }));
+  assert.match(old, /0-D[^\n]*\n- 아직 없음: 노트북 mpc-stock·mpc-improve 업데이트 뒤/);
+  const bad = planDaily({ review: { members, trades: [], days: [day] }, settings: { stock: {} }, existing: [], now, trigger: 'laptop', tools: { ...tools, reaction: () => { throw new Error('형식 이상'); } } });
+  assert.equal(bad.record.reaction.error, '형식 이상');
+  assert.match(digestMarkdown(digestData({ run: { ...run, reaction: bad.record.reaction }, now: run.at })), /0-D[^\n]*\n- 계산 실패: 형식 이상/);
+  const none = digestMarkdown(digestData({ run: { ...run, reaction: reactionReport([]) }, now: run.at }));
+  assert.match(none, /0-D[^\n]*\n- 아직 표본 없음 \(기록 0일/);
+  assert.equal(planDaily({ review: { members, trades: [], days: [day] }, settings: { stock: {} }, existing: [], now, trigger: 'laptop', tools }).record.reaction, null, '예전 노트북 도구(reaction 없음)');
 });
 
 test('매시간 :03 까지 남은 시간 (지금이 :03 이면 다음 시간)', () => {

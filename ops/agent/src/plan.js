@@ -38,6 +38,7 @@ export const APP_DEPS = {
     'stocktrade/risk.mjs',
     'stocktrade/review.mjs',
     'stocktrade/themebook.mjs', // engine.mjs 가 가져옴 (2026-12-26)
+    'stocktrade/react.mjs', // laptop.mjs 가 가져옴 (2026-12-27 수혜주 반응표)
     'marketwatch/laptop.mjs',
     'marketwatch/protocol.mjs',
   ],

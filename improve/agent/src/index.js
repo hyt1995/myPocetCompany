@@ -17,6 +17,7 @@ import {
   describeRules,
   keepFrom,
   missedReport,
+  reactionReport,
   readReview,
   replayFidelity,
   replayRules,
@@ -50,7 +51,7 @@ import {
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const DAY = 86400_000;
-const tools = { replay: replayRules, validate: validateRules, describe: describeRules, fidelity: replayFidelity, missed: missedReport, minDays: MIN_REPLAY_DAYS };
+const tools = { replay: replayRules, validate: validateRules, describe: describeRules, fidelity: replayFidelity, missed: missedReport, reaction: reactionReport, minDays: MIN_REPLAY_DAYS };
 const recentErrors = [];
 
 function noteError(where, err) {

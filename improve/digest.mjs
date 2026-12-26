@@ -210,6 +210,43 @@ export function themeBoardMarkdown(L, run) {
   L.push('');
 }
 
+// 0-D. 대장 +5% → 수혜주 반응 (지시서 #10 3-5, 2026-12-27~). 사지 않아도 기록한 표본 — 직원 거래보다 훨씬 많아 가설을 빨리 본다
+export function reactionMarkdown(L, run) {
+  const r = run?.reaction;
+  L.push(`## 0-D. 대장 +${r?.leaderPct ?? 5}% 닿은 뒤 수혜주 반응 (사지 않아도 기록, 오늘 AI 테마 + 테마 사전 10일)`);
+  if (!r) {
+    L.push('- 아직 없음: 노트북 mpc-stock·mpc-improve 업데이트 뒤 다음 장 운영일 15:40 분석부터 보여요.', '');
+    return;
+  }
+  if (r.error) {
+    L.push(`- 계산 실패: ${r.error}`, '');
+    return;
+  }
+  if (!r.samples) {
+    L.push(`- 아직 표본 없음 (기록 ${r.days}일, 대장이 +${r.leaderPct}% 에 닿은 테마 ${r.themeDays}번). 대장이 오른 테마가 없었거나 기록 시작 전이에요.`, '');
+    return;
+  }
+  const R = r.rules || {};
+  L.push(`- 기록 ${r.days}일 (${r.firstDay}~${r.lastDay}) · 대장이 닿은 테마 ${r.themeDays}번 · 수혜주 표본 ${r.samples}개 (닿은 판단의 가격 기준, 5분 간격)`);
+  L.push('', '| 닿은 뒤 | 수혜주 평균 | 수혜주 중앙값 | 수혜주 오른 비율 | 표본 | 대장 평균 |', '| --- | --- | --- | --- | --- | --- |');
+  for (const h of [...(r.horizons || []), r.close].filter(Boolean)) {
+    const f = h.follower || {};
+    L.push(`| ${h.label} | ${pp(f.avg)} | ${pp(f.med)} | ${f.upRate == null ? '-' : `${f.upRate}%`} | ${f.n ?? 0} | ${pp(h.leader?.avg)} |`);
+  }
+  L.push('', `- 닿은 뒤 장중 최고 평균 ${pp(r.maxUp?.avg)} · 최저 평균 ${pp(r.maxDown?.avg)} · +${R.takeProfitPct ?? 4}% 이상 간 수혜주 ${r.reachTake == null ? '-' : `${r.reachTake}%`}`);
+  const s = r.sim || {};
+  const part = (x) => (x?.n ? `${x.n}번 ${pp(x.avgNet)}` : '0번');
+  L.push(`- **수혜주 A 식으로 샀다면** (그때 수혜주 ${R.minChangePct}~+${R.maxChangePct}%, ${R.windowStart}~${R.windowEnd}, +${R.takeProfitPct}% / −${R.stopLossPct}% / ${R.closeAt}, 비용 ${r.costPct}% 뺌): ` +
+    (s.n ? `${s.n}번 · 승률 ${s.winRate}% · 거래당 평균 ${pp(s.avgNet)} · 앞 절반 ${pp(s.firstNet)} · 뒤 절반 ${pp(s.secondNet)} · 오늘 AI 테마 ${part(r.simToday)} · 테마 사전 ${part(r.simBook)}` : '조건에 맞는 표본 없음'));
+  if (r.noBase) L.push(`- 전일 종가를 몰라 '샀다면'에서 뺀 표본 ${r.noBase}개`);
+  L.push('- 한계: 5분 간격 가격 → 손절·익절은 닿으면 그 값에서 판 것으로 봄. 직원 실제 거래(0-A·0-C)와 다를 수 있음 (보유 칸·현금·위험 점검 무시)');
+  if (r.recent?.length) {
+    L.push('', '| 날 | 닿은 시각 | 테마 | 대장(그때) | 수혜주 | 그때 | 30분 뒤 | 장 끝 | A 식 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const x of r.recent) L.push(`| ${x.day.slice(5)} | ${x.at} | ${x.theme}${x.today ? '' : ' (사전)'} | ${x.leader} ${pp(x.lc)} | ${x.name} | ${pp(x.chg0)} | ${pp(x.h30)} | ${pp(x.close)} | ${x.sim == null ? '-' : pp(x.sim)} |`);
+  }
+  L.push('');
+}
+
 // 노트북 프로그램별 켤 때의 코드 버전 (git 커밋 앞 7자리). 기록이 없으면 2026-12-26 이전 코드 → [업데이트] 가 안 들어간 것.
 export function codeLine(code) {
   const c = code || {};
@@ -229,6 +266,7 @@ export function digestMarkdown(d) {
   scoreboardMarkdown(L, d.run);
   newsDelayMarkdown(L, d.run);
   themeBoardMarkdown(L, d.run);
+  reactionMarkdown(L, d.run);
 
   const q = d.q2;
   L.push('## 0-1. 대장주 급등 → 같은 테마 덜 오른 종목 (stocklab Q2-2 C 묶음, 과거 분봉)');

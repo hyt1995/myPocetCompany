@@ -9,6 +9,7 @@ export {
   describeRules,
   keepFrom,
   missedReport,
+  reactionReport,
   readReview,
   replayFidelity,
   replayRules,

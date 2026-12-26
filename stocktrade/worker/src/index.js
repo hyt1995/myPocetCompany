@@ -15,6 +15,7 @@ import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, m
 import { BOOK_KEEP_DAYS, BOOK_SEED_LIMIT, bookSummary, emptyBook, mergeBrief } from '../../themebook.mjs';
 import { RISK_STATUS_TTL_MS, RISK_WARN_TTL_MS, riskOfStatus } from '../../risk.mjs';
 import { newDayRecord, recordTick, trackedSymbols } from '../../replay.mjs';
+import { reactLeaders, reactNeed, recordReact } from '../../react.mjs';
 import { KEEP_DAYS, appendFill, backfillReview, isBackfilled, keepFrom, loadDayFile, pruneReview, saveDayFile } from '../../review.mjs';
 import { verify } from '../../signing.mjs';
 import { checkConfig, config } from './config.js';
@@ -219,6 +220,17 @@ async function runTick(why = 'timer', onlyIds = null) {
     const decisionWant = want.size;
     const decisionSet = new Set(want);
     for (const s of trackedSymbols(dayRec, market, nowMs)) want.add(s);
+    // 수혜주 반응 기록 (../../react.mjs, 지시서 #10 3-5): 테마 대장 현재가·전일 종가. 판단에는 안 쓴다. 5분 판단 때만 (뉴스 즉시 판단 땐 안 함)
+    // 테마 사전 직원이 켜져 있으면 이미 묻는 대장과 같은 목록이라 토스 호출이 늘지 않는다
+    const reactOnly = new Set();
+    if (!onlyIds) {
+      for (const l of reactLeaders(market, nowMs)) {
+        if (!want.has(l.symbol)) reactOnly.add(l.symbol);
+        want.add(l.symbol);
+        decisionSet.add(l.symbol);
+        if (!names.has(l.symbol)) names.set(l.symbol, l.name);
+      }
+    }
     for (const c of market.stock?.candidates || []) if (c?.symbol && !names.has(c.symbol)) names.set(c.symbol, c.name);
     if (!decisionWant) {
       if (why === 'news') return; // 뉴스 즉시 판단인데 살 만한 신호가 없음 → 상태는 그대로
@@ -268,6 +280,23 @@ async function runTick(why = 'timer', onlyIds = null) {
         }
       }
       await fillBases(quotes); // 기록용으로만 물었던 종목이 수혜주가 됐으면 전일 종가도 (하루 한 번 기억)
+    }
+    // 수혜주 반응 기록: 대장이 +5% 에 닿은 테마(오늘 이미 기록 중인 테마 포함)의 대장·수혜주 현재가. 판단용 quotes 와 따로 담는다 (판단에 안 섞임)
+    let reactQuotes = null;
+    if (!onlyIds) {
+      try {
+        const need = [...reactNeed(dayRec, market, nowMs, quotes).keys()];
+        reactQuotes = new Map(need.filter((sym) => quotes.has(sym)).map((sym) => [sym, quotes.get(sym)]));
+        const miss = need.filter((sym) => !quotes.has(sym));
+        if (miss.length) {
+          const more = await toss.prices(miss);
+          for (const sym of more.keys()) decisionSet.add(sym); // 전일 종가가 없으면 일봉에서 (종목당 하루 한 번 기억)
+          await fillBases(more);
+          for (const [sym, q] of more) reactQuotes.set(sym, q);
+        }
+      } catch (err) {
+        noteError('수혜주 반응 기록 현재가', err);
+      }
     }
     const signals = await setupSignals(list, universes, nowMs);
     const flows = await loadFlows(list, universes, t.date, nowMs);
@@ -326,13 +355,16 @@ async function runTick(why = 'timer', onlyIds = null) {
     }
     try {
       // 테마 사전 때문에만 물은 대장주는 기준을 넘은 것만 기록 (하루 기록 종목 칸 60개를 다른 직원 몫으로 남김)
-      const recQuotes = bookLeaders.size ? new Map([...quotes].filter(([sym]) => !bookLeaders.has(sym) || liveLeaders.has(sym) || otherWant.has(sym))) : quotes;
+      // 수혜주 반응 기록 때문에만 물은 대장주도 같은 이유로 빼고, 반응 기록은 따로 react 칸에 (../../react.mjs)
+      const skipRec = new Set([...bookLeaders, ...reactOnly]);
+      const recQuotes = skipRec.size ? new Map([...quotes].filter(([sym]) => !skipRec.has(sym) || liveLeaders.has(sym) || otherWant.has(sym))) : quotes;
       recordTick(dayRec, { nowMs, market, quotes: recQuotes, names, members: recorded, signals, risk });
+      if (reactQuotes) recordReact(dayRec, { nowMs, market, quotes: reactQuotes });
       saveDayFile(reviewDir, dayRec);
     } catch (err) {
       noteError('하루 기록 저장', err);
     }
-    lastTick = { at: nowMs, why, symbols: want.size, quotes: quotes.size, buys, sells, ...(signals.size ? { setupSymbols: [...signals.values()].reduce((n, m) => n + m.size, 0) } : {}), ...(risk.size ? { riskChecked: risk.size } : {}) };
+    lastTick = { at: nowMs, why, symbols: want.size, quotes: quotes.size, buys, sells, ...(dayRec?.react?.th ? { reactThemes: Object.keys(dayRec.react.th).length } : {}), ...(signals.size ? { setupSymbols: [...signals.values()].reduce((n, m) => n + m.size, 0) } : {}), ...(risk.size ? { riskChecked: risk.size } : {}) };
   } catch (err) {
     noteError('모의매매 판단', err);
     lastTick = { at: nowMs, why, error: String(err.message).slice(0, 200) };
