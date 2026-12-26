@@ -15,7 +15,7 @@ export default async function MemberRoute({ params }) {
         ← {dept.name}
       </Link>
       <PasscodeGate>
-        <MemberPage dept={{ id: dept.id, name: dept.name, trading: dept.trading }} memberId={memberId} />
+        <MemberPage dept={{ id: dept.id, name: dept.name, learn: Boolean(dept.learn) }} memberId={memberId} />
       </PasscodeGate>
     </main>
   );

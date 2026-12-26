@@ -12,7 +12,7 @@ const KINDS = [
 const TYPE_LABELS = { image: '사진', url: 'URL', text: '글' };
 
 // 학습 탭: 자료(사진·URL·글)를 넣으면 직원이 한 번 읽고 매매에 쓸 내용만 정리해 저장한다.
-export default function LearnTab({ member, onGoStrategy }) {
+export default function LearnTab({ member }) {
   const api = useApi();
   const [materials, setMaterials] = useState([]);
   const [kind, setKind] = useState('image');
@@ -95,14 +95,12 @@ export default function LearnTab({ member, onGoStrategy }) {
     }
   }
 
-  const readyCount = materials.filter((m) => m.status === 'ready').length;
-
   return (
     <>
       <section className="panel">
         <h2>자료 넣기</h2>
         <p className="hint">
-          넣는 순간 직원이 한 번만 읽고 매매에 쓸 내용만 정리해 저장해요. 원본 사진은 저장하지 않아요.
+          넣는 순간 직원이 한 번만 읽고 매매에 쓸 내용만 정리해 저장하고, 대화할 때 참고해요. 원본 사진은 저장하지 않아요.
           유튜브·인스타·쓰레드는 주소로는 잘 안 읽혀서 캡처나 글로 넣는 게 확실해요.
         </p>
 
@@ -162,14 +160,7 @@ export default function LearnTab({ member, onGoStrategy }) {
       </section>
 
       <section className="panel">
-        <div className="section-head">
-          <h2>학습 자료 {materials.length}개</h2>
-          {readyCount > 0 && (
-            <button type="button" className="link-btn" onClick={onGoStrategy}>
-              이 자료로 전략 만들기 →
-            </button>
-          )}
-        </div>
+        <h2>학습 자료 {materials.length}개</h2>
         {materials.length === 0 && <p className="hint">아직 자료가 없어요.</p>}
         <div className="results">
           {materials.map((m) => (

@@ -20,7 +20,7 @@ export default async function DepartmentPage({ params }) {
       </header>
 
       <PasscodeGate>
-        <DepartmentOverview dept={{ id: dept.id, name: dept.name, trading: dept.trading }} />
+        <DepartmentOverview dept={{ id: dept.id, name: dept.name, links: dept.links || [], learn: Boolean(dept.learn) }} />
       </PasscodeGate>
     </main>
   );

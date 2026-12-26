@@ -1,5 +1,12 @@
 # 투자운영사업부 개발 기록 (최신이 위)
 
+## 2026-12-26 (낮, 사장님 채팅 "기존 mpc-worker 안 쓰면 정리해줘", feat/coin-module) — 바이낸스 프로그램 삭제
+- **지움:** `worker/`, `WORKER_PROTOCOL.md`, 사이트의 전략·프로그램·현황 탭, 채팅 주문 카드, 관련 API·`lib/`(capabilities·schedule·strategies·trading·proposals). 코드는 git 기록(2c6c483)에 있음.
+- **남김:** 투자부 직원·대화·결과·학습 자료·지침, DB 의 예전 체결 기록. 학습 자료는 이제 대화할 때 읽음 (예전엔 전략 만들기에만 씀).
+- **노트북:** 관리 프로그램이 새 코드로 켜지면 pm2 의 `mpc-worker` 등록을 지움(`RETIRED_APPS`). `worker/.env`·`worker/data` 는 안 건드림 — `mpc-coin` 이 처음 켤 때 키와 주문 장부를 옮겨 감.
+- **업데이트할 때 한 번 보이는 것:** 예전 관리 프로그램이 받는 업데이트라 `[mpc-worker] npm install 실패` 와 "문제가 있어요" 가 뜬다. 진행은 됨 (임시 폴더에서 확인).
+- **머지 전 확인할 것:** 바이낸스 실전(기본 꺼짐)으로 산 코인이 남아 있으면 이 사이트에서 더는 팔 수 없음 → 바이낸스 앱에서.
+
 ## 2026-12-26 (낮, 사장님 채팅 "코인도 모듈로 빼고 전략만 사이트에서", feat/coin-module = feat/coin-flow 위) — 코인 매매 분리, 전략 편집 화면
 - **한 일:** 업비트 코인 코드를 `worker/`·`improve/` 에서 `cointrade/` 로 옮기고 노트북 프로그램 `mpc-coin` 을 따로 만듦. 사이트 `/coins` 는 전략 고치기·복사·켜고 끄기·성적·실제 매수/매도 버튼만.
   `mpc-worker` 는 바이낸스만, `mpc-improve` 는 코인 결과 파일을 읽기만. 규칙표를 `cointrade/rules.mjs` 새 형식으로 통일 (편집 화면·검사·실행이 같은 표).

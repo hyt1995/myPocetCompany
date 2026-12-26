@@ -6,7 +6,7 @@
 다른 기능과 섞이지 않게 분리했다 (`scripts/check-module-boundaries.mjs`).
 - 첫 화면은 `ops/client.js` 하나만 가져오고, 칸 전체가 오류 경계로 감싸져 있어서 이 칸에서 오류가 나도 첫 화면의 다른 부분은 정상이다.
 - 칸을 **[열기]** 해야 데이터를 읽는다. 첫 화면을 여는 것만으로는 DB 를 읽지 않는다.
-- 노트북 관리 프로그램(`mpc-ops`)은 매매 프로그램(`mpc-worker`)과 **따로 도는 pm2 프로그램**이다. 매매 프로그램이 죽어도 버튼은 동작한다.
+- 노트북 관리 프로그램(`mpc-ops`)은 매매 프로그램과 **따로 도는 pm2 프로그램**이다. 매매 프로그램이 죽어도 버튼은 동작한다.
 
 | 위치 | 내용 |
 | --- | --- |
@@ -40,7 +40,7 @@
 - 사이트 비밀번호(`guarded`) + **명령 서명** (키는 실제 주문과 같은 `COMMAND_SIGNING_SECRET` 하나. 예전에 넣은 `OPS_SIGNING_SECRET` 이 있으면 그 값이 먼저 쓰인다 — 지울 땐 Vercel·노트북 양쪽 같이). Firestore 규칙이 열려 있어도 서명 없는 명령은 노트북이 거절한다.
 - 5분 지난 명령 거절. 한 번에 하나씩. 셸을 거치지 않고(`execFile`) 정해진 인자만 넘긴다.
 - 결과를 Firestore 에 쓰기 전에 노트북 `.env` 의 값과 키처럼 보이는 문자열을 `***` 로 가린다.
-- 실전 매매 허용·한도는 버튼으로 못 바꾼다 (노트북 `worker/.env` 에서만).
+- 실전 매매 허용·한도는 버튼으로 못 바꾼다 (노트북의 각 프로그램 `.env` 에서만).
 
 ## Firestore
 - `mpc_ops_commands/{id}` — `action, args{app}, status(pending→running→done|failed|rejected), createdAt, expiresAt, signature, result{ok, summary, output}`
@@ -69,7 +69,7 @@ Vercel 에는 이미 실제 주문용 `COMMAND_SIGNING_SECRET` 이 있으니 같
 버튼이 안 되면 노트북에서 직접: `pm2 logs mpc-ops` 로 오류 확인 → `cd ~/myPocetCompany && git pull && pm2 restart mpc-ops`.
 
 ## 관리하는 프로그램 (2026-12-13~, mpc-improve 는 12-18~)
-코인 매매 `mpc-coin`(cointrade/worker/), 예전 바이낸스 `mpc-worker`(worker/), 시장 현황판 수집 `mpc-market`(marketwatch/collector/), 주식 매매 `mpc-stock`(stocktrade/worker/),
+코인 매매 `mpc-coin`(cointrade/worker/), 시장 현황판 수집 `mpc-market`(marketwatch/collector/), 주식 매매 `mpc-stock`(stocktrade/worker/),
 매일 개선 루프 `mpc-improve`(improve/agent/) 는 `.env` 에 안 적어도 항상 관리한다 (`plan.js` 의 `KNOWN_APPS`, `.env` `MANAGED_APPS` 는 더하기만).
 - [업데이트]: 바뀐 프로그램만 재시작. 모듈 맨 위 공용 파일(예: `marketwatch/compute.mjs`, `stocktrade/engine.mjs`)이 바뀌어도 그 모듈 프로그램을 재시작한다.
   다른 모듈의 노트북 공개 입구를 쓰는 프로그램은 `APP_DEPS` 에 적은 파일이 바뀌어도 재시작한다 (mpc-improve: `improve/core/laptop.mjs`, `stocktrade/laptop.mjs`·그 안 파일, `marketwatch/laptop.mjs`·`protocol.mjs`).

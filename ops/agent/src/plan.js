@@ -13,7 +13,9 @@ export function parseApps(text) {
 }
 
 // 노트북에서 도는 프로그램 (항상 관리). .env 의 MANAGED_APPS 는 여기에 더한다.
-export const KNOWN_APPS = 'mpc-worker:worker,mpc-market:marketwatch/collector,mpc-stock:stocktrade/worker,mpc-improve:improve/agent,mpc-coin:cointrade/worker';
+export const KNOWN_APPS = 'mpc-market:marketwatch/collector,mpc-stock:stocktrade/worker,mpc-improve:improve/agent,mpc-coin:cointrade/worker';
+// 없앤 프로그램: 관리 프로그램이 켜질 때 pm2 에 남아 있으면 등록을 지운다 (노트북 폴더의 .env·data 는 안 건드림)
+export const RETIRED_APPS = ['mpc-worker']; // 바이낸스, 2026-12-26
 
 // 처음 켤 때 .env 가 없으면 이미 있는 .env 에서 필요한 칸만 옮겨 만든다 (노트북 안에서만, 값은 기록에 안 남김).
 // 실전 스위치(UPBIT_LIVE_ENABLED)는 옮기지 않는다: 새 프로그램은 항상 꺼진 채 시작하고, 켜는 건 사장님이 직접
@@ -42,7 +44,7 @@ export const APP_DEPS = {
 
 export function managedApps(envValue) {
   const out = [];
-  for (const a of [...parseApps(KNOWN_APPS), ...parseApps(envValue)]) if (!out.some((x) => x.name === a.name)) out.push(a);
+  for (const a of [...parseApps(KNOWN_APPS), ...parseApps(envValue)]) if (!RETIRED_APPS.includes(a.name) && !out.some((x) => x.name === a.name)) out.push(a);
   return out;
 }
 

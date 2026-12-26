@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { formatPct, formatTime, MODE_LABELS, pnlClass } from './format';
+import { formatTime } from './format';
 import { useApi } from './passcode';
 
 export default function DepartmentOverview({ dept }) {
@@ -25,73 +25,28 @@ export default function DepartmentOverview({ dept }) {
     return error ? <p className="msg error">{error}</p> : <p className="hint">불러오는 중…</p>;
   }
 
-  const members = [...data.members];
-  if (dept.trading) {
-    // 모의 수익률 순위 (기록이 없는 직원은 뒤로)
-    members.sort((a, b) => (data.stats[b.id]?.returnPct ?? -Infinity) - (data.stats[a.id]?.returnPct ?? -Infinity));
-  }
+  const { members } = data;
 
   return (
     <>
       {error && <p className="msg error">{error}</p>}
-      {dept.trading && <WorkerStatus worker={data.worker} />}
-      {dept.trading && (
-        <Link href="/market" className="enter">
-          시장 현황판 (시장조사 결과) →
+      {dept.links.map((l) => (
+        <Link key={l.href} href={l.href} className="enter">
+          {l.label} →
         </Link>
-      )}
-      {dept.trading && (
-        <Link href="/stocks" className="enter">
-          국내 주식 매매 (토스증권) →
-        </Link>
-      )}
-      {dept.trading && (
-        <Link href="/coins" className="enter">
-          코인 매매 (업비트) →
-        </Link>
-      )}
-      {dept.trading && (
-        <Link href="/improve" className="enter">
-          매일 개선 제안 (손실 원인·전략 수정 카드) →
-        </Link>
-      )}
+      ))}
 
       <section className="panel">
-        <div className="section-head">
-          <h2>직원 {members.length}명</h2>
-          {dept.trading && <span className="hint">모의 수익률 순</span>}
-        </div>
+        <h2>직원 {members.length}명</h2>
         <div className="member-list">
-          {members.map((m, i) => {
-            const stats = data.stats[m.id];
-            return (
-              <Link key={m.id} href={`/dept/${dept.id}/${m.id}`} className="member-card">
-                <div className="member-card-top">
-                  <span className="member-name">
-                    {dept.trading && stats?.trades > 0 && <span className="rank">{i + 1}</span>}
-                    {m.name}
-                  </span>
-                  {dept.trading && (
-                    <span className={`pct ${pnlClass(stats?.returnPct)}`}>
-                      {stats?.trades > 0 ? formatPct(stats.returnPct) : '기록 없음'}
-                    </span>
-                  )}
-                </div>
-                <p className="hint">{m.method || m.role || '역할 미정'}</p>
-                {dept.trading && (
-                  <div className="chips">
-                    <span className="chip">{MODE_LABELS[m.mode]}</span>
-                    <span className="chip">
-                      {m.activeStrategyVersion ? `전략 v${m.activeStrategyVersion} 승인됨` : '승인된 전략 없음'}
-                    </span>
-                    {m.autoRun && <span className="chip">자동 실행</span>}
-                  </div>
-                )}
-              </Link>
-            );
-          })}
+          {members.map((m) => (
+            <Link key={m.id} href={`/dept/${dept.id}/${m.id}`} className="member-card">
+              <span className="member-name">{m.name}</span>
+              <p className="hint">{m.method || m.role || '역할 미정'}</p>
+            </Link>
+          ))}
         </div>
-        <AddMember deptId={dept.id} trading={dept.trading} onAdded={load} />
+        <AddMember deptId={dept.id} onAdded={load} />
       </section>
 
       <CommonGuideline deptId={dept.id} initial={data.settings.commonGuideline} />
@@ -99,24 +54,7 @@ export default function DepartmentOverview({ dept }) {
   );
 }
 
-function WorkerStatus({ worker }) {
-  const online = worker?.online;
-  return (
-    <section className={online ? 'panel worker on' : 'panel worker'}>
-      <span className="dot" aria-hidden="true" />
-      <div>
-        <strong>노트북 매매 프로그램 {online ? '연결됨' : '연결 안 됨'}</strong>
-        <p className="hint">
-          {worker?.lastSeenAt
-            ? `마지막 신호 ${formatTime(worker.lastSeenAt)}`
-            : '아직 연결된 적이 없어요. 연결 전에도 전략 만들기와 명령 저장은 할 수 있어요.'}
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function AddMember({ deptId, trading, onAdded }) {
+function AddMember({ deptId, onAdded }) {
   const api = useApi();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', method: '', role: '' });
@@ -153,14 +91,12 @@ function AddMember({ deptId, trading, onAdded }) {
     <form onSubmit={submit} className="ask add-form">
       <label>
         이름
-        <input value={form.name} onChange={set('name')} placeholder="예: 돌파매매 직원" autoFocus />
+        <input value={form.name} onChange={set('name')} placeholder="예: 반도체 담당" autoFocus />
       </label>
-      {trading && (
-        <label>
-          매매 방법 (이 직원이 맡을 방법 하나)
-          <input value={form.method} onChange={set('method')} placeholder="예: 거래량 급증 돌파 단타" />
-        </label>
-      )}
+      <label>
+        맡을 일 (선택)
+        <input value={form.method} onChange={set('method')} placeholder="예: 거래량 급증 종목 분석" />
+      </label>
       <label>
         역할 (선택)
         <input value={form.role} onChange={set('role')} />

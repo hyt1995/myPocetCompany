@@ -17,19 +17,11 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   **킬 스위치:** 하루 합계가 `AI_DAILY_LIMIT_USD`(기본 $2)를 넘으면 모든 AI 호출을 막는다(429). 0 이면 전부 멈춤.
   대표는 화면의 [오늘만 한도 +$1] (`POST /api/ai-budget`)로 그날 한도를 늘릴 수 있다 (한 번 최대 $5, 하루 최대 +$10). 쓴 돈 기록은 지우지 않는다.
   웹 검색은 `webSearchTool({ maxUses })` 로 붙인다 (검색 1번 $0.01, 단가는 `lib/pricing.js`). 출처는 `sources` 로 돌려준다.
-- 매매 프로그램: `worker/` (Node.js, ccxt + Firebase 웹 SDK). **사장님 노트북(Ubuntu 20.04)**에서 pm2로 돌아간다.
-  사이트와는 Firestore로만 주고받는다. 규격은 `WORKER_PROTOCOL.md` — 규격을 바꾸면 문서, 사이트 `lib/`, `worker/src/`를 같이 고친다.
-  기존 파이썬 봇(선물·레버리지·물타기)은 쓰지 않고 새로 만들었다. RSI·이동평균 계산은 기존 GetRSI/GetMA와 같은 값 (테스트로 확인).
-  순수 로직(indicators, strategy, paper, signature)은 외부 의존 없이 `cd worker && npm test` 로 테스트한다.
-  바이낸스 실전 주문은 기본 테스트넷(`BINANCE_TESTNET=true`), 실전 허용 기본 꺼짐 — 노트북 `.env`에서만 바꿀 수 있다.
-  **폴링하지 않는다:** 명령·직원 설정은 Firestore 리스너로 받고, 자동 실행은 직원별 알람(타이머). 연결 신호만 5분마다.
+- 매매 프로그램은 전부 **사장님 노트북(Ubuntu 20.04)**에서 pm2로 돈다: 코인 `cointrade/worker`(업비트), 국내 주식 `stocktrade/worker`. 사이트와는 Firestore로만 주고받는다.
+  **폴링하지 않는다:** 명령·직원 설정은 Firestore 리스너로 받고, 연결 신호만 5분마다.
   DB 무료 한도(읽기 5만/쓰기 2만 per day)를 focus-app 과 같이 쓰므로, 주기적으로 읽는 코드를 넣지 않는다.
-- 전략 = 규칙표(JSON). 노트북 프로그램이 할 수 있는 일은 `lib/capabilities.js` = `worker/src/capabilities.js` (같은 파일, 같이 고친다) 한 곳에 정의.
-  전략 AI는 그 설명을 받고 요청이 실행 가능한지 먼저 판단한다. 못 하는 부분은 바꿔 넣지 않고 '실행 불가'(승인 불가). 규칙 검사는 엄격(모르는 항목이 있으면 실패)하고 사이트 승인 때·노트북 실행 때 둘 다 한다.
-  프로그램 동작을 바꾸거나 기능을 추가하면 capabilities.js 의 표·동작 설명·못 하는 일 목록을 같이 고친다.
-- 스케줄: 직원의 `schedule` (전략 기본 / N분마다 / 매일 정해진 시각, 한국 시간). `lib/schedule.js` = `worker/src/schedule.js` (같은 파일, 같이 고친다).
-- 채팅 확인 카드: 매매 직원은 Claude 도구(`lib/proposals.js`)로 주문·설정·지금 실행 '제안'만 만든다.
-  사장님이 카드 [실행]을 눌러야 명령이 생긴다. 실전 카드는 확인창 + 서명. 30분 지난 카드는 실행 불가.
+  (바이낸스 프로그램 `worker/`(pm2 `mpc-worker`)와 사이트의 전략·프로그램·현황 탭·주문 카드는 2026-12-26 에 없앴다. 코드는 git 기록 2c6c483 에, DB 기록은 그대로)
+- 전략 = 규칙표(JSON). 할 수 있는 일은 모듈마다 한 곳(`cointrade/rules.mjs`, `stocktrade/protocol.mjs`)에 정의하고, 저장할 때와 노트북이 실행할 때 둘 다 엄격하게 검사한다 (모르는 항목이 있으면 실패).
 
 - 시장 현황판: `marketwatch/` (별도 모듈, `/market`). 노트북 수집기 `marketwatch/collector` (pm2 `mpc-market`, Node + 파이썬 3.8 표준 라이브러리)가
   코인(바이낸스·업비트·공포탐욕·코인게코·김프 1시간마다)·주식(토스증권 지수·수급·순위, DART, KRX — 장 전 08:30·장중 매시·16:00, 그 사이 장중 10분마다 토스·후보 뉴스만 빠른 갱신)·네이버 뉴스(+본문, 언론사별 성공·실패 기록)를 모아
@@ -83,8 +75,8 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 로그인은 없다. API 라우트는 `lib/http.js`의 `guarded()`로 감싸서 비밀번호를 먼저 확인한다.
 - 모델 차등: 단순 작업·자료 정리는 `MODELS.cheap`(Haiku), 전략 만들기 등 판단은 `MODELS.smart`(Sonnet).
 - 모델 단가는 `lib/pricing.js` 한 곳에서 관리한다.
-- **실제 돈은 사장님이 [실제 매수/매도] 버튼이나 실전 확인 카드로 보낸 서명된 명령으로만 움직인다.**
-  자동 실행 모드는 정지/모의만 있다. AI 직원은 주문을 내지 않는다 (확인 카드를 만들 뿐).
+- **실제 돈은 사장님이 [실제 매수/매도] 버튼으로 보낸 서명된 명령으로만 움직인다.**
+  자동 실행 모드는 정지/모의만 있다. AI 직원은 주문을 내지 않는다.
   (사장님 결정 2026-12-21, `docs/DIRECTIVE.md` 8-2: 직원 자동 실전은 실전 후보 기준 통과 + 그 직원에 대한 사장님 서명 승인 +
   안전장치 전부(1회 금액·하루 손실·하루 주문 수 한도, 노트북 `.env` 실전 스위치, 사이트 [즉시 정지], 모든 실제 주문 기록·알림, 재전송 없음)를
   갖춘 기능이 머지된 뒤에만, 기본 꺼짐으로 허용한다. 그 전까지는 위 규칙 그대로.)
@@ -96,11 +88,10 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 
 ## 데이터 구조 (Firestore)
 - `mpc_departments/{deptId}` — 부서 공통 지침
-- `mpc_members/{id}` — 직원 (이름, 역할, 매매 방법, 모델, 지침, 모드, 자동실행, 모의 자금, 승인 전략 버전)
+- `mpc_members/{id}` — 공용 직원 (이름, 역할, 맡은 일, 모델, 지침)
   - `messages`, `results` — 업무 채팅, 결과물(승인/수정 지시)
-  - `materials` — 학습 자료 (사진·URL·글을 넣을 때 한 번만 AI가 정리한 summary 저장, 원본 사진은 저장 안 함)
-  - `strategies/v{n}` — 전략 버전 (draft → approved, 이전 approved 는 archived). `rules` 형식은 WORKER_PROTOCOL.md
-- `mpc_commands` — 사이트 → 매매 프로그램 명령, `mpc_trades` / `mpc_positions` / `mpc_worker` — 매매 프로그램이 씀
+  - `materials` — 학습 자료 (사진·URL·글을 넣을 때 한 번만 AI가 정리한 summary 저장, 원본 사진은 저장 안 함). 대화할 때 읽는다
+- 안 쓰는 예전 기록(바이낸스): `mpc_commands`, `mpc_trades`, `mpc_positions`, `mpc_worker`, `mpc_members/*/strategies`·`proposals` — 지우지 않고 남겨 둠
 - 부서의 기본 직원은 `lib/departments.js`의 `defaultMembers`로 처음 열 때 생성된다.
 - 마케팅사업부: `mpc_mkt_members` (직원, teamId), `mpc_mkt_settings/department` (부서 공통 지침), `mpc_mkt_research` (키워드 조사 안건),
   `mpc_mkt_work/{팀}_{주}` (팀 주간 업무, 예: newbiz_2026-W48), `mpc_mkt_trends/{날짜}` (구글 트렌드 급상승 검색어 하루 기록) — `marketing/` 모듈만 쓴다
@@ -130,21 +121,19 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   - 운영팀 (준비 중): 승인된 사업의 SNS·판매 채널 운영.
 - 회사 게시판 (`/board`): 부서 보고서를 회사 전체가 본다. 별도 모듈 `board/`.
 - 시장조사 프로그램 (`/research`): 키 상태·연결 테스트·직접 조사·조사 기록. 마케팅사업부 화면에서 링크.
-- 투자운영사업부 (`/dept/investment`): **매매 방법 1개 = 직원 1명 = 매매 프로그램 1개.** 바이낸스 현물.
-  직원 화면 탭: 학습(사진·URL·글) → 전략(버전·승인) → 프로그램(모드, 지금 실행, 모의/실제 매매) → 현황(수익률·보유·내역) → 대화·지침.
-  부서 화면: 직원 목록(모의 수익률 순), [+ 직원 추가], 부서 공통 지침, 노트북 연결 상태.
+- 투자운영사업부 (`/dept/investment`): 매매는 `/stocks`(국내 주식)·`/coins`(업비트 코인)에서. 부서 화면은 바로가기 + 공용 직원(대화·지침·학습, 주문·전략 변경은 못 함) + 부서 공통 지침.
 
 ## 분리된 모듈 (marketing/, research/, board/, ops/, secretary/, marketwatch/, stocktrade/, improve/, cointrade/)
 - **다른 기능을 고칠 때 모듈 폴더는 건드리지 않는다. 모듈을 고칠 때는 그 폴더 안에서만 고친다.**
 - `marketing/` = 마케팅사업부 (화면·API·데이터·지침). 구조는 `marketing/README.md`.
 - `research/` = 시장조사 프로그램 (네이버 숫자를 재는 고정 프로그램, AI 없음). 구조는 `research/README.md`.
-  할 수 있는 일·못 하는 일은 `research/capabilities.js` 한 곳. 동작을 바꾸면 같이 고친다 (투자부 capabilities 와 같은 원칙).
+  할 수 있는 일·못 하는 일은 `research/capabilities.js` 한 곳. 동작을 바꾸면 같이 고친다.
   줄 세우기 기준(정렬·거르기·보고서 줄 수)은 조사마다 고른다 (`SORT_KEYS`, `research/ranking.js`). AI 표에는 기준을 통과한 상위 N줄만 넘긴다.
 - 공용 코드는 각 모듈의 `core/server.js`·`core/client.js` 로만 가져온다. 공용 코드 사용법이 바뀌면 이 파일들만 고친다.
 - `board/` = 회사 게시판 (글 저장·목록·화면, 마크다운 표시기). 구조는 `board/README.md`.
 - `ops/` = 노트북 관리 (첫 화면 [노트북 관리] 칸: 업데이트=git pull→바뀐 프로그램만 재시작, 켜기·끄기·재시작·에러 보기·되돌리기). 구조는 `ops/README.md`.
   노트북 쪽은 `ops/agent/` (pm2 `mpc-ops`, 매매 프로그램과 따로). 정해진 버튼만, 서명 확인, 업데이트는 `main` 만.
-  관리 대상은 항상 `mpc-worker`·`mpc-market`·`mpc-stock`·`mpc-improve`·`mpc-coin` (`ops/agent/src/plan.js` 의 `KNOWN_APPS`, 다른 모듈 파일 의존은 `APP_DEPS`). pm2 에 없으면 그 폴더 `.env` 가 있을 때 [켜기]로 처음 등록.
+  관리 대상은 항상 `mpc-market`·`mpc-stock`·`mpc-improve`·`mpc-coin` (`ops/agent/src/plan.js` 의 `KNOWN_APPS`, 다른 모듈 파일 의존은 `APP_DEPS`, 없앤 프로그램은 `RETIRED_APPS` → 관리 프로그램이 켜질 때 pm2 등록을 지움). pm2 에 없으면 그 폴더 `.env` 가 있을 때 [켜기]로 처음 등록.
   첫 화면(`app/page.jsx`)은 `ops/client.js` 만 가져오고(경계 검사 예외 목록에 있음), 칸 전체가 오류 경계라 여기서 오류가 나도 첫 화면은 정상.
 - `secretary/` = 비서 (명령 전달·명령·결과표·일정·지침). 구조는 `secretary/README.md`.
 - 모듈끼리는 공개 입구만: 마케팅 → `research/index.js`·`research/client.js`·`board/index.js`·`board/client.js`,
@@ -169,6 +158,5 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 
 ## 다음 할 일
 - 투자운영사업부: `docs/PLAN.md` 7장 순서 (판정 성적표로 직원 판정 → 업비트 코인 모의 직원 → 과거 시험으로 손절·수혜주 확인 → 실험 직원 AI 수정 → 실전 후보·소액 실전). 매일 06:00·18:48 예약 세션이 이어서 한다.
-- 노트북에 worker 설치·실행 (worker/README.md) → 모의매매 확인 → 테스트넷 → 소액 실전
 - 신사업팀 첫 주 돌려 보기 → 보고서 품질 보고 지시문(`marketing/teams/newbiz/prompts.js`) 다듬기 → 운영팀
 - 비서: (완료) 모듈 분리·명령 전달·명령·결과표·일정 → API 크레딧·토큰 비용 보고 (충전액 $8 − 누적 비용, `mpc_ai_budget` 활용) → 매출·비용 장부 → 아침 텔레그램 브리핑

@@ -58,8 +58,7 @@ test('무엇을 재시작·설치할지', () => {
   assert.ok(selfChanged(files));
   // 모듈 안 프로그램은 모듈 맨 위 공용 파일이 바뀌어도 재시작
   const mods = managedApps('extra:tools/x, mpc-worker:other');
-  assert.deepEqual(mods.map((a) => a.name), ['mpc-worker', 'mpc-market', 'mpc-stock', 'mpc-improve', 'mpc-coin', 'extra']);
-  assert.equal(mods[0].dir, 'worker');
+  assert.deepEqual(mods.map((a) => a.name), ['mpc-market', 'mpc-stock', 'mpc-improve', 'mpc-coin', 'extra'], '없앤 mpc-worker 는 .env 에 적어도 관리하지 않는다');
   assert.deepEqual(changedApps(['marketwatch/compute.mjs'], mods).map((a) => a.name), ['mpc-market']);
   // stocktrade/engine.mjs 는 mpc-improve 도 쓴다 (stocktrade/laptop.mjs → replay.mjs → engine.mjs)
   assert.deepEqual(changedApps(['stocktrade/engine.mjs', 'stocktrade/ui/StocksConsole.jsx'], mods).map((a) => a.name), ['mpc-stock', 'mpc-improve']);
@@ -275,4 +274,16 @@ test('코인 .env 만들기: 필요한 칸만 옮기고 실전 스위치·바이
   const { ENV_FROM, pickEnv } = await import('../agent/src/plan.js');
   const out = pickEnv('# 설명\nFIREBASE_API_KEY=a\nBINANCE_API_KEY=b\nUPBIT_ACCESS_KEY=c\nUPBIT_LIVE_ENABLED=true\nUPBIT_LIVE_MAX_ORDER_KRW=1\nCOMMAND_SIGNING_SECRET=d', ENV_FROM['cointrade/worker'].keys);
   assert.equal(out, 'FIREBASE_API_KEY=a\nUPBIT_ACCESS_KEY=c\nUPBIT_LIVE_MAX_ORDER_KRW=1\nCOMMAND_SIGNING_SECRET=d');
+});
+
+test('없앤 프로그램: 관리 프로그램이 켜질 때 pm2 등록을 지우고 저장, 없으면 아무것도 안 한다. 노트북 .env 는 그대로', async () => {
+  const t = setup({ apps: 'mpc-coin:cointrade/worker' });
+  writeFileSync(join(t.laptop, 'worker/.env'), 'X=1\n');
+  assert.deepEqual(await t.runner.retire(), ['mpc-worker']);
+  assert.match(t.readCalls(), /pm2 delete mpc-worker\npm2 save\n/);
+  assert.ok(fs.existsSync(join(t.laptop, 'worker/.env')));
+  writeFileSync(join(t.root, 'bin/pm2'), `#!/bin/sh\necho "pm2 $*" >> ${join(t.root, 'calls.log')}\necho '[]'\n`);
+  t.clearCalls();
+  assert.deepEqual(await t.runner.retire(), []);
+  assert.doesNotMatch(t.readCalls(), /delete|save/);
 });

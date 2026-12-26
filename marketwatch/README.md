@@ -53,12 +53,12 @@
 cd ~/myPocetCompany && git pull
 cd marketwatch/collector
 npm install
-cp .env.example .env && chmod 600 .env   # Firebase(worker/.env 와 같은 값), 토스·DART·KRX 키 넣기 (없는 키는 비워 둬도 됨)
+cp .env.example .env && chmod 600 .env   # Firebase(다른 프로그램 .env 와 같은 값), 토스·DART·KRX 키 넣기 (없는 키는 비워 둬도 됨)
 npm run once                              # 한 번 모아 보기 (점검)
 pm2 start npm --name mpc-market -- start
 pm2 save
 ```
-노트북 관리 버튼으로도 켜고 끄려면 `ops/agent/.env` 의 `MANAGED_APPS=mpc-worker:worker,mpc-market:marketwatch/collector` 후 `pm2 restart mpc-ops`.
+노트북 관리 버튼으로도 켜고 끄려면 `ops/agent/.env` 의 `MANAGED_APPS=mpc-market:marketwatch/collector` 후 `pm2 restart mpc-ops`.
 
 ## 키
 - 노트북 `marketwatch/collector/.env`: `TOSS_CLIENT_ID`·`TOSS_CLIENT_SECRET` (허용 IP = 노트북 공인 IP), `DART_API_KEY`, `KRX_API_KEY`, (선택) `NAVER_CLIENT_ID`·`NAVER_CLIENT_SECRET`

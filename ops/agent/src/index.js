@@ -133,7 +133,11 @@ const unsubscribe = onSnapshot(
 
 if (problems.length) log('설정 확인 필요:', problems.join(' / '));
 log(`노트북 관리 프로그램 시작 · 저장소 ${config.repoDir} · 관리 대상 ${config.apps.map((a) => a.name).join(', ')}`);
-heartbeat({ startedAt: Date.now() });
+busy = busy
+  .then(() => runner.retire())
+  .then((gone) => gone.length && log(`없앤 프로그램 정리: ${gone.join(', ')}`))
+  .catch((e) => log('없앤 프로그램 정리 실패:', e.message))
+  .then(() => heartbeat({ startedAt: Date.now() }));
 const timer = setInterval(() => heartbeat(), config.heartbeatMs);
 
 function shutdown() {

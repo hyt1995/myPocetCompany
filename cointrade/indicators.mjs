@@ -1,6 +1,6 @@
 // 지표 계산과 조건 확인 (외부 라이브러리 없음). 지표 목록·기본값은 rules.mjs.
 // 모든 지표는 봉 배열과 같은 길이. 값을 못 구하는 자리는 null. 앞쪽 봉만 쓰므로 미래를 보지 않는다 (테스트로 확인).
-// RSI 는 pandas ewm(com=period-1, min_periods=period, adjust=True) 방식 (바이낸스 프로그램 worker/ 와 같은 값).
+// RSI 는 pandas ewm(com=period-1, min_periods=period, adjust=True) 방식 (예전 파이썬 봇 GetRSI 와 같은 값).
 
 import { INDICATORS, conditionText, paramsOf } from './rules.mjs';
 

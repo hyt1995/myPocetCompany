@@ -2,7 +2,7 @@
 // createRunner 에 exec 등을 넣어 만들기 때문에 테스트에서는 가짜로 바꿔 끼울 수 있다.
 
 import { DEPLOY_BRANCH } from '../../protocol.mjs';
-import { ENV_FROM, changedApps, needsInstall, pickEnv, selfChanged, selfCheckFiles, summarizePm2, tailLines } from './plan.js';
+import { ENV_FROM, RETIRED_APPS, changedApps, needsInstall, pickEnv, selfChanged, selfCheckFiles, summarizePm2, tailLines } from './plan.js';
 
 export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const repo = config.repoDir;
@@ -282,8 +282,22 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
     return { ok, summary: `${app}: ${s?.status || '알 수 없음'}`, output: tailLines(r.stdout, 20) };
   }
 
+  // 없앤 프로그램이 pm2 에 남아 있으면 지운다. 지운 이름을 돌려준다
+  async function retire() {
+    const names = (await pm2List()).map((p) => p.name);
+    const gone = [];
+    for (const name of RETIRED_APPS.filter((n) => names.includes(n))) {
+      const r = await sh(pm2, ['delete', name]);
+      if (r.code !== 0) throw new Error(`${name} 등록을 못 지움: ${(r.stderr || r.stdout).trim()}`);
+      gone.push(name);
+    }
+    if (gone.length) await sh(pm2, ['save']);
+    return gone;
+  }
+
   return {
     appsSummary,
+    retire,
     async info() {
       try {
         return { branch: await branch(), commit: await subject() };

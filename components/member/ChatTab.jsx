@@ -7,26 +7,21 @@ import { useApi } from '../passcode';
 const MODEL_LABELS = { cheap: '가성비 (Haiku)', smart: '고성능 (Sonnet)' };
 
 // 대화·지침 탭: 직원 지침(학습) 편집 + 업무 채팅 + 결과
-export default function ChatTab({ member, trading, onMemberChanged }) {
+export default function ChatTab({ member, learn, onMemberChanged }) {
   const api = useApi();
   const [messages, setMessages] = useState([]);
   const [results, setResults] = useState([]);
-  const [proposals, setProposals] = useState({}); // id → 확인 카드
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const inputRef = useRef(null);
   const chatEndRef = useRef(null);
 
-  const addProposals = (list = []) =>
-    setProposals((prev) => ({ ...prev, ...Object.fromEntries(list.map((p) => [p.id, p])) }));
-
   useEffect(() => {
     api(`/api/members/${member.id}?include=chat`)
       .then((data) => {
         setMessages(data.messages || []);
         setResults(data.results || []);
-        addProposals(data.proposals);
       })
       .catch((err) => setError(err.message));
   }, [member.id, api]);
@@ -49,14 +44,12 @@ export default function ChatTab({ member, trading, onMemberChanged }) {
         method: 'POST',
         body: JSON.stringify({ message: text }),
       });
-      addProposals(data.proposals);
       setMessages((prev) => [
         ...prev,
         {
           id: `local-${now}-a`,
           role: 'assistant',
           content: data.reply,
-          proposalIds: (data.proposals || []).map((p) => p.id),
           at: Date.now(),
         },
       ]);
@@ -95,7 +88,7 @@ export default function ChatTab({ member, trading, onMemberChanged }) {
 
   return (
     <>
-      <MemberSettings member={member} trading={trading} onSaved={onMemberChanged} />
+      <MemberSettings member={member} learn={learn} onSaved={onMemberChanged} />
 
       <section className="panel">
         <h2>업무 채팅</h2>
@@ -105,16 +98,6 @@ export default function ChatTab({ member, trading, onMemberChanged }) {
           {messages.map((m) => (
             <div key={m.id} className="chat-item">
               <div className={m.role === 'user' ? 'bubble me' : 'bubble ai'}>{m.content}</div>
-              {(m.proposalIds || []).map((pid) =>
-                proposals[pid] ? (
-                  <ProposalCard
-                    key={pid}
-                    proposal={proposals[pid]}
-                    memberId={member.id}
-                    onChange={(p) => addProposals([p])}
-                  />
-                ) : null,
-              )}
             </div>
           ))}
           {sending && <div className="bubble ai pending">작업 중…</div>}
@@ -125,7 +108,7 @@ export default function ChatTab({ member, trading, onMemberChanged }) {
           <textarea
             ref={inputRef}
             rows={3}
-            placeholder={trading ? '예: 지금 전략의 약점을 정리해줘' : '예: 오늘 할 일 정리해줘'}
+            placeholder={learn ? '예: 넣어 둔 자료에서 손절 기준만 정리해줘' : '예: 오늘 할 일 정리해줘'}
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
@@ -163,57 +146,7 @@ export default function ChatTab({ member, trading, onMemberChanged }) {
   );
 }
 
-const PROPOSAL_STATUS = { executed: '실행함', cancelled: '취소함', invalid: '만들 수 없음' };
-
-// 채팅 확인 카드. [실행]을 눌러야 명령·설정 변경이 일어난다. 실제 돈은 확인창을 한 번 더 거친다.
-function ProposalCard({ proposal: p, memberId, onChange }) {
-  const api = useApi();
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState('');
-  const live = p.kind === 'order' && p.params?.mode === 'live';
-  const open = p.status === 'proposed' && !p.expired;
-
-  async function act(action) {
-    if (action === 'execute' && live && !window.confirm(`실제 돈으로 주문합니다.\n${p.summary}\n계속할까요?`)) return;
-    setBusy(true);
-    setNote('');
-    try {
-      const r = await api(`/api/members/${memberId}/proposals/${p.id}`, {
-        method: 'POST',
-        body: JSON.stringify({ action, confirmLive: live && action === 'execute' ? true : undefined }),
-      });
-      onChange({ ...p, status: r.status });
-      setNote(r.message || '');
-    } catch (err) {
-      setNote(err.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className={`proposal ${live ? 'live' : ''} ${p.status}`}>
-      <div className="proposal-head">
-        <strong>{p.summary}</strong>
-        {!open && <span className="chip">{p.expired ? '만료' : PROPOSAL_STATUS[p.status] || p.status}</span>}
-      </div>
-      {p.error && <p className="hint">{p.error}</p>}
-      {open && (
-        <div className="result-actions">
-          <button type="button" className={live ? 'live' : ''} disabled={busy} onClick={() => act('execute')}>
-            {live ? '실제로 실행' : '실행'}
-          </button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => act('cancel')}>
-            취소
-          </button>
-        </div>
-      )}
-      {note && <p className="hint">{note}</p>}
-    </div>
-  );
-}
-
-function MemberSettings({ member, trading, onSaved }) {
+function MemberSettings({ member, learn, onSaved }) {
   const api = useApi();
   const pick = (m) => ({ name: m.name, role: m.role, method: m.method, model: m.model, systemPrompt: m.systemPrompt });
   const [form, setForm] = useState(pick(member));
@@ -258,14 +191,14 @@ function MemberSettings({ member, trading, onSaved }) {
             역할
             <input value={form.role} onChange={set('role')} />
           </label>
-          {trading && (
+          {learn && (
             <label>
-              매매 방법
+              맡은 일
               <input value={form.method} onChange={set('method')} />
             </label>
           )}
           <label>
-            모델 등급 (대화에 사용. 전략 만들기는 항상 고성능)
+            모델 등급
             <select value={form.model} onChange={set('model')}>
               <option value="cheap">{MODEL_LABELS.cheap}</option>
               <option value="smart">{MODEL_LABELS.smart}</option>

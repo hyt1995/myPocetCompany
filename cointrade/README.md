@@ -32,6 +32,7 @@
 4. 실제 주문을 켜려면 노트북 `cointrade/worker/.env` 의 `UPBIT_LIVE_ENABLED=true` → [재시작] → 소액으로 확인.
    업비트 키 권한은 자산조회·주문조회·주문하기만 (출금 끔), 허용 IP = 노트북 공인 IP. 매수 한도 `UPBIT_LIVE_MAX_ORDER_KRW`(5만)·`UPBIT_LIVE_MAX_DAILY_KRW`(20만).
 
+- 예전 바이낸스 프로그램 `mpc-worker` 는 없앴다. [업데이트] 뒤 pm2 등록이 자동으로 지워진다. **노트북의 `worker/` 폴더(`.env`·`data`)는 `mpc-coin` 을 켜고 `/coins` 를 확인할 때까지 지우지 않는다** (키와 주문 장부를 거기서 옮긴다).
 - 처음 켤 때 예전 자료(`worker/data`)를 복사해 온다. 실제 주문 장부를 못 옮기면 주문을 막는다.
 - 장부 `worker/data/upbit/journal.json` 을 지우지 않는다 (중복 주문 방지·하루 한도의 기준).
 - `rules.mjs`·`protocol.mjs` 를 바꾸면 머지 뒤 바로 [업데이트].

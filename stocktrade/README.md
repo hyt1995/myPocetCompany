@@ -92,7 +92,7 @@ npm run check                             # 토스 연결·현재가·장 운영
 pm2 start npm --name mpc-stock -- start
 pm2 save
 ```
-실제 주문은 `.env` 에서 `COMMAND_SIGNING_SECRET`(worker/.env 와 같은 값)을 넣고 `TOSS_LIVE_ENABLED=true`, 한도 `TOSS_LIVE_MAX_ORDER_KRW` 를 정한 뒤 `pm2 restart mpc-stock`.
+실제 주문은 `.env` 에서 `COMMAND_SIGNING_SECRET`(Vercel 과 같은 값)을 넣고 `TOSS_LIVE_ENABLED=true`, 한도 `TOSS_LIVE_MAX_ORDER_KRW` 를 정한 뒤 `pm2 restart mpc-stock`.
 토스증권 Open API 키에 **주문 권한**이 있어야 한다 (토스증권 설정 > Open API).
 
 ## 뉴스 속보 직원 (2026-12-23, universe.source `news_flash`)
