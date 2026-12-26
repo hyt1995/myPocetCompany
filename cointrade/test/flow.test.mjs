@@ -30,13 +30,14 @@ function market(n, tf = H, t0 = T0) {
   }
   return { c, data: { flow, derivs, funding, usdt } };
 }
-const cut = (d, end) => ({ ...d, ...(d.etf ? { etf: d.etf.filter((r) => r.at <= end), stable: d.stable.filter((r) => r.at <= end) } : {}), flow: new Map([...d.flow].filter(([t]) => t < end)), usdt: new Map([...d.usdt].filter(([t]) => t < end)), derivs: d.derivs.filter((r) => r.at <= end), funding: d.funding.filter((r) => r.at <= end), news: d.news?.filter((r) => r.at <= end), btc: d.btc?.filter((r) => r.time + D <= end) });
+const cut = (d, end) => ({ ...d, ...(d.etf ? { etf: d.etf.filter((r) => r.at <= end), stable: d.stable.filter((r) => r.at <= end) } : {}), flow: new Map([...d.flow].filter(([t]) => t < end)), usdt: new Map([...d.usdt].filter(([t]) => t < end)), derivs: d.derivs.filter((r) => r.at <= end), funding: d.funding.filter((r) => r.at <= end), news: d.news?.filter((r) => r.at <= end), surge: d.surge?.filter((r) => r.at <= end), btc: d.btc?.filter((r) => r.time + D <= end) });
 
 test('자료는 미래를 안 본다: 그 봉까지만 주고 계산해도 같은 값', () => {
   const { c, data } = market(900);
   data.etf = Array.from({ length: 300 }, (_, i) => ({ at: T0 + i * 24 * H + 5 * 60e3, v: i % 7 - 3 }));
   data.stable = Array.from({ length: 300 }, (_, i) => ({ at: T0 + i * 24 * H + 9 * H, v: i % 5 - 2 }));
   data.news = [{ at: T0 + 400 * H + 60e3, good: true }, { at: T0 + 410 * H, good: false }];
+  data.surge = [{ at: T0 + 404 * H, coin: 'A' }];
   data.btc = Array.from({ length: 260 }, (_, i) => ({ time: T0 - 230 * D + i * D, close: 100 + i }));
   const full = addFeatures(c, '1h', data);
   const seen = new Set();

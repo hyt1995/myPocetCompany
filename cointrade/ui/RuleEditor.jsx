@@ -3,7 +3,7 @@
 // 전략 고치기. 고를 수 있는 것·범위·설명은 전부 rules.mjs 표에서 나온다.
 
 import { useState } from 'react';
-import { INDICATORS, LIMITS, OPERATORS, TIMEFRAMES, describeRules, paramsOf, validateRules } from '../rules.mjs';
+import { INDICATORS, LIMITS, OPERATORS, SURGE, TIMEFRAMES, describeRules, paramsOf, validateRules } from '../rules.mjs';
 
 const EXITS = [['stopLossPct', '손절 (%)', '꼭 필요'], ['takeProfitPct', '익절 (%)', '비우면 없음'], ['trailingStopPct', '따라가는 손절 (%)', '비우면 없음'], ['maxHoldHours', '최대 보유 (시간)', '비우면 없음']];
 const str = (x) => (x == null ? '' : String(x));
@@ -25,6 +25,12 @@ export function rulesOf(f) {
   if (f.exit.conditions.length) Object.assign(exit, { logic: f.exit.logic, conditions: f.exit.conditions.map(condOut) });
   return { coins: f.coins.toUpperCase().split(/[\s,]+/).filter(Boolean), timeframe: f.timeframe, entry: { logic: f.entry.logic, conditions: f.entry.conditions.map(condOut) }, exit };
 }
+
+// 자동 선택에는 '급증 발견 뒤' 조건이 꼭 있어야 한다 → 없으면 넣어 준다
+const withSurge = (f) => ({
+  ...f, coins: SURGE,
+  entry: f.entry.conditions.some((c) => c.indicator === 'surge_min') ? f.entry : { logic: 'all', conditions: [condIn({ indicator: 'surge_min', op: '<=', value: 30 }), ...f.entry.conditions] },
+});
 
 const label = { display: 'block', fontSize: 13, margin: '10px 0 4px' };
 
@@ -101,8 +107,12 @@ export default function RuleEditor({ member, busy, onSave, onCancel }) {
   const same = v.ok && JSON.stringify(v.rules) === JSON.stringify(start.rules);
   return (
     <div>
-      <label style={label}>코인 (쉼표로 나눠 적기)</label>
-      <textarea rows={2} aria-label="코인" value={f.coins} onChange={(e) => setF({ ...f, coins: e.target.value })} />
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, margin: '10px 0 4px' }}>
+        <input type="checkbox" style={{ width: 'auto' }} checked={f.coins === SURGE} onChange={(e) => setF(e.target.checked ? withSurge(f) : { ...f, coins: '' })} />
+        거래대금이 갑자기 늘어난 코인 자동 선택 (업비트 전체)
+      </label>
+      {f.coins !== SURGE && <label style={label}>코인 (쉼표로 나눠 적기)</label>}
+      {f.coins !== SURGE && <textarea rows={2} aria-label="코인" value={f.coins} onChange={(e) => setF({ ...f, coins: e.target.value })} />}
       <label style={label}>봉 (얼마마다 볼지)</label>
       <select aria-label="봉" value={f.timeframe} onChange={(e) => setF({ ...f, timeframe: e.target.value })}>
         {Object.entries(TIMEFRAMES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}

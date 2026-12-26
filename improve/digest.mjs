@@ -142,6 +142,7 @@ export function coinPaperMarkdown(L, cp, run) {
     const open = m.open.length ? m.open.map((o) => `${o.coin.replace('KRW-', '')} ${p(o.net)}`).join(', ') : '-';
     L.push(`| ${m.endedAt ? '(꺼짐) ' : ''}${m.name}${m.version > 1 ? ` v${m.version}` : ''} | ${m.timeframe || '-'} | ${kstTime(m.startAt)} | ${m.n} | ${m.win == null ? '-' : `${Math.round(m.win)}%`} | ${p(m.net)} | ${p(m.withOpen)} | ${p(m.base)} | ${p(m.first)} | ${p(m.second)} | ${won(m.wonSum)} | ${open} | ${m.btVerdict || '-'} | **${m.verdict || '-'}** |`);
   }
+  if (cp.note) L.push(`- ${cp.note}`);
   for (const x of cp.problems) L.push(`- 자료 문제: ${x}`);
   const miss = cp.members.filter((m) => m.missing.length && !m.endedAt);
   for (const m of miss) L.push(`- ${m.name}: 이번 계산에서 빠진 코인 ${m.missing.join(', ')} (캔들 받기 실패)`);

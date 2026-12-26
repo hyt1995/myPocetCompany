@@ -18,6 +18,8 @@ import { blockedAt } from './notices.mjs';
 import { TIMEFRAME_MS } from './rules.mjs';
 
 export const DEFAULT_COST = { feePct: 0.05, slipPct: 0.05 };
+// 급증 코인: 작은 코인은 호가 한 칸·살 때 밀리는 폭이 커서 체결 손해를 한쪽 0.15% 로 본다 (왕복 약 0.4%)
+export const SURGE_COST = { feePct: 0.05, slipPct: 0.15 };
 export const MIN_TRADES = 100;
 
 // 살 때·팔 때 비용을 넣은 거래 1번 순수익(%)

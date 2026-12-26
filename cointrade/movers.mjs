@@ -1,6 +1,8 @@
 // 오늘 많이 오른 코인과 이유 (숫자로 가른 것). 순수 로직. 실행은 worker/src/movers-cli.js (1시간마다).
 // '오늘' = 업비트 일봉과 같은 한국 시간 09:00 부터. 여기서는 확인된 숫자만 말하고, 원인 추측은 하지 않는다 (웹에서 찾는 것은 server/why.js).
 
+import { usesSurge } from './rules.mjs';
+
 const H = 3600e3; const DAY = 24 * H; const Q = 15 * 60e3;
 export const TICKER_URL = 'https://api.upbit.com/v1/ticker/all?quote_currencies=KRW';
 export const MIN_RISE_PCT = 5;
@@ -82,9 +84,10 @@ export function explain(m, { candles, world, market, articles = [], now, since }
 }
 
 // 우리 모의 전략이 이 코인을 오늘 잡았나
-export function caughtBy(coin, members, paper, now) {
+export function caughtBy(coin, members, paper, now, surges = []) {
   const day0 = Math.floor(now / DAY) * DAY;
-  const watching = (members || []).some((m) => m.active && (m.rules?.coins || []).includes(coin));
+  const surged = surges.some((s) => s.coin === coin && s.at >= day0);
+  const watching = (members || []).some((m) => m.active && ((m.rules?.coins || []).includes(coin) || (surged && usesSurge(m.rules))));
   const names = (paper?.members || []).filter((m) => (m.open || []).some((o) => o.coin === `KRW-${coin}`) || (m.recent || []).some((t) => t.coin === `KRW-${coin}` && t.exitAt >= day0)).map((m) => m.name);
   return { watching, names };
 }

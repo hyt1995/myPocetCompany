@@ -30,7 +30,7 @@ export async function fetchUpbitCandles(market, timeframe, { since, until = Date
   else {
     const first = have[0].time; const last = have.at(-1).time;
     if (last + TIMEFRAME_MS[timeframe] < until) ranges.push([last, until]);
-    if (first > since) ranges.push([since, first]);
+    if (first > since + 12 * TIMEFRAME_MS[timeframe]) ranges.push([since, first]);
   }
   for (const [from, to] of ranges) {
     let cursor = to;
@@ -67,19 +67,19 @@ export async function getJson(url) {
 // 업비트 봉 (저장 파일 + 모자란 것만). 끝난 봉만 돌려준다. 같은 실행 안에서는 한 번만 받는다. 저장 파일은 줄이지 않는다.
 export function upbitSource({ now, dataDir, getJsonFn = getJson, sleepMs = 120 }) {
   const memo = new Map();
-  return async (symbol, timeframe, since) => {
+  return async (symbol, timeframe, since, until = Infinity) => { // until: 이 뒤의 시세는 필요 없음 (지난 급증 코인)
     const key = `${symbol}|${timeframe}`;
     const old = memo.get(key);
-    if (old && old.since <= since) return old.all.filter((c) => c.time >= since);
+    if (old && old.since <= since && old.until >= until) return old.all.filter((c) => c.time >= since);
     const file = resolve(dataDir, 'candles', `KRW-${symbol}_${timeframe}.json`);
     const cached = loadCache(file);
     const have = cached.filter((c) => c.time >= since);
-    const fresh = await fetchUpbitCandles(`KRW-${symbol}`, timeframe, { since, until: now, getJson: getJsonFn, have, sleepMs });
+    const fresh = await fetchUpbitCandles(`KRW-${symbol}`, timeframe, { since, until: Math.min(now, until), getJson: getJsonFn, have, sleepMs });
     const m = new Map([...cached, ...fresh].map((c) => [c.time, c]));
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify([...m.values()].sort((x, y) => x.time - y.time)));
     const all = dropOpenCandle(fresh, timeframe, now);
-    memo.set(key, { since, all });
+    memo.set(key, { since, until, all });
     return all;
   };
 }
