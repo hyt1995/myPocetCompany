@@ -3,7 +3,7 @@
 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NEWS_FEEDS, addNews, parseFeed } from '../../news.mjs';
+import { NEWS_FEEDS, addNews, feedDue, parseFeed } from '../../news.mjs';
 import { BINANCE_URL, UPBIT_URL, addNotices, parseBinance, parseUpbit } from '../../notices.mjs';
 import { readJson, writeJson } from './data.js';
 import { DATA_DIR } from './paths.js';
@@ -20,14 +20,16 @@ export async function runNews({ now = Date.now(), dataDir = DATA_DIR, getTextFn 
   const path = newsPath(dataDir);
   const log = readJson(path, {});
   const feeds = { ...(log.feeds || {}) };
-  const got = await Promise.all(NEWS_FEEDS.map(async (f) => {
+  for (const k of Object.keys(feeds)) if (![...NEWS_FEEDS.map((f) => f.source), '업비트 유의종목', '바이낸스 공지'].includes(k)) delete feeds[k];
+  const due = NEWS_FEEDS.filter((f) => feedDue(f, feeds[f.source], now));
+  const got = await Promise.all(due.map(async (f) => {
     try {
       const items = parseFeed(await getTextFn(f.url));
       if (!items.length) throw new Error('기사 0개');
-      feeds[f.source] = { ok: true, at: now, items: items.length };
+      feeds[f.source] = { ok: true, at: now, tried: now, items: items.length };
       return items.map((x) => ({ ...x, source: f.source }));
     } catch (e) {
-      feeds[f.source] = { ...(feeds[f.source] || {}), ok: false, error: String(e.message).slice(0, 120), failedAt: now };
+      feeds[f.source] = { ...(feeds[f.source] || {}), ok: false, error: String(e.message).slice(0, 120), failedAt: now, tried: now };
       return [];
     }
   }));
@@ -42,7 +44,7 @@ export async function runNews({ now = Date.now(), dataDir = DATA_DIR, getTextFn 
   r.fresh.push(...n.fresh);
   writeJson(path, { ...r.log, feeds, at: now });
   const bad = Object.keys(feeds).filter((k) => !feeds[k].ok);
-  if (NEWS_FEEDS.every((f) => !feeds[f.source].ok)) throw new Error('외국 뉴스를 한 곳도 못 읽었어요');
+  if (NEWS_FEEDS.every((f) => !feeds[f.source]?.ok)) throw new Error('외국 뉴스를 한 곳도 못 읽었어요');
   return { fresh: r.fresh, message: `새 신호 ${r.fresh.length}개${bad.length ? ` · 못 읽음 ${bad.join(', ')}` : ''}` };
 }
 

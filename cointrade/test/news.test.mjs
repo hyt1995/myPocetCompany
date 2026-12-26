@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { simulate } from '../backtest.mjs';
 import { addFeatures } from '../features.mjs';
-import { addNews, classifyTitle } from '../news.mjs';
+import { addNews, classifyTitle, feedDue, ignoredWhy } from '../news.mjs';
 import { PRESETS, missingMembers, presetUpgrades } from '../presets.mjs';
 import { strategyView } from '../protocol.mjs';
 import { hasBacktest, validateRules } from '../rules.mjs';
@@ -43,6 +43,9 @@ test('제목 분류', () => {
     ['Crypto.com will delist Wrapped Bitcoin (WBTC) at 10 p.m. ET on December 17', '무시'],
     ['Whitehats move 52 bitcoin from the Coldcard hack to a recovery trust', 'BTC:약한악재'],
     ['European central banks push to expand stablecoin yield ban to crypto lending and staking', '무시'],
+    ['Bitcoin ETFs draw $282M on Christmas Eve, reversing weekly outflows', 'BTC:호재'],
+    ["Tom Lee's Bitmine Hits 5% of Ethereum Supply With Latest ETH Purchase", 'ETH:호재'],
+    ['The Year in Bitcoin 2026: War and Cryptography Threats Scare Investors', '무시'],
     ['Binance hack accounted for 65% of crypto theft losses this year', '무시'],
   ]) assert.equal(kind(title), want, title);
 });
@@ -99,4 +102,21 @@ test('화면용 기사 목록: 기사 1개로 묶고, 이상한 주소는 뺀다
     { at: 1, coin: 'BTC', good: true, title: 'a', source: 's', url: 'https://x/1' }, { at: 1, coin: 'ETH', good: true, title: 'a', source: 's', url: 'https://x/1' },
     { at: 2, coin: 'ALL', good: false, title: 'b', source: 's', url: 'javascript:alert(1)' }] });
   assert.deepEqual(v.news.map((a) => [a.coins.join(), a.url]), [['ALL', ''], ['BTC,ETH', 'https://x/1']]);
+});
+
+test('읽는 간격: 곳마다 다르게, 거절당하면 30분 쉰다', () => {
+  const f = { everyMin: 3 };
+  assert.equal(feedDue(f, undefined, T0), true);
+  assert.equal(feedDue(f, { ok: true, tried: T0 }, T0 + 3 * M), true);
+  assert.equal(feedDue({ everyMin: 10 }, { ok: true, tried: T0 }, T0 + 3 * M), false);
+  assert.equal(feedDue(f, { ok: false, error: 'HTTP 429', tried: T0 }, T0 + 15 * M), false);
+  assert.equal(feedDue(f, { ok: false, error: 'HTTP 429', tried: T0 }, T0 + 30 * M), true);
+  assert.equal(feedDue(f, { ok: false, error: 'HTTP 502', tried: T0 }, T0 + 3 * M), true);
+});
+
+test('안 쓴 기사도 이유와 함께 남긴다', () => {
+  const it = (title, i, min) => ({ title, url: `https://x/${i}`, published: T0 - min * M, source: 's' });
+  const { log } = addNews({}, [it('SEC approves XRP ETF', 1, 1), it('SEC approves XRP fund', 2, 90), it('Bitcoin holds steady', 3, 2), it('Bank adds crypto desk', 4, 3)], T0);
+  assert.deepEqual(log.read.map((r) => r.why), ['나온 지 30분 넘음', '우리가 보는 코인 이름이 없음', '호재·악재 말이 없음', '']);
+  assert.equal(ignoredWhy('Could Bitcoin fall?'), '예상·의견·정리 글');
 });

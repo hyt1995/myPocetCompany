@@ -57,7 +57,7 @@ function run(kind, cli, args, timeoutMin, why) {
 async function publish() {
   const news = readJson(newsPath(DATA_DIR), {});
   const m = readJson(moneyPath(DATA_DIR), null);
-  const view = strategyView({ backtest: readJson(F.backtest, null), paper: readJson(F.paper, null), bad: badMembers, runs, feeds: news.feeds, news: news.signals, blocks: activeBlocks(news.blocks, Date.now()), money: m && { etf: m.etf?.rows?.at(-1), stable: m.stable?.rows?.at(-1) } });
+  const view = strategyView({ backtest: readJson(F.backtest, null), paper: readJson(F.paper, null), bad: badMembers, runs, feeds: news.feeds, news: news.signals, read: news.read, blocks: activeBlocks(news.blocks, Date.now()), money: m && { etf: m.etf?.rows?.at(-1), stable: m.stable?.rows?.at(-1) } });
   const key = JSON.stringify(view);
   if (key === lastPublished) return;
   await putDoc(COLLECTIONS.status, 'strategies', view);

@@ -43,10 +43,10 @@ function Member({ m, view, busy, act, api }) {
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ all: 'unset', cursor: 'pointer', display: 'block', width: '100%' }}>
         <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 15 }}>
           <b>{open ? '▾' : '▸'} {m.name}</b>
-          <b className={cls(paper?.won)} style={{ whiteSpace: 'nowrap' }}>{paper?.n ? won(paper.won) : '거래 0'}</b>
+          <b className={cls(paper?.won)} style={{ whiteSpace: 'nowrap' }}>{paper?.n ? won(paper.won) : paper?.open?.length ? `보유 ${paper.open.length}개` : '아직 안 삼'}</b>
         </span>
         <span className="hint" style={{ display: 'block', fontSize: 13, margin: '2px 0 0' }}>
-          {STATUS[status]} · 모의 {paper?.n || 0}번 평균 {pct(paper?.avg)} · 과거 시험 {bt ? `${bt.verdict} ${pct(bt.avg)}` : '없음'}
+          {STATUS[status]} · {paper?.open?.length ? `보유 ${paper.open.map((o) => `${o.coin} ${pct(o.net)}`).slice(0, 3).join(', ')} · ` : ''}판 거래 {paper?.n || 0}번 평균 {pct(paper?.avg)} · 과거 시험 {bt ? `${bt.verdict} ${pct(bt.avg)}` : '없음'}
         </span>
       </button>
       {open && (
@@ -127,7 +127,7 @@ export default function Strategies({ members, results, online, api, reload }) {
   const warns = [
     ...Object.values(results?.jobs || {}).filter((j) => j && !j.ok).map((j) => j.message),
     ...(results?.problems || []),
-    ...(badFeeds.length ? [`못 읽는 뉴스·공지: ${badFeeds.join(', ')}`] : []),
+    ...(badFeeds.length ? [`못 읽는 뉴스·공지: ${badFeeds.map((k) => `${k}${results.feedErrors?.[k] ? ` (${results.feedErrors[k]})` : ''}`).join(', ')}`] : []),
   ];
   const row = ({ m, view }) => <Member key={`${m.id}-${m.rulesVersion}`} m={m} view={view} busy={busy} act={act} api={api} />;
   return (
@@ -135,6 +135,7 @@ export default function Strategies({ members, results, online, api, reload }) {
       <h2>전략 {members.length}개 (모의 {list.filter((x) => x.view.status === 'running').length}개 도는 중)</h2>
       <p className="hint">
         지금 시세를 15분마다 받아 가짜 돈으로 한 번에 {won(results?.krwPerTrade || 1000000)}씩 사는 시험이에요. 비용을 뺀 값이고, 거래 20번이나 2주 뒤 진 전략은 자동으로 꺼져요. 과거 시험은 참고용이에요.
+        {` 지금 보유 ${list.reduce((n, x) => n + (x.view.paper?.open?.length || 0), 0)}개, 판 거래 ${list.reduce((n, x) => n + (x.view.paper?.n || 0), 0)}번.`}
         {results?.paperAt ? ` 마지막 계산 ${results.paperAt}` : ''}
       </p>
       {!online && <p className="msg error">노트북 프로그램(mpc-coin)이 연결 안 됨. 전략은 저장되지만 계산은 켜진 뒤에 해요.</p>}
@@ -161,11 +162,23 @@ export default function Strategies({ members, results, online, api, reload }) {
       )}
       {results?.news && (
         <details>
-          <summary>외국 기사 {results.news.length}개 (읽고 판단한 것)</summary>
-          {!results.news.length && <p className="hint">아직 호재·악재로 본 새 기사가 없어요. 3분마다 읽어요.</p>}
+          <summary>외국 기사: 호재·악재 {results.news.length}개</summary>
+          {!results.news.length && <p className="hint">아직 호재·악재로 본 새 기사가 없어요. 아래에서 읽고 넘긴 기사를 볼 수 있어요.</p>}
           {results.news.map((a) => (
             <div key={`${a.at}${a.title}`} style={{ borderTop: '1px solid rgba(128,128,128,.25)', padding: '8px 0', fontSize: 13 }}>
               <b className={a.good ? 'up' : 'down'}>{a.good ? '호재' : a.weak ? '약한 악재 (안 사기만)' : '악재 (팔기)'}</b> · {a.coins.includes('ALL') ? '시장 전체' : a.coins.join(', ')} · {a.source} · {formatTime(a.at)}
+              <br />
+              {/^https?:\/\//.test(a.url) ? <a href={a.url} target="_blank" rel="noreferrer">{a.title}</a> : a.title}
+            </div>
+          ))}
+        </details>
+      )}
+      {results?.read?.length > 0 && (
+        <details>
+          <summary>읽었지만 안 쓴 기사 (최근 {results.read.length}개)</summary>
+          {results.read.map((a) => (
+            <div key={`${a.published}${a.title}`} className="hint" style={{ borderTop: '1px solid rgba(128,128,128,.25)', padding: '6px 0', margin: 0, fontSize: 13 }}>
+              {formatTime(a.published)} · {a.source} · <b>{a.why}</b>
               <br />
               {/^https?:\/\//.test(a.url) ? <a href={a.url} target="_blank" rel="noreferrer">{a.title}</a> : a.title}
             </div>

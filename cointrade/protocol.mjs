@@ -43,7 +43,7 @@ export function checkOrder(o) {
 
 // 노트북 결과 파일들 → 사이트 화면용 문서 1개 (mpc_coin_status/strategies). 필요한 칸만.
 //   members[id] = { status, why, bt: 과거 시험, paper: 모의 성적 }
-export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {}, news = [], blocks = [], money = null }) {
+export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {}, news = [], blocks = [], money = null, read = [] }) {
   const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
   const members = {};
   for (const [id, status] of Object.entries(paper?.status || {})) members[id] = { status };
@@ -76,6 +76,8 @@ export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {},
     feeds: Object.fromEntries(Object.entries(feeds || {}).map(([k, f]) => [k, Boolean(f?.ok)])),
     blocked: blocks.slice(0, 100).map((b) => ({ coin: String(b.coin), why: b.why === 'binance' ? '바이낸스 상장폐지' : '업비트 유의종목' })),
     money: money ? { etf: num(money.etf?.v), etfDate: String(money.etf?.date || ''), stable: num(money.stable?.v), stableDate: String(money.stable?.date || '') } : null,
+    read: [...read].reverse().filter((r) => r.why).slice(0, 20).map((r) => ({ published: num(r.published), title: String(r.title).slice(0, 200), source: String(r.source || ''), url: /^https?:\/\//.test(r.url) ? r.url : '', why: String(r.why) })),
+    feedErrors: Object.fromEntries(Object.entries(feeds || {}).filter(([, f]) => f?.ok === false).map(([k, f]) => [k, String(f.error || '').slice(0, 120)])),
     news: [...articles.values()].slice(0, 15),
     members,
   };
