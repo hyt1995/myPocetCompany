@@ -69,7 +69,7 @@ Vercel 에는 이미 실제 주문용 `COMMAND_SIGNING_SECRET` 이 있으니 같
 버튼이 안 되면 노트북에서 직접: `pm2 logs mpc-ops` 로 오류 확인 → `cd ~/myPocetCompany && git pull && pm2 restart mpc-ops`.
 
 ## 관리하는 프로그램 (2026-12-13~, mpc-improve 는 12-18~)
-코인 매매 `mpc-worker`(worker/), 시장 현황판 수집 `mpc-market`(marketwatch/collector/), 주식 매매 `mpc-stock`(stocktrade/worker/),
+코인 매매 `mpc-coin`(cointrade/worker/), 예전 바이낸스 `mpc-worker`(worker/), 시장 현황판 수집 `mpc-market`(marketwatch/collector/), 주식 매매 `mpc-stock`(stocktrade/worker/),
 매일 개선 루프 `mpc-improve`(improve/agent/) 는 `.env` 에 안 적어도 항상 관리한다 (`plan.js` 의 `KNOWN_APPS`, `.env` `MANAGED_APPS` 는 더하기만).
 - [업데이트]: 바뀐 프로그램만 재시작. 모듈 맨 위 공용 파일(예: `marketwatch/compute.mjs`, `stocktrade/engine.mjs`)이 바뀌어도 그 모듈 프로그램을 재시작한다.
   다른 모듈의 노트북 공개 입구를 쓰는 프로그램은 `APP_DEPS` 에 적은 파일이 바뀌어도 재시작한다 (mpc-improve: `improve/core/laptop.mjs`, `stocktrade/laptop.mjs`·그 안 파일, `marketwatch/laptop.mjs`·`protocol.mjs`).

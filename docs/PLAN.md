@@ -26,7 +26,7 @@
              + 뉴스 속보 3분마다 (newsflash)                                     mpc_mw_latest/news
  mpc-stock   주식 모의매매 직원 22명 (5분 + 뉴스 즉시)  ──►  /stocks 화면·실제 주문 버튼     ◄─► mpc_stk_*
  mpc-improve 15:40 손실 분석·제안 카드·디지스트        ──►  /improve, /api/improve/digest   ◄─► mpc_imp_*
-             + 코인 과거 시험 매일 05:20 + 코인 모의 직원 매시간 :03 (통과 규칙표만, 머지 대기)
+ mpc-coin    업비트 코인: 과거 시험·모의·뉴스·실제 주문(기본 꺼짐)  ◄─► /coins (전략만 고침) mpc_coin_*
  mpc-worker  바이낸스 코인 (예전, 상태 점검 필요)
  mpc-ops     [업데이트]·켜기·끄기·에러 보기 버튼 받기    ◄──  첫 화면 노트북 관리
  stocklab    (pm2 아님) 과거 데이터 연구·과거 시험 python3 -m stocklab …

@@ -12,7 +12,7 @@ export default function CoinsPage() {
       </Link>
       <header className="top">
         <h1>코인 매매 (업비트)</h1>
-        <p>실제 돈은 사장님이 누를 때만 움직여요. 모의 직원은 가짜 돈으로 전략을 시험해요.</p>
+        <p>실제 돈은 사장님이 누를 때만 움직여요. 전략은 여기서 고치고, 계산과 매매는 노트북이 해요.</p>
       </header>
       <PasscodeGate>
         <CoinsConsole />

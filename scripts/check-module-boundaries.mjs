@@ -75,7 +75,7 @@ const MODULES = [
     dir: 'cointrade',
     label: '업비트 코인 매매',
     wires: ['app/coins', 'app/api/coins'],
-    entries: ['cointrade/client.js'], // 노트북 worker/src/upbit 은 protocol.mjs·signing.mjs 를 직접 가져온다 (worker 는 검사 밖)
+    entries: ['cointrade/client.js'], // 노트북 프로그램은 cointrade/worker/
   },
 ];
 const ALLOWED_SHARED_IMPORTS = [

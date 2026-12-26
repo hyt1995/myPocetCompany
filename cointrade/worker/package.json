@@ -1,0 +1,19 @@
+{
+  "name": "mpc-coin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "내 손안의 회사 - 코인 매매 프로그램 (업비트: 시세·과거 시험·모의매매, 사장님 버튼으로만 실제 주문)",
+  "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "start": "node --env-file=.env src/index.js",
+    "backtest": "node src/backtest-cli.js",
+    "paper": "node src/paper-cli.js",
+    "news": "node src/news-cli.js"
+  },
+  "dependencies": {
+    "firebase": "^11.0.0"
+  }
+}

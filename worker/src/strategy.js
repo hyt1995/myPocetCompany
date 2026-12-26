@@ -23,17 +23,14 @@ export const TIMEFRAME_MS = {
 };
 
 function valueAt(candles, spec, cache) {
-  // 'x:이름' = coinFeatures.js 가 봉에 붙여 둔 자료 (업비트 코인 모의·과거 시험만. 다른 규칙표는 검사에서 막힌다)
-  const isX = spec.indicator.startsWith('x:');
   const key = JSON.stringify([spec.indicator, spec.params || {}]);
-  if (!cache.has(key)) cache.set(key, isX ? candles.map((c) => c.x?.[spec.indicator.slice(2)] ?? null) : series(candles, spec));
+  if (!cache.has(key)) cache.set(key, series(candles, spec));
   return cache.get(key);
 }
 
 // 조건 하나 확인. 결과와 함께 화면에 보여줄 설명을 돌려준다.
-// t: 판단할 봉 번호 (기본 = 마지막 봉). 과거 시험(backtest.js)이 지표를 한 번만 계산하고 봉마다 다시 쓰려고 넘긴다.
-//    지표는 앞쪽 봉만 써서 계산되므로 candles.slice(0, t + 1) 로 확인한 것과 같은 결과 (테스트로 확인).
-export function checkCondition(candles, cond, cache = new Map(), t = candles.length - 1) {
+export function checkCondition(candles, cond, cache = new Map()) {
+  const t = candles.length - 1;
   const left = valueAt(candles, cond, cache);
   const right =
     typeof cond.value === 'number' ? null : valueAt(candles, cond.value, cache);
@@ -41,7 +38,7 @@ export function checkCondition(candles, cond, cache = new Map(), t = candles.len
 
   const l0 = left[t];
   const r0 = r(t);
-  const label = cond.indicator.startsWith('x:') ? `${cond.indicator} ${cond.op} ${cond.value}` : conditionText(cond); // AI가 쓴 description 이 아니라 규칙 그대로
+  const label = conditionText(cond); // AI가 쓴 description 이 아니라 규칙 그대로
   if (l0 == null || r0 == null) {
     return { ok: false, label, detail: '데이터 부족' };
   }
@@ -66,9 +63,10 @@ export function checkCondition(candles, cond, cache = new Map(), t = candles.len
   return { ok, label, detail: `${fmt(l0)} ${cond.op} ${fmt(r0)}` };
 }
 
-export function checkConditions(candles, conditions = [], logic = 'all', cache = new Map(), t = candles.length - 1) {
+export function checkConditions(candles, conditions = [], logic = 'all') {
   if (conditions.length === 0) return { ok: false, results: [] };
-  const results = conditions.map((c) => checkCondition(candles, c, cache, t));
+  const cache = new Map();
+  const results = conditions.map((c) => checkCondition(candles, c, cache));
   const ok = logic === 'any' ? results.some((r) => r.ok) : results.every((r) => r.ok);
   return { ok, results };
 }

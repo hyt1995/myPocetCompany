@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { analysisDue, coinBacktestDue, freshRequest, lastLine, msUntilKst, msUntilMinuteOfHour, runAtMs } from '../agent/src/plan.js';
+import { analysisDue, freshRequest, msUntilKst, msUntilMinuteOfHour, runAtMs } from '../agent/src/plan.js';
 import { MIN_REPLAY_DAYS, describeRules, missedReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
 import { planDaily } from '../daily.mjs';
 import { btData, coinBtData, coinBtRunData, coinPaperData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
@@ -119,8 +119,8 @@ test('과거 시험 요약(strategies_summary.json)을 디지스트에 (없으�
 
 test('코인 규칙표 과거 시험(worker coin_summary.json)을 디지스트 0-3 에 (없으면 돌리는 방법 안내)', () => {
   const none = digestMarkdown(digestData({ now: at('2026-12-24', '05:50') }));
-  assert.match(none, /## 0-3\. 코인 규칙표 과거 시험/);
-  assert.match(none, /cd worker && npm run backtest/);
+  assert.match(none, /## 0-3\. 코인 전략 과거 시험/);
+  assert.match(none, /cd cointrade\/worker && npm run backtest/);
   const doc = { kind: 'coin', made_at: '2026-12-24 07:10', source: '업비트 원화 마켓 공개 캔들', period_days: 365, coins: ['KRW-BTC', 'KRW-ETH'], fee_pct: 0.05, slip_pct: 0.05, cost: 0.2, strategies: {
     coin_rsi_rebound: { name: 'RSI 과매도 반등 (1시간봉)', timeframe: '1h', days: 364, n: 310, win_pct: 52.3, net_mean: 0.12, first_half: 0.05, second_half: 0.2, base_mean: 0.03, recent_mean: 0.1, max_dd: -14.2, verdict: { verdict: '통과', why: '평균 +0.12%, 앞 +0.05% · 뒤 +0.2%' } },
     coin_macd_trend_4h: { name: 'MACD 추세 (4시간봉, EMA200 위)', timeframe: '4h', days: 364, n: 41, win_pct: 30, net_mean: -0.4, first_half: -0.2, second_half: -0.6, max_dd: -20, verdict: { verdict: '보류', why: '거래 41번 (100번 필요)' } },
@@ -132,26 +132,14 @@ test('코인 규칙표 과거 시험(worker coin_summary.json)을 디지스트 0
   assert.match(md, /\| RSI 과매도 반등 \(1시간봉\) \| 1h \| 364 \| 310 \| 52% \| \+0.12% \| \+0.03% \| \+0.1% \| \+0.05% \| \+0.2% \| -14.2%p \| \*\*통과\*\* 평균 \+0.12%, 앞 \+0.05% · 뒤 \+0.2% \|/);
 });
 
-test('코인 과거 시험 자동 실행: 결과가 없거나 20시간 넘으면 돌리고, 실패 뒤 6시간은 다시 안 묻는다', () => {
-  const now = at('2026-12-26', '05:20');
-  const H = 3600_000;
-  assert.equal(coinBacktestDue({ summaryAt: 0, lastTryAt: 0, nowMs: now }), true, '결과 없음 → 돌림');
-  assert.equal(coinBacktestDue({ summaryAt: now - 10 * H, lastTryAt: now - 10 * H, nowMs: now }), false, '10시간 전 결과 → 건너뜀');
-  assert.equal(coinBacktestDue({ summaryAt: now - 24 * H, lastTryAt: now - 24 * H, nowMs: now }), true, '어제 결과 → 다시');
-  assert.equal(coinBacktestDue({ summaryAt: 0, lastTryAt: now - 2 * H, nowMs: now }), false, '2시간 전에 실패 → 기다림');
-  assert.equal(coinBacktestDue({ summaryAt: now - 30 * H, lastTryAt: now - 7 * H, nowMs: now }), true, '7시간 전 실패 → 다시 시도');
-  assert.equal(lastLine('캔들 KRW-BTC 1h: 8700개\n\n저장: /x/coin_summary.json (다음 디지스트 "0-3" 에 나옴)\n'), '저장: /x/coin_summary.json (다음 디지스트 "0-3" 에 나옴)');
-  assert.equal(lastLine(''), '');
-});
-
 test('디지스트 0-3: 자동 실행 상태(성공·실패)를 보이고, 결과가 없을 때 안내가 자동 실행으로 바뀐다', () => {
   assert.equal(coinBtRunData(null), null);
   assert.equal(coinBtRunData({ ok: true }), null, '시각 없으면 안 보임');
   const failed = digestMarkdown(digestData({ coinBtRun: { at: at('2026-12-26', '05:20'), ok: false, ms: 3000, trigger: 'daily', message: '과거 시험 실패: 업비트 캔들을 하나도 못 받았어요' }, now: at('2026-12-26', '05:50') }));
-  assert.match(failed, /자동 실행\(노트북 mpc-improve, 매일 05:20\): 마지막 2026-12-26 05:20 \*\*실패\*\* — 과거 시험 실패: 업비트 캔들을 하나도 못 받았어요/);
+  assert.match(failed, /자동 실행\(노트북 mpc-coin, 매일 05:20 \+ 전략이 바뀌면\): 마지막 2026-12-26 05:20 \*\*실패\*\* — 과거 시험 실패: 업비트 캔들을 하나도 못 받았어요/);
   assert.match(failed, /아직 결과 없음 \(위 실패 이유 확인, 6시간 뒤 다시 시도\)/);
   const none = digestMarkdown(digestData({ now: at('2026-12-26', '05:50') }));
-  assert.match(none, /켤 때·매일 05:20 자동으로 돌려요/);
+  assert.match(none, /켜면 바로·매일 05:20 자동으로 돌려요/);
   const okRun = digestMarkdown(digestData({ coinBtRun: { at: at('2026-12-26', '05:20'), ok: true, ms: 152_400, trigger: 'daily', message: '저장' }, now: at('2026-12-26', '05:50') }));
   assert.match(okRun, /마지막 2026-12-26 05:20 성공 \(152초\)/);
 });
@@ -322,7 +310,7 @@ test('디지스트 0-4 코인 모의 직원: 없음·직원 없음(이유)·표(
     }],
   };
   const md = digestMarkdown(digestData({ coinPaper: doc, coinPaperRun: { at: at('2026-12-27', '05:03'), ok: true, ms: 4000, trigger: 'hourly', message: 'x' }, now }));
-  assert.match(md, /자동 실행\(노트북 mpc-improve, 매시간 :03\): 마지막 2026-12-27 05:03 성공 \(4초\)/);
+  assert.match(md, /자동 실행\(노트북 mpc-coin, 매시간 :03 \+ 전략이 바뀌면\): 마지막 2026-12-27 05:03 성공 \(4초\)/);
   assert.match(md, /\| RSI 과매도 반등 \(1시간봉\) \| 1h \| 2026-12-26 05:25 \| 3 \| 67% \| \+0\.41% \| \+0\.38% \| \+0\.15% \| \+0\.2% \| \+0\.6% \| \+12,300원 \| SOL \+0\.3% \| 통과 \| \*\*판정 전 \(거래 3\/20 · 1\/14일\)\*\* \|/);
   assert.match(md, /빠진 코인 KRW-AVAX/);
   assert.ok(md.indexOf('## 0-3.') < md.indexOf('## 0-4.') && md.indexOf('## 0-4.') < md.indexOf('## 1.'));
@@ -350,7 +338,7 @@ test('노트북 코드 버전: .git 파일에서 커밋 앞 7자리 (브랜치·
   assert.equal(gitHead(join(tmpdir(), 'no-such-repo-xyz')), null);
 
   const d = digestData({ code: '4335d93', worker: { online: true, code: '0184799', lastSeenAt: 1 }, collector: { online: true, lastSeenAt: 1 }, now: Date.parse('2026-12-26T00:00:00Z') });
-  assert.deepEqual(d.code, { improve: '4335d93', stock: '0184799', market: null });
+  assert.deepEqual(d.code, { improve: '4335d93', coin: null, stock: '0184799', market: null });
   const md = digestMarkdown(d);
   assert.match(md, /노트북 코드 \(켤 때 git 커밋\): mpc-improve 4335d93 · mpc-stock 0184799 · mpc-market 기록 없음\(12\/26 이전 코드\)/);
   assert.match(digestMarkdown(digestData({ now: 1 })), /mpc-improve 기록 없음/); // 예전 저장 자료여도 깨지지 않음

@@ -1,0 +1,176 @@
+// 기본 전략 (직원) 목록. 노트북 mpc-coin 이 Firestore 에 없는 것만 만들어 넣고, 그 뒤로는 사이트 /coins 에서 고친 것이 기준이다.
+// 여기 숫자를 바꿔도 이미 만들어진 직원은 안 바뀐다. 새 전략은 새 id 로 더한다.
+// 숫자는 널리 쓰는 값으로 과거 시험을 보기 전에 정했다. 결과를 보고 숫자를 맞추면 과거에만 맞는 전략이 된다 (과최적화).
+// 같은 묶음 안에서 신호 1~2개만 다르게 해서 '무엇이 돈을 버나'를 가린다. control = 비교용 (져도 안 꺼짐).
+
+import { validateRules } from './rules.mjs';
+
+const MAJOR = ['BTC', 'ETH', 'XRP', 'SOL', 'DOGE', 'ADA', 'AVAX', 'LINK'];
+const WIDE = [...MAJOR, 'TRX', 'DOT', 'BCH', 'ETC', 'SUI', 'NEAR', 'HBAR', 'XLM'];
+const rules = (timeframe, conditions, exit) => ({ coins: WIDE, timeframe, entry: { logic: 'all', conditions }, exit });
+const x = (name, op, value) => ({ indicator: name, op, value });
+const aboveEma = (period) => ({ indicator: 'price', op: '>', value: { indicator: 'ema', params: { period } } });
+const chgPct = (lookbackBars, op, value) => ({ indicator: 'price_change_pct', params: { lookbackBars }, op, value });
+const bull = x('btc_trend', '>', 0);
+const breakUp = x('breakout', 'crosses_above', 0);
+
+export const PRESETS = [
+  {
+    id: 'coin_rsi_rebound',
+    group: '추세',
+    name: 'RSI 과매도 반등 (1시간봉)',
+    why: 'RSI(14) 가 30 을 위로 다시 넘는 순간 = 많이 떨어진 뒤 되돌림. 가장 흔한 역추세 규칙의 기준값.',
+    rules: {
+      coins: MAJOR, timeframe: '1h',
+      entry: { logic: 'all', conditions: [{ indicator: 'rsi', params: { period: 14 }, op: 'crosses_above', value: 30 }] },
+      exit: { stopLossPct: 3, takeProfitPct: 4, maxHoldHours: 48, logic: 'any', conditions: [{ indicator: 'rsi', params: { period: 14 }, op: '>', value: 70 }] },
+    },
+  },
+  {
+    id: 'coin_bb_rebound',
+    group: '추세',
+    name: '볼린저 하단 복귀 (1시간봉)',
+    why: '%B 가 0(하단선) 아래에서 안으로 다시 들어오면 산다, 중간선(0.5) 위면 판다.',
+    rules: {
+      coins: MAJOR, timeframe: '1h',
+      entry: { logic: 'all', conditions: [{ indicator: 'bollinger_pct_b', params: { period: 20, stdDev: 2 }, op: 'crosses_above', value: 0 }] },
+      exit: { stopLossPct: 3, takeProfitPct: 4, maxHoldHours: 24, logic: 'any', conditions: [{ indicator: 'bollinger_pct_b', params: { period: 20, stdDev: 2 }, op: '>=', value: 0.5 }] },
+    },
+  },
+  {
+    id: 'coin_ema_cross',
+    group: '추세',
+    name: '이동평균 골든크로스 (1시간봉)',
+    why: 'EMA20 이 EMA60 을 위로 넘으면 추세 시작으로 보고 사고, 아래로 넘으면 판다. 추세 추종 기준.',
+    rules: {
+      coins: MAJOR, timeframe: '1h',
+      entry: { logic: 'all', conditions: [{ indicator: 'ema', params: { period: 20 }, op: 'crosses_above', value: { indicator: 'ema', params: { period: 60 } } }] },
+      exit: { stopLossPct: 4, maxHoldHours: 240, logic: 'any', conditions: [{ indicator: 'ema', params: { period: 20 }, op: 'crosses_below', value: { indicator: 'ema', params: { period: 60 } } }] },
+    },
+  },
+  {
+    id: 'coin_volume_breakout',
+    group: '추세',
+    name: '거래량 급증 돌파 (1시간봉)',
+    why: '주식 거래량 급증 직원과 같은 생각: 앞 20봉 평균의 3배 거래량 + 1% 넘게 오른 봉 + EMA50 위. 짧게 +4% / −2.5%.',
+    rules: {
+      coins: MAJOR, timeframe: '1h',
+      entry: {
+        logic: 'all',
+        conditions: [
+          { indicator: 'volume_change_pct', params: { lookbackBars: 20 }, op: '>', value: 200 },
+          { indicator: 'price_change_pct', params: { lookbackBars: 1 }, op: '>', value: 1 },
+          { indicator: 'price', op: '>', value: { indicator: 'ema', params: { period: 50 } } },
+        ],
+      },
+      exit: { stopLossPct: 2.5, takeProfitPct: 4, maxHoldHours: 12 },
+    },
+  },
+  {
+    id: 'coin_macd_trend_4h',
+    group: '추세',
+    name: 'MACD 추세 (4시간봉, EMA200 위)',
+    why: '큰 추세(4시간봉 EMA200) 위에서 MACD 히스토그램이 0 을 위로 넘으면 산다, 아래로 넘으면 판다.',
+    rules: {
+      coins: MAJOR, timeframe: '4h',
+      entry: {
+        logic: 'all',
+        conditions: [
+          { indicator: 'macd_hist', params: { fast: 12, slow: 26, signal: 9 }, op: 'crosses_above', value: 0 },
+          { indicator: 'price', op: '>', value: { indicator: 'ema', params: { period: 200 } } },
+        ],
+      },
+      exit: { stopLossPct: 5, maxHoldHours: 336, logic: 'any', conditions: [{ indicator: 'macd_hist', params: { fast: 12, slow: 26, signal: 9 }, op: 'crosses_below', value: 0 }] },
+    },
+  },
+  // ---- 일봉 추세 3개 (2026-12-25 밤). 1시간봉보다 거래가 적어 왕복 비용 0.2% 의 짐이 작고, 비용을 넣고도 코인 추세·시계열 모멘텀이
+  // 남는다는 연구가 있다 (Zarattini 외 2025 "Catching Crypto Trends", Han·Kang·Ryu "Time-Series and Cross-Sectional Momentum…").
+  // 업비트 일봉은 한국 시간 09:00 에 끝난다. 승률은 20~35% 로 낮고 가끔 크게 버는 모양이라 연속 손실이 흔하다.
+  {
+    id: 'coin_mom28_1d',
+    group: '추세',
+    name: '4주 모멘텀 (일봉)',
+    why: '28일 전보다 비싸지는 순간 사고, 다시 싸지면 판다. 시계열 모멘텀의 기본형.',
+    rules: {
+      coins: MAJOR, timeframe: '1d',
+      entry: { logic: 'all', conditions: [{ indicator: 'price_change_pct', params: { lookbackBars: 28 }, op: 'crosses_above', value: 0 }] },
+      exit: { stopLossPct: 10, logic: 'any', conditions: [{ indicator: 'price_change_pct', params: { lookbackBars: 28 }, op: '<', value: 0 }] },
+    },
+  },
+  {
+    id: 'coin_sma20_1d',
+    group: '추세',
+    name: '20일선 추세 (일봉)',
+    why: '종가가 20일 이동평균 위로 올라서면 사고, 아래로 내려가면 판다. 가장 단순한 추세 추종.',
+    rules: {
+      coins: MAJOR, timeframe: '1d',
+      entry: { logic: 'all', conditions: [{ indicator: 'price', op: 'crosses_above', value: { indicator: 'sma', params: { period: 20 } } }] },
+      exit: { stopLossPct: 10, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'sma', params: { period: 20 } } }] },
+    },
+  },
+  {
+    id: 'coin_bb_break_1d',
+    group: '추세',
+    name: '볼린저 상단 돌파 (일봉)',
+    why: '평소 폭(20일, 표준편차 2배)을 위로 뚫은 강한 상승만 사고, 중간선(20일 평균) 아래로 내려가면 판다.',
+    rules: {
+      coins: MAJOR, timeframe: '1d',
+      entry: { logic: 'all', conditions: [{ indicator: 'bollinger_pct_b', params: { period: 20, stdDev: 2 }, op: 'crosses_above', value: 1 }] },
+      exit: { stopLossPct: 10, logic: 'any', conditions: [{ indicator: 'bollinger_pct_b', params: { period: 20, stdDev: 2 }, op: '<', value: 0.5 }] },
+    },
+  },
+  // ---- 자본 유입 (바이낸스 현물 시장가 매수 비중)
+  { id: 'coin_break_1h', group: '자본', control: true, name: '고점 돌파만 (1시간봉, 비교용)', why: '자본 유입 조건이 값을 하는지 재는 기준.',
+    rules: rules('1h', [breakUp], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 72 }) },
+  { id: 'coin_flow_break_1h', group: '자본', name: '자본 유입 돌파 (1시간봉)', why: '하루 고점을 넘는 순간 시장가 매수가 평소보다 많고 거래대금이 2배.',
+    rules: rules('1h', [breakUp, x('buy_z', '>', 1), x('vol_x', '>', 2)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 72 }) },
+  { id: 'coin_break_4h', group: '자본', control: true, name: '고점 돌파만 (4시간봉, 비교용)', why: '자본 유입 조건이 값을 하는지 재는 기준.',
+    rules: rules('4h', [breakUp], { stopLossPct: 5, trailingStopPct: 8, maxHoldHours: 240 }) },
+  { id: 'coin_flow_break_4h', group: '자본', name: '자본 유입 돌파 (4시간봉)', why: '5일 고점 돌파 + 시장가 매수 우위 + 거래대금 1.5배.',
+    rules: rules('4h', [breakUp, x('buy_z', '>', 1), x('vol_x', '>', 1.5)], { stopLossPct: 5, trailingStopPct: 8, maxHoldHours: 240 }) },
+  { id: 'coin_flow_break_1d', group: '자본', name: '자본 유입 돌파 (일봉)', why: '20일 고점 돌파 + 시장가 매수 우위. 거래가 적어 비용 짐이 작다.',
+    rules: rules('1d', [breakUp, x('buy_z', '>', 0.5)], { stopLossPct: 10, trailingStopPct: 15, maxHoldHours: 960 }) },
+  { id: 'coin_flow_quiet_4h', group: '자본', name: '조용한 매집 (4시간봉)', why: '하루 동안 값은 거의 그대로(±2%)인데 시장가 매수만 크게 늘어난 때.',
+    rules: rules('4h', [x('buy_z', 'crosses_above', 1.5), chgPct(6, '>', -2), chgPct(6, '<', 2), aboveEma(50)], { stopLossPct: 4, trailingStopPct: 6, maxHoldHours: 120 }) },
+  { id: 'coin_flow_dip_1h', group: '자본', name: '눌림 매수세 (1시간봉)', why: '많이 떨어졌는데(RSI 35 아래) 시장가 매수가 평소보다 크게 들어올 때.',
+    rules: rules('1h', [{ indicator: 'rsi', params: { period: 14 }, op: '<', value: 35 }, x('buy_z', 'crosses_above', 1.5)], { stopLossPct: 3, takeProfitPct: 5, maxHoldHours: 48 }) },
+  { id: 'coin_flow_cool_4h', group: '자본', name: '자본 유입 돌파 + 김프 과열 피하기 (4시간봉)', why: '위 4시간봉 직원에 국내 개미 과열(김프가 평소보다 높음)일 때 안 사기만 더함.',
+    rules: rules('4h', [breakUp, x('buy_z', '>', 1), x('vol_x', '>', 1.5), x('kimchi_z', '<', 1)], { stopLossPct: 5, trailingStopPct: 8, maxHoldHours: 240 }) },
+  // ---- 하락장에 쉬기: 업비트는 사는 것만 되므로 비트코인이 200일 평균 위일 때만 산다.
+  //      (위 후보들의 과거 시험을 본 뒤에 더한 후보 — 200일은 널리 쓰는 값 하나만 시험함. 그만큼 과거 숫자는 덜 믿는다)
+  { id: 'coin_flow_bull_1h', group: '하락장 쉬기', name: '자본 유입 돌파 · 상승장만 (1시간봉)', why: '1시간봉 자본 유입 돌파 + 비트코인 200일선 위.',
+    rules: rules('1h', [breakUp, x('buy_z', '>', 1), x('vol_x', '>', 2), bull], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 72 }) },
+  { id: 'coin_flow_bull_4h', group: '하락장 쉬기', name: '자본 유입 돌파 · 상승장만 (4시간봉)', why: '4시간봉 자본 유입 돌파 + 비트코인 200일선 위.',
+    rules: rules('4h', [breakUp, x('buy_z', '>', 1), x('vol_x', '>', 1.5), bull], { stopLossPct: 5, trailingStopPct: 8, maxHoldHours: 240 }) },
+  { id: 'coin_flow_bull_1d', group: '하락장 쉬기', name: '자본 유입 돌파 · 상승장만 (일봉)', why: '일봉 자본 유입 돌파 + 비트코인 200일선 위.',
+    rules: rules('1d', [breakUp, x('buy_z', '>', 0.5), bull], { stopLossPct: 10, trailingStopPct: 15, maxHoldHours: 960 }) },
+  { id: 'coin_mom28_bull_1d', group: '하락장 쉬기', name: '4주 모멘텀 · 상승장만 (일봉)', why: '4주 모멘텀 + 비트코인 200일선 위.',
+    rules: rules('1d', [chgPct(28, 'crosses_above', 0), bull], { stopLossPct: 10, logic: 'any', conditions: [chgPct(28, '<', 0)] }) },
+  // ---- 큰손·개미 (바이낸스 선물)
+  { id: 'coin_whale_gap_4h', group: '큰손·개미', name: '큰손 롱 · 개미 숏 (4시간봉)', why: '큰손은 평소보다 롱, 개미는 평소보다 숏으로 벌어지는 순간. 오르는 추세에서만.',
+    rules: rules('4h', [x('whale_gap', 'crosses_above', 1.5), aboveEma(50)], { stopLossPct: 5, trailingStopPct: 8, maxHoldHours: 168 }) },
+  { id: 'coin_whale_turn_1h', group: '큰손·개미', name: '큰손이 롱으로 돌아섬 (1시간봉)', why: '하루 동안 큰손 롱이 5% 늘고 개미 롱은 안 늘었을 때.',
+    rules: rules('1h', [x('whale_chg24', 'crosses_above', 5), x('crowd_chg24', '<=', 0), aboveEma(100)], { stopLossPct: 4, trailingStopPct: 6, maxHoldHours: 96 }) },
+  { id: 'coin_crowd_fear_4h', group: '큰손·개미', name: '개미가 겁먹었을 때 (4시간봉)', why: '개미 롱이 평소보다 크게 줄었다가 되돌아오는 순간 (개미와 반대로).',
+    rules: rules('4h', [x('crowd_z', 'crosses_above', -1.5)], { stopLossPct: 5, takeProfitPct: 8, maxHoldHours: 120 }) },
+  { id: 'coin_oi_break_4h', group: '큰손·개미', name: '새 돈이 붙은 돌파 (4시간봉)', why: '5일 고점 돌파 + 선물에 걸린 돈이 하루 5% 넘게 늘어남.',
+    rules: rules('4h', [breakUp, x('oi_chg24', '>', 5)], { stopLossPct: 5, trailingStopPct: 8, maxHoldHours: 240 }) },
+  { id: 'coin_funding_short_4h', group: '큰손·개미', name: '숏 쏠림 되감기 (4시간봉)', why: '펀딩비가 마이너스(숏이 돈을 냄)인데 값이 20선 위로 올라설 때.',
+    rules: rules('4h', [x('funding', '<', 0), { indicator: 'price', op: 'crosses_above', value: { indicator: 'ema', params: { period: 20 } } }], { stopLossPct: 5, trailingStopPct: 8, maxHoldHours: 120 }) },
+  // ---- 외국 뉴스 (과거 자료가 없어 모의부터. 기사 제목을 규칙으로 분류, AI 안 씀)
+  { id: 'coin_news_vol_5m', group: '뉴스', name: '외국 호재 + 거래량 (5분봉)', why: '호재 기사를 본 뒤 30분 안에 거래대금 3배 + 15분 0.5% 상승이 붙을 때만.',
+    rules: rules('5m', [x('news_good_min', '<=', 30), x('vol_x', '>', 3), chgPct(3, '>', 0.5)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24 }) },
+  { id: 'coin_news_flow_5m', group: '뉴스', name: '외국 호재 + 자본 유입 (5분봉)', why: '위와 같지만 거래량 대신 시장가 매수가 평소보다 많을 때.',
+    rules: rules('5m', [x('news_good_min', '<=', 30), x('buy_z', '>', 1), chgPct(3, '>', 0)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24 }) },
+  { id: 'coin_news_fast_5m', group: '뉴스', control: true, name: '외국 호재 바로 매수 (5분봉, 비교용)', why: '확인 없이 바로 사면 어떤지 재는 기준.',
+    rules: rules('5m', [x('news_good_min', '<=', 10)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24 }) },
+];
+
+// 아직 없는 기본 직원 → 만들 문서. ids = 지금 있는 직원 id
+export function missingMembers(ids, now = Date.now()) {
+  const have = new Set(ids);
+  return PRESETS.filter((p) => !have.has(p.id)).map((p) => ({
+    id: p.id, name: p.name, group: p.group, why: p.why, control: Boolean(p.control), presetId: p.id,
+    rules: validateRules(p.rules).rules, rulesVersion: 1, active: true, activatedAt: now, createdAt: now,
+  }));
+}

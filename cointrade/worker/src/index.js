@@ -1,0 +1,122 @@
+// 코인 매매 프로그램 (노트북, pm2 이름 mpc-coin). 사이트 /coins 는 전략만 고치고, 나머지는 전부 여기서 한다.
+//
+//   전략      Firestore mpc_coin_members 를 리스너로 → data/members.json. 기본 직원이 없으면 만들어 넣는다.
+//             바뀌면 바로: 그 전략만 과거 시험 → 모의매매 다시 시작
+//   매일 05:20 전체 과거 시험 · 매시간 :03 모의매매 계산 · 3분마다 외국 뉴스 (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
+//   실제 주문  사장님 버튼 → 서명된 명령 → upbit/ (기본 꺼짐)
+// AI 를 쓰지 않는다.
+
+import { execFile } from 'node:child_process';
+import { resolve } from 'node:path';
+import { staleMembers } from '../../paper.mjs';
+import { missingMembers } from '../../presets.mjs';
+import { COLLECTIONS, strategyView } from '../../protocol.mjs';
+import { config, configProblems } from './config.js';
+import { readJson, writeJson } from './data.js';
+import { log } from './log.js';
+import { checkMembers, loadMembers, saveMembers } from './members.js';
+import { migrate } from './migrate.js';
+import { newsPath } from './news-cli.js';
+import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
+import { FULL_BACKTEST_AT, NEWS_EVERY_MS, PAPER_MINUTE, fullDue, msUntilKst, msUntilMinute } from './schedule.js';
+import { createMembers, initDb, mergeDoc, onMembers, putDoc } from './store.js';
+import { startOrders } from './upbit/index.js';
+
+const problems = configProblems();
+if (problems.length) {
+  console.error('설정 문제:', problems.join(' '), 'cointrade/worker/.env.example 을 보고 .env 를 만드세요.');
+  process.exit(1);
+}
+
+const F = files(DATA_DIR);
+let runs = { ...readJson(F.runs, {}), code: config.code };
+let badMembers = {};
+let lastPublished = '';
+
+// 자식 프로세스로 한 번 실행. 키는 넘기지 않는다 (공개 자료만 쓰는 일).
+function run(kind, cli, args, timeoutMin, why) {
+  const at = Date.now();
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, TZ: process.env.TZ || '' };
+  return new Promise((done) => {
+    execFile(process.execPath, [resolve(WORKER_DIR, 'src', cli), ...args], { cwd: WORKER_DIR, env, timeout: timeoutMin * 60_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const last = (t) => String(t || '').trim().split('\n').at(-1).slice(0, 300);
+      const message = err ? (err.killed ? `${timeoutMin}분 넘게 걸려 멈춤` : last(stderr) || err.message) : last(stdout);
+      const r = { at, ok: !err, ms: Date.now() - at, trigger: why, message };
+      const before = runs[kind];
+      runs = { ...runs, [kind]: r };
+      writeJson(F.runs, runs);
+      if (kind !== 'news' || before?.ok !== r.ok) log(`${kind} ${r.ok ? '끝' : '실패'} (${why}, ${Math.round(r.ms / 1000)}초): ${message}`);
+      done(r);
+    });
+  });
+}
+
+// 결과를 사이트로. 내용이 바뀌었을 때만 1번 쓴다.
+async function publish() {
+  const news = readJson(newsPath(DATA_DIR), {});
+  const view = strategyView({ backtest: readJson(F.backtest, null), paper: readJson(F.paper, null), bad: badMembers, runs, feeds: news.feeds });
+  const key = JSON.stringify(view);
+  if (key === lastPublished) return;
+  await putDoc(COLLECTIONS.status, 'strategies', view);
+  lastPublished = key;
+}
+
+let tail = Promise.resolve(); // 계산은 한 번에 하나씩
+const enqueue = (name, fn) => {
+  tail = tail.then(fn).then(publish).catch((e) => log(`${name} 오류: ${e.message}`));
+  return tail;
+};
+const paper = (why) => run('paper', 'paper-cli.js', [], 10, why);
+async function backtest(why) {
+  if (fullDue({ fullAt: readJson(F.backtest, null)?.full_at || 0, lastFailAt: runs.backtest?.ok === false ? runs.backtest.at : 0, now: Date.now() })) await run('backtest', 'backtest-cli.js', [], 40, why);
+  else if (staleMembers(loadMembers(DATA_DIR), readJson(F.backtest, null)).length) await run('backtest', 'backtest-cli.js', ['--stale'], 40, why);
+}
+const both = (why) => enqueue(why, async () => { await backtest(why); await publish(); await paper(why); });
+
+const every = (ms, fn) => { const arm = () => setTimeout(() => { fn(); arm(); }, ms() + 5000); arm(); };
+
+let seeding = false;
+let timer = null;
+let lastMembers = JSON.stringify(readJson(F.members, null));
+async function membersChanged(list) {
+  const add = missingMembers(list.map((m) => m.id));
+  if (add.length && !seeding) {
+    seeding = true;
+    try { await createMembers(add); log(`기본 직원 ${add.length}명 만듦`); } finally { seeding = false; }
+    return; // 만든 뒤의 목록이 리스너로 다시 온다
+  }
+  badMembers = checkMembers(list).bad;
+  for (const [id, why] of Object.entries(badMembers)) log(`전략 검사 실패 → 실행 안 함: ${id} ${why}`);
+  const slim = list.map(({ id, name, group, control, active, activatedAt, rulesVersion, rules }) => ({ id, name, group, control, active, activatedAt, rulesVersion, rules })).sort((a, b) => a.id.localeCompare(b.id));
+  if (JSON.stringify(slim) === lastMembers) return;
+  lastMembers = JSON.stringify(slim);
+  saveMembers(slim, DATA_DIR);
+  clearTimeout(timer);
+  timer = setTimeout(() => both('전략 바뀜'), 5000); // 연달아 고치면 한 번에
+}
+
+const moveProblem = migrate({ from: resolve(REPO_DIR, 'worker', 'data'), to: DATA_DIR, log });
+initDb();
+const orders = startOrders({ moveProblem });
+const beat = () => mergeDoc(COLLECTIONS.status, 'worker', { lastSeenAt: Date.now(), host: config.host, code: config.code, program: 'mpc-coin', ...orders.status() }).catch((e) => log(`연결 신호 오류: ${e.message}`));
+beat();
+setInterval(beat, config.heartbeatMs);
+writeJson(F.runs, runs);
+
+onMembers((list) => membersChanged(list).catch((e) => log(`전략 받기 오류: ${e.message}`)), (e) => log(`전략 구독 오류: ${e.message}`));
+if (readJson(F.members, null)) both('켤 때');
+every(() => msUntilKst(FULL_BACKTEST_AT, Date.now()), () => both('매일 05:20'));
+every(() => msUntilMinute(PAPER_MINUTE, Date.now()), () => both('매시간'));
+
+let newsBusy = false;
+const readNews = async () => {
+  if (newsBusy) return;
+  newsBusy = true;
+  await run('news', 'news-cli.js', [], 1, '3분마다');
+  newsBusy = false;
+};
+readNews();
+setInterval(readNews, NEWS_EVERY_MS);
+
+process.on('unhandledRejection', (e) => log(`처리 안 된 오류: ${e?.message || e}`));
+log(`코인 매매 프로그램 시작 (코드 ${config.code || '-'})`);

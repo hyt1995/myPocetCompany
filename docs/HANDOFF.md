@@ -45,7 +45,7 @@ docs/HANDOFF.md → docs/PLAN.md → docs/DIRECTIVE.md → CLAUDE.md → docs/TR
 | 일 | 방법 |
 |---|---|
 | 코드 반영 | 노트북 관리 [업데이트] (재시작은 자동) |
-| 키 넣기 | 각 폴더 `.env` (GitHub 에 안 올라감): 수집기 `marketwatch/collector/.env`(토스·DART·KRX·NAVER), 주식 `stocktrade/worker/.env`(토스·실전 스위치), 개선 `improve/agent/.env`(Firebase), 관리 `ops/agent/.env`(서명키), 코인 `worker/.env`(업비트·서명키·실전 스위치) |
+| 키 넣기 | 각 폴더 `.env` (GitHub 에 안 올라감): 수집기 `marketwatch/collector/.env`(토스·DART·KRX·NAVER), 주식 `stocktrade/worker/.env`(토스·실전 스위치), 코인 `cointrade/worker/.env`(업비트·실전 스위치), 개선 `improve/agent/.env`(Firebase), 관리 `ops/agent/.env`(서명키), 코인 `worker/.env`(업비트·서명키·실전 스위치) |
 | 키만 바꾼 뒤 | 그 프로그램만 [재시작] |
 | npm install | 각 프로그램 폴더 안에서만. **저장소 맨 위에서 하지 않기** (맨 위 package-lock.json 이 바뀌면 [업데이트]가 막힘) |
 | 업데이트가 lock 때문에 막혔을 때 | `git checkout -- package-lock.json` 후 다시 [업데이트] |
@@ -62,7 +62,7 @@ docs/HANDOFF.md → docs/PLAN.md → docs/DIRECTIVE.md → CLAUDE.md → docs/TR
 - 사장님은 길고 조심스러운 계획보다 **바로 만들어서 모의로 돌리는 것**을 원한다. 묻는 건 꼭 필요한 한 가지만.
 
 ## 6. 지금 열린 것 (2026-12-25)
-- 머지 대기: `feat/coin-flow` — 코인 전략 20개·모의 성적 `/coins` (노트북 코드 버전 표시 `feat/trading-laptop-version` 포함).
+- 머지 대기: `feat/coin-module` — 코인 매매를 `cointrade/`(노트북 mpc-coin)로 분리, 사이트는 전략 편집만. `feat/coin-flow`(전략 20개)·`feat/trading-laptop-version` 포함. 머지 뒤 [업데이트] → mpc-coin [켜기].
 - main 에 머지됨: `feat/upbit-manual` — 업비트 수동 실제 주문 `/coins` (기본 꺼짐).
 - 12/25 밤 main 에 머지됨: `feat/trading-scoreboard` — 판정 성적표(0-A)·뉴스 보도 후 몇 분 성적(0-B)·수급 404 다시 안 묻기·코인 과거 시험 매일 05:20 자동·
   코인 모의 직원(과거 시험 통과 규칙표만, 매시간, 디지스트 0-4)·코인 일봉 추세 후보 3개와 대조군 비교 + 이 문서들.

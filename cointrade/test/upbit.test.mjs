@@ -5,10 +5,10 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { sign } from '../../cointrade/signing.mjs';
-import { UpbitError, createUpbit, makeToken } from '../src/upbit/client.js';
-import { kstDay, openJournal } from '../src/upbit/journal.js';
-import { executeOrder, readAccount, recoverOrder, volumePart } from '../src/upbit/orders.js';
+import { sign } from '../signing.mjs';
+import { UpbitError, createUpbit, makeToken } from '../worker/src/upbit/client.js';
+import { kstDay, openJournal } from '../worker/src/upbit/journal.js';
+import { executeOrder, readAccount, recoverOrder, volumePart } from '../worker/src/upbit/orders.js';
 
 const NOW = Date.UTC(2026, 11, 26, 3);
 const live = { enabled: true, hasKeys: true, secret: 's', maxOrderKrw: 50_000, maxDailyKrw: 100_000 };

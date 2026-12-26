@@ -58,7 +58,7 @@ test('무엇을 재시작·설치할지', () => {
   assert.ok(selfChanged(files));
   // 모듈 안 프로그램은 모듈 맨 위 공용 파일이 바뀌어도 재시작
   const mods = managedApps('extra:tools/x, mpc-worker:other');
-  assert.deepEqual(mods.map((a) => a.name), ['mpc-worker', 'mpc-market', 'mpc-stock', 'mpc-improve', 'extra']);
+  assert.deepEqual(mods.map((a) => a.name), ['mpc-worker', 'mpc-market', 'mpc-stock', 'mpc-improve', 'mpc-coin', 'extra']);
   assert.equal(mods[0].dir, 'worker');
   assert.deepEqual(changedApps(['marketwatch/compute.mjs'], mods).map((a) => a.name), ['mpc-market']);
   // stocktrade/engine.mjs 는 mpc-improve 도 쓴다 (stocktrade/laptop.mjs → replay.mjs → engine.mjs)
@@ -269,4 +269,10 @@ test('노트북이 운영 사이트(main)보다 예전 코드면 알려 준다 (
   assert.equal(laptopBehind(site, agent(null)), false);
   assert.equal(laptopBehind({ commit: null, production: true }, agent('0184799 x')), false);
   assert.equal(laptopBehind(site, null), false);
+});
+
+test('코인 .env 만들기: 필요한 칸만 옮기고 실전 스위치·바이낸스 키는 안 옮긴다', async () => {
+  const { ENV_FROM, pickEnv } = await import('../agent/src/plan.js');
+  const out = pickEnv('# 설명\nFIREBASE_API_KEY=a\nBINANCE_API_KEY=b\nUPBIT_ACCESS_KEY=c\nUPBIT_LIVE_ENABLED=true\nUPBIT_LIVE_MAX_ORDER_KRW=1\nCOMMAND_SIGNING_SECRET=d', ENV_FROM['cointrade/worker'].keys);
+  assert.equal(out, 'FIREBASE_API_KEY=a\nUPBIT_ACCESS_KEY=c\nUPBIT_LIVE_MAX_ORDER_KRW=1\nCOMMAND_SIGNING_SECRET=d');
 });

@@ -5,16 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
-import { simulate } from '../src/backtest.js';
-import { validateRules } from '../src/capabilities.js';
-import { derivRows, fetchDerivs, fetchFlow, needsList, parseMetrics, unzipOne } from '../src/coinData.js';
-import { FEATURES, addFeatures, asOf, needsOf, rollingZ, trimToFeatures, validateCoinRules } from '../src/coinFeatures.js';
-import { FLOW_PRESETS } from '../src/coinFlowPresets.js';
-import { addNews, classifyTitle, parseFeed } from '../src/coinNews.js';
-import { runNews } from '../src/coinnews-cli.js';
-import { eligiblePresets, paperVerdict } from '../src/coinPaper.js';
-import { runPaper } from '../src/coinpaper-cli.js';
-import { COIN_PRESETS, daysOf } from '../src/coinPresets.js';
+import { simulate } from '../backtest.mjs';
+import { addFeatures, asOf, rollingZ, trimToFeatures } from '../features.mjs';
+import { addNews, classifyTitle, parseFeed } from '../news.mjs';
+import { PRESETS, missingMembers } from '../presets.mjs';
+import { INDICATORS, daysOf, hasBacktest } from '../rules.mjs';
+import { runBacktests } from '../worker/src/backtest-cli.js';
+import { derivRows, fetchDerivs, fetchFlow, needsList, parseMetrics, unzipOne } from '../worker/src/data.js';
+import { runNews } from '../worker/src/news-cli.js';
+import { runPaper } from '../worker/src/paper-cli.js';
 
 const H = 3600e3; const D = 24 * H; const T0 = Date.UTC(2026, 0, 1);
 let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -44,7 +43,7 @@ test('자료는 미래를 안 본다: 그 봉까지만 주고 계산해도 같�
     assert.deepEqual(part[t].x, full[t].x, `t=${t}`);
     for (const [k, v] of Object.entries(full[t].x)) if (v != null) seen.add(k);
   }
-  assert.deepEqual([...seen].sort(), Object.keys(FEATURES).sort(), '모든 자료가 실제로 계산됨');
+  assert.deepEqual([...seen].sort(), Object.keys(INDICATORS).filter((k) => INDICATORS[k].feature).sort(), '모든 자료가 실제로 계산됨');
   assert.equal(full[401].x.news_good_min, 119);
   assert.equal(full[415].x.news_good_min, null, '뒤에 악재가 나오면 신호 아님');
 });
@@ -63,17 +62,6 @@ test('계산: 고점 돌파·매수 비중·거래대금 배수·z', () => {
   assert.equal(at(4), null); assert.equal(at(7).at, 5); assert.equal(at(20), null);
 });
 
-test('규칙표: 새 후보 모두 검사 통과, 사이트·바이낸스 검사는 새 자료를 거절', () => {
-  for (const p of FLOW_PRESETS) {
-    assert.deepEqual(validateCoinRules(p.rules), [], p.id);
-    assert.ok(validateRules(p.rules).length > 0, p.id);
-  }
-  const bad = { ...FLOW_PRESETS[0].rules, entry: { logic: 'all', conditions: [{ indicator: 'x:nope', op: '>', value: 1 }] } };
-  assert.ok(validateCoinRules(bad).length);
-  assert.ok(COIN_PRESETS.every((p) => p.group ? true : needsOf(p.rules).length === 0));
-  assert.equal(daysOf(FLOW_PRESETS.find((p) => p.id === 'coin_whale_gap_4h')), 365);
-});
-
 test('따라가는 손절: 앞 봉까지의 고가 기준, 같은 봉 고가는 안 씀', () => {
   const k = (i, o, h, l, c) => ({ time: T0 + i * H, open: o, high: h, low: l, close: c, volume: 1 });
   const rules = { timeframe: '1h', entry: { logic: 'all', conditions: [{ indicator: 'price', op: '>', value: 0 }] }, exit: { stopLossPct: 5, trailingStopPct: 10 } };
@@ -85,7 +73,7 @@ test('따라가는 손절: 앞 봉까지의 고가 기준, 같은 봉 고가는 
 
 test('자료가 없는 앞쪽은 시험하지 않는다', () => {
   const { c, data } = market(600);
-  const r = FLOW_PRESETS.find((p) => p.id === 'coin_flow_break_1h').rules;
+  const r = PRESETS.find((p) => p.id === 'coin_flow_break_1h').rules;
   const cs = addFeatures(c, '1h', { ...data, flow: new Map([...data.flow].filter(([t]) => t >= T0 + 100 * H)) });
   const cutC = trimToFeatures(cs, r);
   assert.ok(cutC.length > 0 && cutC[0].time > T0 + 300 * H);
@@ -128,7 +116,7 @@ test('시장가 매수: 끝난 봉만, 있는 건 다시 안 받음', async () =
 
 test('자료마다 그걸 쓰는 직원의 기간만 받는다', () => {
   const now = T0 + 2000 * D;
-  const n = needsList(COIN_PRESETS.filter((p) => !p.noBacktest), (p) => now - daysOf(p) * D, needsOf).find((x) => x.timeframe === '4h' && x.symbol === 'BTCUSDT');
+  const n = needsList(missingMembers([], 0).filter((m) => hasBacktest(m.rules)), (m) => now - daysOf(m.rules) * D).find((x) => x.timeframe === '4h' && x.symbol === 'BTC');
   assert.equal(n.since, now - 1095 * D); assert.equal(n.uses.derivs, now - 365 * D); assert.equal(n.uses.flow, now - 1095 * D);
 });
 
@@ -155,32 +143,51 @@ test('뉴스 기록: 처음 본 시각, 같은 기사 한 번, 늦게 본 기사
   assert.equal(addNews({}, [{ url: 'u', title: 'SEC approves XRP ETF', published: now + 3600e3 }], now).fresh.length, 0, '미래 시각 기사');
 });
 
-test('누가 시작하나: 통과·보류·뉴스형·비교용, 탈락은 안 함. 실전 후보는 과거 시험 통과까지', () => {
-  const v = (x) => ({ verdict: { verdict: x } });
-  const ps = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd', noBacktest: true }, { id: 'e', control: true }, { id: 'f' }];
-  const s = { kind: 'coin', strategies: { a: v('통과'), b: v('보류'), c: v('탈락'), e: v('탈락') } };
-  assert.deepEqual(eligiblePresets(ps, s).map((p) => p.id), ['a', 'b', 'd', 'e']);
-  assert.deepEqual(eligiblePresets(ps, null).map((p) => p.id), ['d']);
-  const good = { n: 30, net_mean: 1, first_half: 1, second_half: 1 };
-  assert.equal(paperVerdict(good, { startAt: 0, now: D, btOk: false }).state, 'plus');
-  assert.equal(paperVerdict(good, { startAt: 0, now: D, btOk: true }).state, 'pass');
-});
-
 test('실행 전체: 뉴스 직원이 기사 뒤에만 사고, 진 직원은 성적을 남기고 꺼지며 다시 시작하지 않는다', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'paper-'));
   const M5 = 300e3; const start = T0 + 3 * D; const end = start + 15 * D;
-  const news = { id: 'news', noBacktest: true, name: '뉴스', rules: { ...FLOW_PRESETS.find((p) => p.id === 'coin_news_fast_5m').rules, symbols: ['BTCUSDT'] } };
+  const news = { id: 'news', name: '뉴스', active: true, activatedAt: 1, rulesVersion: 1, rules: { ...PRESETS.find((p) => p.id === 'coin_news_fast_5m').rules, coins: ['BTC'] } };
+  writeFileSync(join(dataDir, 'members.json'), JSON.stringify([news]));
   const px = (t) => 100 - (t - T0) / D; // 계속 내림 → 산 것은 진다
-  const getJsonFn = async (url) => { const to = Date.parse(new URL(url).searchParams.get('to')); const out = []; for (let t = Math.ceil(to / M5) * M5 - M5; out.length < 200 && t >= T0; t -= M5) out.push({ candle_date_time_utc: new Date(t).toISOString().slice(0, 19), opening_price: px(t), high_price: px(t), low_price: px(t + M5), trade_price: px(t + M5), candle_acc_trade_volume: 1 }); return out; };
-  const o = { getJsonFn, dataDir, presets: [news], log: () => {}, sleepMs: 0, getBinance: async () => { throw new Error('안 불러야 함'); } };
+  const getUpbitJson = async (url) => { const to = Date.parse(new URL(url).searchParams.get('to')); const out = []; for (let t = Math.ceil(to / M5) * M5 - M5; out.length < 200 && t >= T0; t -= M5) out.push({ candle_date_time_utc: new Date(t).toISOString().slice(0, 19), opening_price: px(t), high_price: px(t), low_price: px(t + M5), trade_price: px(t + M5), candle_acc_trade_volume: 1 }); return out; };
+  const o = { getUpbitJson, dataDir, log: () => {}, sleepMs: 0, getBinance: async () => { throw new Error('안 불러야 함'); } };
   await runPaper({ ...o, now: start });
   mkdirSync(join(dataDir, 'news'), { recursive: true });
   const sig = [2, 5, 12].map((d) => ({ at: start + d * D + 60e3, coin: 'BTC', good: true }));
   writeFileSync(join(dataDir, 'news', 'coin.json'), JSON.stringify({ signals: [{ at: start - H, coin: 'BTC', good: true }, ...sig] }));
-  assert.equal((await runPaper({ ...o, now: end })).members, 1);
+  assert.equal((await runPaper({ ...o, now: end })).running, 1);
   const read = () => JSON.parse(readFileSync(join(dataDir, 'coinpaper', 'summary.json'), 'utf8'));
   const m = read().members[0];
   assert.equal(m.n, 3); assert.equal(m.verdict.state, 'fail'); assert.ok(m.recent.every((t) => sig.some((s) => t.entryAt >= s.at && t.entryAt - s.at <= 2 * M5)));
-  assert.equal((await runPaper({ ...o, now: end + D })).members, 0, '꺼짐');
+  assert.equal((await runPaper({ ...o, now: end + D })).running, 0, '꺼짐');
   assert.equal(read().members[0].n, 3); assert.ok(read().members[0].ended_at);
+});
+
+test('실행 전체: 과거 시험 → 모의, 전략을 고치면 그 전략만 다시 시험한다', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'coin-'));
+  const { c } = market(3000);
+  const now = c.at(-1).time + H + 60e3;
+  const asked = [];
+  const getUpbitJson = async (url) => {
+    const u = new URL(url); asked.push(u.searchParams.get('market'));
+    const to = Date.parse(u.searchParams.get('to'));
+    return c.filter((k) => k.time < to).slice(-200).reverse().map((k) => ({ candle_date_time_utc: new Date(k.time).toISOString().slice(0, 19), opening_price: k.open, high_price: k.high, low_price: k.low, trade_price: k.close, candle_acc_trade_volume: k.volume }));
+  };
+  const o = { getUpbitJson, dataDir, log: () => {}, sleepMs: 0, getBinance: async () => { throw new Error('안 불러야 함'); } };
+  const mk = (id, coin, stopLossPct, v = 1) => ({ id, name: id, active: true, control: true, activatedAt: 1, rulesVersion: v, rules: { coins: [coin], timeframe: '1h', entry: { logic: 'all', conditions: [{ indicator: 'rsi', params: { period: 14 }, op: '<', value: 45 }] }, exit: { stopLossPct, takeProfitPct: 3 } } });
+  const save = (l) => writeFileSync(join(dataDir, 'members.json'), JSON.stringify(l));
+  const bt = () => JSON.parse(readFileSync(join(dataDir, 'backtest', 'coin_summary.json'), 'utf8'));
+  save([mk('a', 'BTC', 2), mk('b', 'ETH', 2)]);
+  assert.equal((await runBacktests({ ...o, now })).n, 2);
+  const first = bt();
+  assert.ok(first.strategies.a.n > 0);
+  assert.equal((await runPaper({ ...o, now })).running, 2);
+  save([mk('a', 'BTC', 2), mk('b', 'ETH', 4, 2)]);
+  asked.length = 0;
+  assert.equal((await runBacktests({ ...o, now: now + 60e3, stale: true })).n, 1);
+  assert.deepEqual([...new Set(asked)].filter((m) => m !== 'KRW-ETH'), []);
+  assert.deepEqual(bt().strategies.a, first.strategies.a);
+  assert.equal(bt().strategies.b.version, 2);
+  assert.equal(bt().full_at, first.full_at, '일부만 한 것은 전체 시험으로 안 친다');
+  assert.equal((await runBacktests({ ...o, now, stale: true })).n, 0);
 });

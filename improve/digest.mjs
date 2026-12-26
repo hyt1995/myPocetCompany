@@ -9,10 +9,10 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinPaper = null, coinPaperRun = null, code = null, now = Date.now() }) {
+export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinPaper = null, coinPaperRun = null, coinCode = null, code = null, now = Date.now() }) {
   return {
     at: now,
-    code: { improve: code || null, stock: worker?.code || null, market: collector?.code || null },
+    code: { improve: code || null, coin: coinCode || null, stock: worker?.code || null, market: collector?.code || null },
     run,
     q2: q2Data(q2),
     bt: btData(bt),
@@ -71,7 +71,7 @@ export function btData(doc) {
   };
 }
 
-// 코인 규칙표 과거 시험 (worker/data/backtest/coin_summary.json, 노트북 `cd worker && npm run backtest`) → 디지스트 숫자만
+// 코인 규칙표 과거 시험 (cointrade/worker/data/backtest/coin_summary.json, 노트북 mpc-coin) → 디지스트 숫자만
 export function coinBtData(doc) {
   const base = btData(doc);
   if (!base || doc.kind !== 'coin') return null;
@@ -84,13 +84,13 @@ export function coinBtData(doc) {
   };
 }
 
-// 코인 과거 시험 자동 실행 상태 (노트북 mpc-improve 매일 05:20, 2026-12-25~) → 시각·성공·한 줄만
+// 코인 과거 시험 자동 실행 상태 (cointrade/worker/data/runs.json) → 시각·성공·한 줄만
 export function coinBtRunData(r) {
   if (!r || !Number.isFinite(r.at)) return null;
   return { at: r.at, ok: !!r.ok, sec: Number.isFinite(r.ms) ? Math.round(r.ms / 1000) : null, trigger: String(r.trigger || ''), message: String(r.message || '').slice(0, 300) };
 }
 
-// 코인 모의 직원 (worker/data/coinpaper/summary.json, 노트북 mpc-improve 매시간, 2026-12-25 저녁~) → 디지스트 숫자만
+// 코인 모의 직원 (cointrade/worker/data/coinpaper/summary.json, 노트북 mpc-coin) → 디지스트 숫자만
 export function coinPaperData(doc) {
   if (!doc || typeof doc !== 'object' || doc.kind !== 'coin_paper' || !Array.isArray(doc.members)) return null;
   const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
@@ -126,9 +126,9 @@ const pp = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 // 0-4. 코인 모의 직원 (업비트, 과거 시험 통과 규칙표를 시작 시각 뒤 실제 봉에 — '앞으로 시험')
 export function coinPaperMarkdown(L, cp, run) {
   L.push('## 0-4. 코인 모의 직원 (업비트 공개 시세, 주문 없음 · 과거 시험 탈락은 빼고, 뉴스형은 바로)');
-  if (run) L.push(`- 자동 실행(노트북 mpc-improve, 매시간 :03): 마지막 ${kstTime(run.at)} ${run.ok ? `성공 (${run.sec ?? '-'}초)` : `**실패** — ${run.message || '이유 기록 없음'}`}`);
+  if (run) L.push(`- 자동 실행(노트북 mpc-coin, 매시간 :03 + 전략이 바뀌면): 마지막 ${kstTime(run.at)} ${run.ok ? `성공 (${run.sec ?? '-'}초)` : `**실패** — ${run.message || '이유 기록 없음'}`}`);
   if (!cp) {
-    L.push('- 아직 없음: [업데이트] 뒤 mpc-improve 가 켤 때·매시간 돌려요. 과거 시험(0-3)에서 \'통과·보류\'한 규칙표와 뉴스형이 직원이 돼요.', '');
+    L.push('- 아직 없음: 노트북 mpc-coin 을 켜면 바로·매시간 돌려요. 과거 시험(0-3)에서 \'통과·보류\'한 규칙표와 뉴스형이 직원이 돼요.', '');
     return;
   }
   if (!cp.members.length) {
@@ -191,7 +191,7 @@ export function newsDelayMarkdown(L, run) {
 export function codeLine(code) {
   const c = code || {};
   const v = (x) => x || '기록 없음(12/26 이전 코드)';
-  return `노트북 코드 (켤 때 git 커밋): mpc-improve ${v(c.improve)} · mpc-stock ${v(c.stock)} · mpc-market ${v(c.market)} — GitHub main 맨 위 커밋과 다르면 노트북 관리 [업데이트] 가 아직 안 들어간 것`;
+  return `노트북 코드 (켤 때 git 커밋): mpc-improve ${v(c.improve)} · mpc-stock ${v(c.stock)} · mpc-market ${v(c.market)} · mpc-coin ${c.coin || '기록 없음(아직 안 켬)'} — GitHub main 맨 위 커밋과 다르면 노트북 관리 [업데이트] 가 아직 안 들어간 것`;
 }
 
 export function digestMarkdown(d) {
@@ -232,10 +232,10 @@ export function digestMarkdown(d) {
   L.push('');
 
   const cb = d.coinBt;
-  L.push('## 0-3. 코인 규칙표 과거 시험 (업비트 공개 캔들, 탈락만 빼고 0-4 코인 모의 직원으로 자동 시작)');
+  L.push('## 0-3. 코인 전략 과거 시험 (업비트 공개 캔들, 탈락만 빼고 0-4 코인 모의 직원으로 자동 시작)');
   const cr = d.coinBtRun;
-  if (cr) L.push(`- 자동 실행(노트북 mpc-improve, 매일 05:20): 마지막 ${kstTime(cr.at)} ${cr.ok ? `성공 (${cr.sec ?? '-'}초)` : `**실패** — ${cr.message || '이유 기록 없음'}`}`);
-  if (!cb) L.push(cr && !cr.ok ? '- 아직 결과 없음 (위 실패 이유 확인, 6시간 뒤 다시 시도). 직접 돌리려면 노트북에서 `cd worker && npm run backtest`.' : '- 아직 없음: 노트북 mpc-improve 가 [업데이트] 뒤 켤 때·매일 05:20 자동으로 돌려요 (직접: `cd worker && npm run backtest`). 결과는 다음 디지스트부터 보여요.');
+  if (cr) L.push(`- 자동 실행(노트북 mpc-coin, 매일 05:20 + 전략이 바뀌면): 마지막 ${kstTime(cr.at)} ${cr.ok ? `성공 (${cr.sec ?? '-'}초)` : `**실패** — ${cr.message || '이유 기록 없음'}`}`);
+  if (!cb) L.push(cr && !cr.ok ? '- 아직 결과 없음 (위 실패 이유 확인, 6시간 뒤 다시 시도). 직접 돌리려면 노트북에서 `cd cointrade/worker && npm run backtest`.' : '- 아직 없음: 노트북 mpc-coin 을 켜면 바로·매일 05:20 자동으로 돌려요 (직접: `cd cointrade/worker && npm run backtest`). 결과는 다음 디지스트부터 보여요.');
   else {
     const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x * 100) / 100}%`);
     L.push(`- 시험 ${cb.madeAt} · ${cb.source || '업비트'} 최대 ${cb.periodDays ?? '-'}일 · 코인 ${cb.coins.length}개 · 왕복 비용 ${cb.cost ?? '-'}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스 → 탈락한 것만 빼고 코인 모의 직원(0-4)으로 자동 시작`);

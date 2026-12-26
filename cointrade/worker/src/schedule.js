@@ -1,0 +1,10 @@
+// 언제 돌릴지 (순수 함수, 한국 시간)
+const MIN = 60e3; const H = 3600e3; const DAY = 86400e3;
+export const FULL_BACKTEST_AT = 5 * 60 + 20; // 05:20
+export const PAPER_MINUTE = 3; // 매시간 :03 (봉이 끝난 뒤)
+export const NEWS_EVERY_MS = 3 * MIN;
+
+export const msUntilKst = (minuteOfDay, now) => { const t = (now + 9 * H) % DAY; return (minuteOfDay * MIN - t + DAY) % DAY || DAY; };
+export const msUntilMinute = (minute, now) => (minute * MIN - (now % H) + H) % H || H;
+// 전체 과거 시험을 해야 하나: 마지막 전체 시험이 20시간 넘었고, 실패한 지 6시간 안이 아니면
+export const fullDue = ({ fullAt = 0, lastFailAt = 0, now }) => now - fullAt > 20 * H && now - lastFailAt > 6 * H;

@@ -32,7 +32,6 @@ export function initDb() {
   const app = initializeApp({ apiKey, appId, projectId, authDomain: `${projectId}.firebaseapp.com` });
   db = getFirestore(app);
 }
-export const getDb = () => db;
 
 // ---- 연결 상태 ----
 export function heartbeat(extra = {}) {

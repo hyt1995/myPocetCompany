@@ -4,17 +4,13 @@
 //   손실 원인·다시 돌려 보기·놓친 기회를 계산 → 제안 카드(최대 3장) + 하루 요약 + 디지스트를 Firestore 에 올린다.
 //   노트북이 15:40 에 꺼져 있었으면 켤 때 따라잡는다. 계산 코드는 improve/daily.mjs·analyze.mjs, stocktrade replay.mjs 그대로.
 // - 05:50·18:40: 디지스트의 카드·프로그램 상태만 새로 (06:00·19:00 개발 세션이 본다).
-// - 05:20 (매일, 2026-12-25~): 코인 규칙표 과거 시험(worker/src/backtest-cli.js, 업비트 공개 캔들)을 자식 프로세스로 돌린다.
-//   결과 파일이 20시간 안에 있으면 건너뜀, 실패하면 6시간 동안 다시 안 함. 켤 때도 같은 판단. Firestore·AI 안 씀.
-// - 매시간 :03 (2026-12-25 저녁~): 코인 모의 직원(worker/src/coinpaper-cli.js) — 과거 시험에서 탈락하지 않은 규칙표 + 뉴스형, 공개 자료로 모의매매. 외국 뉴스 RSS 는 3분마다.
-//   켤 때·05:20 과거 시험 뒤에도. 결과 파일은 디지스트 "0-4" (디지스트를 따로 다시 쓰지 않음 → Firestore 쓰기 추가 없음).
+// - 코인 과거 시험·모의매매는 2026-12-26 부터 mpc-coin(cointrade/worker)이 한다. 여기서는 그 결과 파일만 읽어 디지스트 0-3·0-4 에 싣는다.
 // - /improve [지금 분석]·카드 결정: mpc_imp_status/request 를 리스너로 받아 분석 또는 디지스트 새로.
 // AI 를 쓰지 않는다 (비용 0). 서명·토큰 없음 (돈·코드를 움직이지 않는다).
 // 실행: npm start (계속), npm run once (지금 한 번 분석하고 끝)
 
-import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   MIN_REPLAY_DAYS,
   collectorStatusOf,
@@ -31,9 +27,9 @@ import {
 } from '../../core/laptop.mjs';
 import { planDaily } from '../../daily.mjs';
 import { digestData, digestMarkdown, scrubSecrets } from '../../digest.mjs';
-import { COIN_BT_AT_MIN, COIN_BT_TIMEOUT_MIN, COIN_NEWS_EVERY_MIN, COIN_PAPER_AT_MIN_OF_HOUR, COIN_PAPER_TIMEOUT_MIN, DIGEST_REFRESH_MIN, RUN_AT_MIN, STRATEGY_LOOKBACK_DAYS, kstDate } from '../../protocol.mjs';
+import { DIGEST_REFRESH_MIN, RUN_AT_MIN, STRATEGY_LOOKBACK_DAYS, kstDate } from '../../protocol.mjs';
 import { checkConfig, config, secretValues } from './config.js';
-import { analysisDue, coinBacktestDue, freshRequest, lastLine, msUntilKst, msUntilMinuteOfHour } from './plan.js';
+import { analysisDue, freshRequest, msUntilKst } from './plan.js';
 import {
   addCard,
   expireCard,
@@ -74,7 +70,7 @@ function loadState() {
   }
 }
 function saveState(patch) {
-  const s = { ...loadState(), ...patch }; // 다른 칸(lastHandledAt·coinBt)을 지우지 않게 합친다
+  const s = { ...loadState(), ...patch }; // 다른 칸을 지우지 않게 합친다
   mkdirSync(dirname(config.statePath), { recursive: true });
   writeFileSync(config.statePath, JSON.stringify(s));
 }
@@ -103,7 +99,8 @@ function readJsonFile(path, what) {
 async function writeDigest({ run, cards, why }) {
   const st = await loadStatuses();
   const now = Date.now();
-  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), bt: readJsonFile(config.strategiesSummary, '과거 시험 요약'), coinBt: readJsonFile(config.coinSummary, '코인 과거 시험 요약'), coinBtRun: loadState().coinBt || null, coinPaper: readJsonFile(config.coinPaperSummary, '코인 모의 직원 결과'), coinPaperRun: loadState().coinPaper || null, code: config.code, now });
+  const coinRuns = readJsonFile(join(config.coinDataDir, 'runs.json'), '코인 프로그램 상태');
+  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), bt: readJsonFile(config.strategiesSummary, '과거 시험 요약'), coinBt: readJsonFile(join(config.coinDataDir, 'backtest', 'coin_summary.json'), '코인 과거 시험 요약'), coinBtRun: coinRuns?.backtest || null, coinPaper: readJsonFile(join(config.coinDataDir, 'coinpaper', 'summary.json'), '코인 모의 직원 결과'), coinPaperRun: coinRuns?.paper || null, coinCode: coinRuns?.code || null, code: config.code, now });
   const secrets = secretValues();
   const markdown = scrubSecrets(digestMarkdown(data), secrets);
   await saveDigest({ at: now, why, markdown, data: JSON.parse(scrubSecrets(JSON.stringify(data), secrets)) });
@@ -115,81 +112,6 @@ async function refreshDigest(why) {
   const at = await writeDigest({ run, cards, why });
   await saveAgentStatus({ lastDigestAt: at, errors: recentErrors });
   log(`디지스트 새로 (${why})`);
-}
-
-// ---------------------------------------------------------------- 코인 과거 시험 (자식 프로세스)
-
-const fileTime = (path) => {
-  try {
-    return existsSync(path) ? statSync(path).mtimeMs : 0;
-  } catch {
-    return 0;
-  }
-};
-
-// worker 의 `npm run backtest`·`npm run coinpaper` 와 같은 프로그램을 따로 띄운다 (가져오지 않음 → 여기서 멈추거나 메모리를 많이 써도 개선 분석에 안 섞임).
-// 키 없음·주문 없음·Firestore 없음. 결과는 worker/data/ 아래 파일 (실패하면 예전 파일 그대로). 상태는 노트북 state 파일의 stateKey 칸.
-function runWorkerChild({ cli, timeoutMin, stateKey, label, repeatQuiet = false }, trigger) {
-  const failedBefore = loadState()[stateKey]?.ok === false;
-  const startedAt = Date.now();
-  return new Promise((done) => {
-    execFile(process.execPath, [cli], { cwd: dirname(dirname(cli)), timeout: timeoutMin * 60_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
-      const ms = Date.now() - startedAt;
-      const message = scrubSecrets(err ? lastLine(stderr) || lastLine(err.killed ? `${timeoutMin}분 넘게 걸려 멈춤` : err.message) : lastLine(stdout), secretValues());
-      const result = { at: startedAt, ok: !err, ms, trigger, message };
-      saveState({ [stateKey]: result });
-      if (err && !(repeatQuiet && failedBefore)) noteError(label, new Error(message)); // 매시간 같은 실패로 오류 목록(10개)을 채우지 않게
-      else if (err) log(`[오류 반복] ${label}: ${message}`);
-      else log(`${label} 끝 (${trigger}, ${Math.round(ms / 1000)}초): ${message}`);
-      done(result);
-    });
-  });
-}
-
-const runCoinBacktest = (trigger) => runWorkerChild({ cli: config.coinBacktestCli, timeoutMin: COIN_BT_TIMEOUT_MIN, stateKey: 'coinBt', label: '코인 과거 시험' }, trigger);
-
-// 코인 모의 직원 (매시간). 실패해도 다음 시간에 다시 (통과 규칙표가 없으면 업비트에 안 묻고 바로 끝남)
-async function runCoinPaper(trigger) {
-  if (!existsSync(config.coinPaperCli)) {
-    saveState({ coinPaper: { at: Date.now(), ok: false, ms: 0, trigger, message: '노트북에 worker/src/coinpaper-cli.js 가 없어요 ([업데이트] 필요)' } });
-    return;
-  }
-  await runWorkerChild({ cli: config.coinPaperCli, timeoutMin: COIN_PAPER_TIMEOUT_MIN, stateKey: 'coinPaper', label: '코인 모의 직원', repeatQuiet: true }, trigger);
-}
-
-// 외국 코인 뉴스: 줄(enqueue) 밖에서 3분마다. 앞의 것이 안 끝났으면 건너뛴다. 실패는 상태가 바뀔 때만 적는다.
-let newsBusy = false;
-let newsOk = null;
-function readCoinNews() {
-  if (newsBusy || !existsSync(config.coinNewsCli)) return;
-  newsBusy = true;
-  execFile(process.execPath, [config.coinNewsCli], { cwd: dirname(dirname(config.coinNewsCli)), timeout: 60_000 }, (err, stdout, stderr) => {
-    newsBusy = false;
-    const ok = !err;
-    if (ok !== newsOk) (ok ? log(`외국 코인 뉴스 읽기 정상: ${lastLine(stdout)}`) : noteError('외국 코인 뉴스', new Error(lastLine(stderr) || err.message)));
-    newsOk = ok;
-  });
-}
-
-function everyHour(minuteOfHour, name, fn) {
-  const arm = () =>
-    setTimeout(() => {
-      enqueue(name, fn);
-      arm();
-    }, msUntilMinuteOfHour(minuteOfHour) + 5_000);
-  arm();
-}
-
-async function coinBacktestIfDue(trigger) {
-  const due = coinBacktestDue({ summaryAt: fileTime(config.coinSummary), lastTryAt: loadState().coinBt?.at || 0 });
-  if (!due) return false;
-  if (!existsSync(config.coinBacktestCli)) {
-    saveState({ coinBt: { at: Date.now(), ok: false, ms: 0, trigger, message: '노트북에 worker/src/backtest-cli.js 가 없어요 ([업데이트] 필요)' } });
-    return false;
-  }
-  log(`코인 과거 시험 시작 (${trigger})`);
-  await runCoinBacktest(trigger);
-  return true;
 }
 
 // ---------------------------------------------------------------- 하루 개선 분석
@@ -283,22 +205,8 @@ async function main() {
 
   every(RUN_AT_MIN, '15:40 분석', () => catchUp('laptop'));
   for (const m of DIGEST_REFRESH_MIN) every(m, '디지스트 새로', () => refreshDigest('개발 세션 전'));
-  every(COIN_BT_AT_MIN, '05:20 코인 과거 시험', async () => {
-    if (await coinBacktestIfDue('daily')) await runCoinPaper('과거 시험 뒤'); // 새로 통과한 규칙표가 있으면 바로 시작
-  });
-  everyHour(COIN_PAPER_AT_MIN_OF_HOUR, '매시간 코인 모의 직원', () => runCoinPaper('hourly'));
-
-  readCoinNews();
-  setInterval(readCoinNews, COIN_NEWS_EVERY_MIN * 60_000);
-
   await enqueue('켤 때 따라잡기', () => catchUp('catchup'));
   await enqueue('켤 때 디지스트', () => refreshDigest('켤 때'));
-  // 켤 때 결과가 없거나 오래됐으면 한 번 (끝나면 디지스트를 다시 써서 바로 보이게)
-  enqueue('켤 때 코인 과거 시험·모의 직원', async () => {
-    const ran = await coinBacktestIfDue('startup');
-    await runCoinPaper('startup');
-    if (ran) await refreshDigest('코인 과거 시험 뒤');
-  });
   log(`매일 개선 루프 프로그램 시작. 원자료 ${config.reviewDir}`);
 }
 

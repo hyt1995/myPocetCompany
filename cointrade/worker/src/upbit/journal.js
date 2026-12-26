@@ -1,4 +1,4 @@
-// 실제 주문 장부 (노트북 파일 worker/data/upbit/journal.json).
+// 실제 주문 장부 (노트북 파일 cointrade/worker/data/upbit/journal.json).
 // Firestore 는 열려 있어서 믿지 않는다: 같은 명령을 다시 실행하지 않기, 하루 매수 한도는 이 파일로만 판단한다.
 // 주문을 보내기 '전에' 적는다. 파일이 깨졌으면 빈 장부로 시작하지 않고 주문을 막는다.
 

@@ -1,0 +1,159 @@
+'use client';
+
+// 전략(직원) 목록과 고치기. 여기서는 전략만 저장한다. 저장하면 노트북 mpc-coin 이 받아 과거 시험 → 모의매매를 다시 한다.
+
+import { useState } from 'react';
+import { describeRules, validateRules } from '../rules.mjs';
+import { formatTime } from '../core/client';
+import { cls, pct, won } from './format';
+import RuleEditor from './RuleEditor';
+
+const STATUS = {
+  running: '모의매매 중', off: '꺼짐', ended: '모의 탈락 → 꺼짐', waiting: '과거 시험 기다리는 중', rejected: '과거 시험 탈락 → 모의 안 함', bad: '전략 검사 실패 → 실행 안 함',
+};
+const RANK = { running: 0, waiting: 1, bad: 2, ended: 3, rejected: 4, off: 5 };
+
+// 노트북 결과는 '그 버전'의 것만 보여 준다. 방금 고쳤거나 켰으면 아직 옛 결과라서 기다리는 중으로 본다.
+export function viewOf(m, results) {
+  const r = results?.members?.[m.id] || {};
+  const v = m.rulesVersion || 1;
+  const bt = r.bt?.version === v ? r.bt : null;
+  const paper = r.paper?.version === v && r.paper.activatedAt === (m.activatedAt || 0) ? r.paper : null;
+  let status = r.status || 'waiting';
+  if (!m.active) status = 'off';
+  else if (status === 'off' || (['running', 'ended'].includes(status) && !paper) || (status === 'rejected' && !bt)) status = 'waiting';
+  return { status, why: r.why || '', bt, paper };
+}
+
+function Member({ m, view, busy, act, api }) {
+  const [open, setOpen] = useState(false);
+  const [edit, setEdit] = useState(false);
+  const [versions, setVersions] = useState(null);
+  const { status, bt, paper } = view;
+  const valid = validateRules(m.rules);
+  const copy = () => {
+    const name = window.prompt('새 직원 이름을 적어 주세요. 꺼진 채로 만들어져요.', `${m.name} 2`);
+    if (name) act('복사했어요. 새 직원을 고친 뒤 켜 주세요.', { action: 'copyMember', memberId: m.id, name });
+  };
+  const toggle = () => {
+    if (!m.active || window.confirm(`${m.name} 의 모의매매를 끌까요? 다시 켜면 성적을 처음부터 새로 재요.`)) act(m.active ? '껐어요.' : '켰어요. 노트북이 곧 시작해요.', { action: 'setActive', memberId: m.id, active: !m.active });
+  };
+  return (
+    <div style={{ borderTop: '1px solid rgba(128,128,128,.25)', padding: '10px 0' }}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ all: 'unset', cursor: 'pointer', display: 'block', width: '100%' }}>
+        <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 15 }}>
+          <b>{open ? '▾' : '▸'} {m.name}</b>
+          <b className={cls(paper?.won)} style={{ whiteSpace: 'nowrap' }}>{paper?.n ? won(paper.won) : '거래 0'}</b>
+        </span>
+        <span className="hint" style={{ display: 'block', fontSize: 13, margin: '2px 0 0' }}>
+          {STATUS[status]} · 모의 {paper?.n || 0}번 평균 {pct(paper?.avg)} · 과거 시험 {bt ? `${bt.verdict} ${pct(bt.avg)}` : '없음'}
+        </span>
+      </button>
+      {open && (
+        <div style={{ marginTop: 8, fontSize: 14 }}>
+          {view.why && <p className="msg error">{view.why}</p>}
+          {m.why && <p className="hint">{m.why}</p>}
+          <b>전략 v{m.rulesVersion || 1}</b>
+          <div style={{ margin: '4px 0 10px' }}>
+            {(valid.ok ? describeRules(valid.rules) : valid.problems).map((t, i) => <div key={i} style={{ paddingLeft: t.startsWith('·') ? 10 : 0 }}>{t}</div>)}
+          </div>
+          {bt && (
+            <p style={{ margin: '0 0 8px' }}>
+              <b>과거 시험 {bt.verdict}</b> ({bt.days}일, 거래 {bt.n}번)
+              <br />
+              거래당 평균 <b className={cls(bt.avg)}>{pct(bt.avg)}</b> · 아무 때나 샀다면 {pct(bt.base)} · 최근 1년 <b className={cls(bt.recent)}>{pct(bt.recent)}</b>
+            </p>
+          )}
+          {paper && (
+            <div style={{ marginBottom: 8 }}>
+              <b>모의매매</b> ({formatTime(paper.startAt)}부터) {paper.verdict}
+              {paper.open.length > 0 && <div>보유: {paper.open.map((o) => `${o.coin} ${pct(o.net)}`).join(', ')}</div>}
+              {paper.recent.map((t) => (
+                <div key={`${t.coin}${t.at}`} className="hint" style={{ fontSize: 13, margin: 0 }}>{formatTime(t.at)} {t.coin} <span className={cls(t.net)}>{pct(t.net)}</span> · {t.reason}</div>
+              ))}
+            </div>
+          )}
+          {edit ? (
+            <RuleEditor member={m} busy={busy} onCancel={() => setEdit(false)} onSave={async (rules, reason) => {
+              if (await act('저장했어요. 노트북이 과거 시험부터 다시 해요. 몇 분 뒤 새로고침해 주세요.', { action: 'saveRules', memberId: m.id, rules, reason, version: m.rulesVersion || 1 })) setEdit(false);
+            }} />
+          ) : (
+            <div className="row">
+              <button type="button" disabled={busy} onClick={() => setEdit(true)}>전략 고치기</button>
+              <button type="button" className="secondary" disabled={busy} onClick={copy}>복사</button>
+              <button type="button" className="secondary" disabled={busy} onClick={toggle}>{m.active ? '끄기' : '켜기'}</button>
+            </div>
+          )}
+          {m.active && status === 'ended' && !edit && (
+            <button type="button" className="secondary" disabled={busy} style={{ width: '100%', marginTop: 6 }} onClick={() => act('다시 시작해요.', { action: 'setActive', memberId: m.id, active: true })}>
+              모의매매 처음부터 다시
+            </button>
+          )}
+          {(m.rulesVersion || 1) > 1 && (
+            <details style={{ marginTop: 8 }} onToggle={(e) => e.currentTarget.open && !versions && api(`/api/coins?versions=${m.id}`).then((r) => setVersions(r.versions)).catch(() => setVersions([]))}>
+              <summary className="hint">고친 기록</summary>
+              {(versions || []).map((v) => <div key={v.version} className="hint" style={{ fontSize: 13 }}>v{v.version} · {formatTime(v.savedAt)} · {v.reason || '이유 없음'}</div>)}
+            </details>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function Strategies({ members, results, online, api, reload }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const act = async (done, body) => {
+    setBusy(true); setMsg(''); setErr('');
+    try {
+      await api('/api/coins', { method: 'POST', body: JSON.stringify(body) });
+      await reload();
+      setMsg(done);
+      return true;
+    } catch (e) {
+      setErr(e.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const list = members.map((m) => ({ m, view: viewOf(m, results) }))
+    .sort((a, b) => RANK[a.view.status] - RANK[b.view.status] || (b.view.paper?.won ?? -Infinity) - (a.view.paper?.won ?? -Infinity) || (b.view.bt?.avg ?? -Infinity) - (a.view.bt?.avg ?? -Infinity));
+  const live = list.filter((x) => RANK[x.view.status] <= 2);
+  const rest = list.filter((x) => RANK[x.view.status] > 2);
+  const badFeeds = Object.entries(results?.feeds || {}).filter(([, ok]) => !ok).map(([k]) => k);
+  const warns = [
+    ...Object.values(results?.jobs || {}).filter((j) => j && !j.ok).map((j) => j.message),
+    ...(results?.problems || []),
+    ...(badFeeds.length ? [`못 읽는 외국 뉴스: ${badFeeds.join(', ')}`] : []),
+  ];
+  const row = ({ m, view }) => <Member key={`${m.id}-${m.rulesVersion}`} m={m} view={view} busy={busy} act={act} api={api} />;
+  return (
+    <section className="panel ask">
+      <h2>전략 {members.length}개 (모의 {list.filter((x) => x.view.status === 'running').length}개 도는 중)</h2>
+      <p className="hint">
+        가짜 돈으로 한 번에 {won(results?.krwPerTrade || 1000000)}씩 사는 시험이에요. 비용을 뺀 값이고, 진 전략은 자동으로 꺼져요.
+        {results?.paperAt ? ` 마지막 계산 ${results.paperAt}` : ''}
+      </p>
+      {!online && <p className="msg error">노트북 프로그램(mpc-coin)이 연결 안 됨. 전략은 저장되지만 계산은 켜진 뒤에 해요.</p>}
+      {warns.length > 0 && (
+        <details>
+          <summary className="hint">⚠ 자료 문제 {warns.length}가지</summary>
+          {warns.map((w) => <p key={w} className="hint">{w}</p>)}
+        </details>
+      )}
+      {msg && <p className="msg">{msg}</p>}
+      {err && <p className="msg error">{err}</p>}
+      {!members.length && <p className="hint">아직 전략이 없어요. 노트북에서 mpc-coin 을 처음 켜면 기본 전략이 만들어져요.</p>}
+      {live.map(row)}
+      {rest.length > 0 && (
+        <details style={{ marginTop: 10 }}>
+          <summary>쉬는 전략 {rest.length}개</summary>
+          {rest.map(row)}
+        </details>
+      )}
+    </section>
+  );
+}

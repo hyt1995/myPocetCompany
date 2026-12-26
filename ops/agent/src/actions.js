@@ -2,7 +2,7 @@
 // createRunner 에 exec 등을 넣어 만들기 때문에 테스트에서는 가짜로 바꿔 끼울 수 있다.
 
 import { DEPLOY_BRANCH } from '../../protocol.mjs';
-import { changedApps, needsInstall, selfChanged, selfCheckFiles, summarizePm2, tailLines } from './plan.js';
+import { ENV_FROM, changedApps, needsInstall, pickEnv, selfChanged, selfCheckFiles, summarizePm2, tailLines } from './plan.js';
 
 export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const repo = config.repoDir;
@@ -17,6 +17,14 @@ export function createRunner({ config, exec, fs, sleep = (ms) => new Promise((r)
     const names = (await pm2List()).map((p) => p.name);
     if (names.includes(app.name)) return 'registered';
     const dir = `${repo}/${app.dir}`;
+    const src = ENV_FROM[app.dir];
+    if (src && !fs.existsSync(`${dir}/.env`) && fs.existsSync(`${repo}/${src.from}`)) {
+      const picked = pickEnv(fs.readFileSync(`${repo}/${src.from}`, 'utf8'), src.keys);
+      if (/^\s*FIREBASE_API_KEY\s*=\s*\S/m.test(picked)) {
+        fs.writeFileSync(`${dir}/.env`, `${picked}\n`, { mode: 0o600 });
+        lines.push(`[${app.name}] ${src.from} 에서 필요한 설정만 옮겨 ${app.dir}/.env 를 만들었어요.`);
+      }
+    }
     if (!fs.existsSync(`${dir}/.env`)) {
       lines.push(`[${app.name}] 아직 노트북에 설정 파일이 없어서 켜지 않았어요 (${app.dir}/.env 를 만든 뒤 [켜기]).`);
       return 'no-env';

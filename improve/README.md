@@ -14,10 +14,7 @@
   → daily.mjs planDaily (예전 사이트 runDaily 의 계산 그대로): 거래 펼치기 → 손실 원인 → 직원 요약 → 제안 → 카드 고르기(최대 3장)
   → mpc_imp_cards (카드), mpc_imp_runs/{날짜} (요약), mpc_imp_status/run (잠금), mpc_imp_digest/latest (디지스트), mpc_imp_status/agent (상태)
   05:50·18:40·카드 결정 뒤: 디지스트의 카드·프로그램 상태만 새로 (06:00·19:00 개발 세션이 본다)
-  05:20 (매일, 코인은 휴장 없음): 코인 규칙표 과거 시험 `worker/src/backtest-cli.js` 를 자식 프로세스로 (업비트 공개 캔들, 키·주문·Firestore 없음).
-  결과 파일이 20시간 안이면 건너뜀, 실패하면 6시간 동안 다시 안 함, 20분 넘으면 멈춤. 켤 때도 같은 판단. 상태(시각·성공·한 줄)는 `improve/agent/data/state.json` → 디지스트 0-3.
-  매시간 :03 (+ 켤 때·05:20 과거 시험 뒤): 코인 모의 직원 `worker/src/coinpaper-cli.js` 를 자식 프로세스로 (과거 시험 '통과' 규칙표만, 시작 시각 뒤 업비트 봉으로 모의매매,
-  주문·키·Firestore 없음, 통과 규칙표가 없으면 업비트에 안 묻고 끝, 5분 제한). 결과 `worker/data/coinpaper/summary.json` → 디지스트 0-4 (디지스트를 따로 다시 쓰지 않음).
+  코인 과거 시험·모의매매는 노트북 `mpc-coin`(`cointrade/worker`)이 한다. 여기서는 결과 파일(`cointrade/worker/data/`)만 읽어 디지스트 0-3·0-4 에 싣는다.
   디지스트 맨 위 '노트북 코드': mpc-improve·mpc-stock·mpc-market 이 켤 때의 git 커밋 7자리 (.git 파일만 읽음, 상태 문서에 같이 씀 → 읽기·쓰기 추가 0). GitHub main 맨 위와 다르면 [업데이트] 가 안 들어간 것 (2026-12-26).
 사이트 /improve [승인] → 전략: stocktrade saveRules(새 버전, by improve-card, 카드 만든 버전과 같을 때만)
                      → 시장조사: marketwatch saveSettings(새 버전)
@@ -28,7 +25,7 @@
 ## 파일
 | 파일 | 내용 |
 | --- | --- |
-| `protocol.mjs` | 컬렉션, 기간·한도 숫자, 카드 종류·상태, 손실 원인 이름, 노트북 일정(15:40·05:50·18:40·코인 과거 시험 05:20) |
+| `protocol.mjs` | 컬렉션, 기간·한도 숫자, 카드 종류·상태, 손실 원인 이름, 노트북 일정(15:40·05:50·18:40) |
 | `analyze.mjs` | 순수 계산: `roundTrip` `lossCauses` `summarize` `strategyProposals` `researchProposals` `devProposals` `planCards` |
 | `daily.mjs` | 순수 계산: `planDaily` (하루 분석 한 번 = 요약 + 카드 + 만료) |
 | `digest.mjs` | 순수: 디지스트 자료·마크다운, 비밀값 가리기, `/api/improve/digest` 응답(`serveDigest`) |

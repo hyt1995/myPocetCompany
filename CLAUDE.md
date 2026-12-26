@@ -22,8 +22,6 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   기존 파이썬 봇(선물·레버리지·물타기)은 쓰지 않고 새로 만들었다. RSI·이동평균 계산은 기존 GetRSI/GetMA와 같은 값 (테스트로 확인).
   순수 로직(indicators, strategy, paper, signature)은 외부 의존 없이 `cd worker && npm test` 로 테스트한다.
   바이낸스 실전 주문은 기본 테스트넷(`BINANCE_TESTNET=true`), 실전 허용 기본 꺼짐 — 노트북 `.env`에서만 바꿀 수 있다.
-  코인 과거 시험(`npm run backtest`, 업비트 공개 캔들)·코인 모의 직원(`npm run coinpaper`, 과거 시험 '탈락'만 빼고 시작 시각 뒤 업비트 봉으로, 진 직원 자동 끔)·외국 뉴스(`npm run coinnews`, 3분마다)은 mpc-worker 와 따로,
-  노트북 mpc-improve 가 자식 프로세스로 띄운다 (05:20·매시간 :03). 주문·키·Firestore 없음, 결과는 `worker/data/` 파일 → 디지스트 0-3·0-4.
   **폴링하지 않는다:** 명령·직원 설정은 Firestore 리스너로 받고, 자동 실행은 직원별 알람(타이머). 연결 신호만 5분마다.
   DB 무료 한도(읽기 5만/쓰기 2만 per day)를 focus-app 과 같이 쓰므로, 주기적으로 읽는 코드를 넣지 않는다.
 - 전략 = 규칙표(JSON). 노트북 프로그램이 할 수 있는 일은 `lib/capabilities.js` = `worker/src/capabilities.js` (같은 파일, 같이 고친다) 한 곳에 정의.
@@ -47,9 +45,10 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   사는 순간(선택) `entry.setup: orb` = 시가 범위 돌파 (토스 1분봉 → 5분봉, day-trader-skill-kr 진입 타이머를 옮긴 `stocktrade/setups.mjs`, 출처 `stocktrade/THIRD_PARTY_NOTICES.md`).
   직원은 실제 주문을 내지 않는다. 테스트 `npm run test:stocktrade`.
 
-- 업비트 코인 실제 매매: `cointrade/` (별도 모듈, `/coins`) + 노트북 `worker/src/upbit/` (mpc-worker 안, 바이낸스와 따로). **사장님 버튼의 시장가 매수·매도만**, 자동 매매 없음, 기본 꺼짐.
-  확인창 → `COMMAND_SIGNING_SECRET` 서명 → 노트북이 서명·5분·`UPBIT_LIVE_ENABLED`(기본 false)·1번/하루 매수 한도·가격 2%·잔고를 확인 → 한 번만 보냄 (재전송 없음, 명령 id = 업비트 identifier).
-  한도·중복 판단은 Firestore 가 아니라 노트북 장부 `worker/data/upbit/journal.json`. 업비트 키는 노트북 `worker/.env` 에만 (허용 IP). 테스트 `npm run test:cointrade` + worker `npm test`.
+- 코인 매매(업비트): `cointrade/` (별도 모듈, `/coins`) + 노트북 프로그램 `cointrade/worker` (pm2 `mpc-coin`). **사이트는 전략(규칙표)만 고치고, 시세·외국 뉴스·과거 시험·모의매매·주문은 전부 노트북이 한다** (AI 안 씀).
+  전략 형식·할 수 있는 일은 `cointrade/rules.mjs` 한 곳 (편집 화면·저장 검사·노트북 실행 검사 공용). 저장하면 노트북이 리스너로 받아 과거 시험 → 모의를 다시 한다.
+  실제 주문은 **사장님 버튼의 시장가 매수·매도만**, 자동 매매 없음, 기본 꺼짐: 확인창 → `COMMAND_SIGNING_SECRET` 서명 → 노트북이 서명·5분·`UPBIT_LIVE_ENABLED`(기본 false)·한도·가격 2%·잔고 확인 → 한 번만 보냄 (재전송 없음, 명령 id = 업비트 identifier).
+  한도·중복 판단은 노트북 장부 `cointrade/worker/data/upbit/journal.json`. 업비트 키는 노트북 `cointrade/worker/.env` 에만 (허용 IP). 테스트 `npm run test:cointrade`.
 
 - 매일 개선 루프: `improve/` (별도 모듈, `/improve`). **계산은 노트북 프로그램 `improve/agent` (pm2 `mpc-improve`)** 가 장 운영일 15:40 에 한다
   (꺼져 있었으면 켤 때 따라잡음, `/improve` [지금 분석] 은 `mpc_imp_status/request` 리스너). 원자료 14일(장중 하루 기록·모의 체결의 entryContext)은
@@ -113,7 +112,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 시장조사 프로그램: `mpc_rsh_runs` (조사 1번 = 문서 1개: 키워드·결과 rows·진행 cursor) — `research/` 모듈만 쓴다
 - 국내 주식 매매: `mpc_stk_members` (+ `versions/v*`), `mpc_stk_ledger`, `mpc_stk_positions`, `mpc_stk_trades`, `mpc_stk_commands`, `mpc_stk_account/live`, `mpc_stk_status/worker` — `stocktrade/` 모듈만 쓴다.
   장중 하루 기록(5분 가격·후보·분위기·직원별 매수/안 산 이유)과 모의 체결 사본은 **노트북 파일** `stocktrade/worker/data/review/{days,fills}/` (14일, `stocktrade/review.mjs`). `mpc_stk_days` 는 12/18 부터 안 씀 (예전 문서는 처음 한 번 파일로 옮길 때만 읽음)
-- 업비트 코인 매매: `mpc_coin_commands`, `mpc_coin_trades` (문서 id = 명령 id), `mpc_coin_status/{worker|account}` — `cointrade/`·`worker/src/upbit/` 만 쓴다
+- 코인 매매: `mpc_coin_members` (전략, + `versions/v*`), `mpc_coin_commands`, `mpc_coin_trades` (문서 id = 명령 id), `mpc_coin_status/{worker|account|strategies}` — `cointrade/` 모듈만 쓴다
 - 시장 현황판: `mpc_mw_latest/{coin|stock|brief}`, `mpc_mw_snapshots`, `mpc_mw_briefs`, `mpc_mw_status/{collector|request}`, `mpc_mw_settings/{current|v*}` — `marketwatch/` 모듈만 쓴다 (매매 프로그램은 읽기만)
 - 매일 개선 루프: `mpc_imp_cards` (제안 카드), `mpc_imp_runs/{날짜}` (하루 분석 요약), `mpc_imp_digest/latest` (디지스트), `mpc_imp_status/{run|request|agent}` (잠금·노트북 요청·노트북 상태) — `improve/` 모듈만 쓴다.
   주식·현황판 자료는 각 모듈의 공개 입구로만 읽고 바꾼다 (사이트 `stocktrade/index.js`·`marketwatch/index.js`, 노트북 `stocktrade/laptop.mjs`·`marketwatch/laptop.mjs` ← `improve/core/laptop.mjs`)
@@ -145,7 +144,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `board/` = 회사 게시판 (글 저장·목록·화면, 마크다운 표시기). 구조는 `board/README.md`.
 - `ops/` = 노트북 관리 (첫 화면 [노트북 관리] 칸: 업데이트=git pull→바뀐 프로그램만 재시작, 켜기·끄기·재시작·에러 보기·되돌리기). 구조는 `ops/README.md`.
   노트북 쪽은 `ops/agent/` (pm2 `mpc-ops`, 매매 프로그램과 따로). 정해진 버튼만, 서명 확인, 업데이트는 `main` 만.
-  관리 대상은 항상 `mpc-worker`·`mpc-market`·`mpc-stock`·`mpc-improve` (`ops/agent/src/plan.js` 의 `KNOWN_APPS`, 다른 모듈 파일 의존은 `APP_DEPS`). pm2 에 없으면 그 폴더 `.env` 가 있을 때 [켜기]로 처음 등록.
+  관리 대상은 항상 `mpc-worker`·`mpc-market`·`mpc-stock`·`mpc-improve`·`mpc-coin` (`ops/agent/src/plan.js` 의 `KNOWN_APPS`, 다른 모듈 파일 의존은 `APP_DEPS`). pm2 에 없으면 그 폴더 `.env` 가 있을 때 [켜기]로 처음 등록.
   첫 화면(`app/page.jsx`)은 `ops/client.js` 만 가져오고(경계 검사 예외 목록에 있음), 칸 전체가 오류 경계라 여기서 오류가 나도 첫 화면은 정상.
 - `secretary/` = 비서 (명령 전달·명령·결과표·일정·지침). 구조는 `secretary/README.md`.
 - 모듈끼리는 공개 입구만: 마케팅 → `research/index.js`·`research/client.js`·`board/index.js`·`board/client.js`,
@@ -158,7 +157,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - `marketwatch/` = 시장 현황판 (수집기·화면·AI 분석·조사 설정). 구조는 `marketwatch/README.md`. 게시판은 `board/index.js` 공개 입구로만.
 - `stocktrade/` = 국내 주식 매매 (노트북 프로그램·화면·규칙표·실제 주문). 구조는 `stocktrade/README.md`. 시장 현황판 문서는 읽기만 (컬렉션 이름은 `MARKET_DOCS`).
 - `improve/` = 매일 개선 루프 (손실 원인·제안 카드·디지스트). 구조는 `improve/README.md`.
-- `cointrade/` = 업비트 코인 실제 매매 (화면·API·서명·약속). 구조는 `cointrade/README.md`.
+- `cointrade/` = 업비트 코인 매매 (전략 편집 화면·노트북 프로그램·주문). 구조는 `cointrade/README.md`.
 - 컬렉션 접두사: 마케팅 `mpc_mkt_`, 시장조사 `mpc_rsh_`, 게시판 `mpc_board_`, 노트북 관리 `mpc_ops_`, 비서 `mpc_sec_`, 시장 현황판 `mpc_mw_`, 국내 주식 매매 `mpc_stk_`, 개선 루프 `mpc_imp_`, 업비트 코인 매매 `mpc_coin_`. 공용 `COL` 에 넣지 않는다.
 - Vercel Cron: `vercel.json` → `/api/market/cron/analyze-1·2·3` (시장 현황판 AI 분석, 한국 08:50·12:20·16:20, 2시간 안 재실행 무시),
   `/api/marketing/cron/[job]`. (매일 개선 분석 크론은 12/18 에 없앰 — 노트북 mpc-improve 가 15:40 에 한다) 브리핑 weekly·weekly-2·weekly-3 (월 06·07·08시 한국, 함수 300초 안에서 이어서 진행), 검색어 기록 trends-1·2·3 (매일 09·15·21시).

@@ -1,8 +1,9 @@
-// /coins 화면 데이터와 노트북 명령. 업비트 키는 쓰지 않는다 (주문은 허용 IP 가 등록된 노트북에서만).
+// /coins 화면 데이터, 전략 저장, 노트북 명령. 업비트 키는 쓰지 않는다 (주문은 허용 IP 가 등록된 노트북에서만).
 
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, runTransaction, setDoc } from 'firebase/firestore';
 import { httpError, requireDb } from '../core/server';
 import { COLLECTIONS, COMMAND_TTL_MS, WORKER_ONLINE_MS, checkOrder, marketOf } from '../protocol.mjs';
+import { validateRules } from '../rules.mjs';
 import { sign } from '../signing.mjs';
 
 const secretOf = () => process.env.COMMAND_SIGNING_SECRET || '';
@@ -20,16 +21,74 @@ const publicCommand = (c) => ({
 });
 
 export async function getOverview() {
-  const [worker, account, paper, trades, commands] = await Promise.all([
+  const [worker, account, results, members, trades, commands] = await Promise.all([
     one(COLLECTIONS.status, 'worker'),
     one(COLLECTIONS.status, 'account'),
-    one(COLLECTIONS.status, 'paper'),
+    one(COLLECTIONS.status, 'strategies'),
+    getDocs(collection(requireDb(), COLLECTIONS.members)).then((s) => s.docs.map((d) => ({ ...d.data(), id: d.id }))),
     recent(COLLECTIONS.trades, 'at', 15),
     recent(COLLECTIONS.commands, 'createdAt', 12),
   ]);
   const online = Boolean(worker?.lastSeenAt && Date.now() - worker.lastSeenAt < WORKER_ONLINE_MS);
-  return { worker: { ...(worker || {}), online }, account, paper, trades, commands: commands.map(publicCommand), canSign: Boolean(secretOf()) };
+  return { worker: { ...(worker || {}), online }, account, results, members, trades, commands: commands.map(publicCommand), canSign: Boolean(secretOf()) };
 }
+
+// ---------------------------------------------------------------- 전략 (직원). 계산은 노트북이 한다: 저장하면 mpc-coin 이 바로 받아 과거 시험 → 모의매매
+
+const memberRef = (id) => {
+  if (!/^[\w-]{1,60}$/.test(String(id || ''))) throw httpError(400, '직원을 고르지 않았어요.');
+  return doc(requireDb(), COLLECTIONS.members, id);
+};
+async function editMember(id, fn) {
+  const ref = memberRef(id);
+  return runTransaction(requireDb(), async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw httpError(404, '직원을 찾지 못했어요.');
+    return fn(tx, ref, snap.data());
+  });
+}
+
+export async function saveRules({ memberId, rules, reason, version }) {
+  const v = validateRules(rules);
+  if (!v.ok) throw httpError(400, `전략 검사 실패: ${v.problems.join(' ')}`);
+  return editMember(memberId, (tx, ref, m) => {
+    if ((m.rulesVersion || 1) !== Number(version)) throw httpError(409, '그 사이 전략이 바뀌었어요. 새로고침한 뒤 다시 고쳐 주세요.');
+    if (JSON.stringify(v.rules) === JSON.stringify(validateRules(m.rules).rules)) throw httpError(400, '바뀐 내용이 없어요.');
+    const next = (m.rulesVersion || 1) + 1;
+    const now = Date.now();
+    tx.set(doc(ref, 'versions', `v${next}`), { version: next, rules: v.rules, reason: String(reason || '').slice(0, 300), savedAt: now });
+    tx.update(ref, { rules: v.rules, rulesVersion: next, updatedAt: now });
+    return { version: next };
+  });
+}
+
+// 켜면 그때부터 모의 성적을 새로 잰다 (꺼 둔 동안을 성적에 넣지 않게)
+export const setActive = ({ memberId, active }) => editMember(memberId, (tx, ref) => {
+  tx.update(ref, active ? { active: true, activatedAt: Date.now() } : { active: false });
+  return { active: Boolean(active) };
+});
+
+export async function copyMember({ memberId, name }) {
+  const id = `coin-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const nm = String(name || '').trim().slice(0, 40);
+  if (!nm) throw httpError(400, '새 직원 이름을 적어 주세요.');
+  return editMember(memberId, (tx, ref, m) => {
+    const v = validateRules(m.rules);
+    if (!v.ok) throw httpError(400, '이 직원의 전략이 검사에 떨어져서 복사할 수 없어요.');
+    const now = Date.now();
+    const to = memberRef(id);
+    tx.set(to, { name: nm, group: m.group || '', why: `${m.name} 를 복사`, control: false, presetId: m.presetId || null, rules: v.rules, rulesVersion: 1, active: false, activatedAt: now, createdAt: now });
+    tx.set(doc(to, 'versions', 'v1'), { version: 1, rules: v.rules, reason: `${m.name} 복사`, savedAt: now });
+    return { id };
+  });
+}
+
+export async function getVersions(id) {
+  const snap = await getDocs(query(collection(memberRef(id), 'versions'), orderBy('version', 'desc'), limit(20)));
+  return { versions: snap.docs.map((d) => d.data()) };
+}
+
+// ---------------------------------------------------------------- 실제 주문
 
 async function upbitPublic(path) {
   let res;

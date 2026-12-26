@@ -13,12 +13,18 @@ export function parseApps(text) {
 }
 
 // 노트북에서 도는 프로그램 (항상 관리). .env 의 MANAGED_APPS 는 여기에 더한다.
-export const KNOWN_APPS = 'mpc-worker:worker,mpc-market:marketwatch/collector,mpc-stock:stocktrade/worker,mpc-improve:improve/agent';
+export const KNOWN_APPS = 'mpc-worker:worker,mpc-market:marketwatch/collector,mpc-stock:stocktrade/worker,mpc-improve:improve/agent,mpc-coin:cointrade/worker';
+
+// 처음 켤 때 .env 가 없으면 이미 있는 .env 에서 필요한 칸만 옮겨 만든다 (노트북 안에서만, 값은 기록에 안 남김).
+// 실전 스위치(UPBIT_LIVE_ENABLED)는 옮기지 않는다: 새 프로그램은 항상 꺼진 채 시작하고, 켜는 건 사장님이 직접
+export const ENV_FROM = { 'cointrade/worker': { from: 'worker/.env', keys: /^(FIREBASE_\w+|COMMAND_SIGNING_SECRET|UPBIT_(?!LIVE_ENABLED$)\w+)$/ } };
+export function pickEnv(text, keys) {
+  return String(text || '').split('\n').filter((l) => { const m = l.match(/^\s*([A-Za-z_]\w*)\s*=/); return m && keys.test(m[1]); }).join('\n');
+}
 
 // 다른 모듈의 공개 입구를 가져다 쓰는 프로그램: 그 파일들이 바뀌어도 재시작한다 (폴더 → 파일 목록).
 // mpc-improve 는 improve/core/laptop.mjs 연결선으로 stocktrade/laptop.mjs·marketwatch/laptop.mjs 와 그 안에서 가져오는 파일을 쓴다.
 export const APP_DEPS = {
-  worker: ['cointrade/protocol.mjs', 'cointrade/signing.mjs'],
   'improve/agent': [
     'improve/core/laptop.mjs',
     'stocktrade/laptop.mjs',

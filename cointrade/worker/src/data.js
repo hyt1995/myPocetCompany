@@ -1,13 +1,13 @@
 // 코인 전략용 자료 받기 (노트북). 업비트 봉 + 필요한 것만: 바이낸스 시장가 매수·펀딩비·큰손/개미 비율, 업비트 테더(김프), 비트코인 일봉.
-// 전부 공개 자료, 키 없음. 받은 것은 worker/data/ 에 두고 다음엔 모자란 것만. 바이낸스를 못 받으면 그 자료를 쓰는 직원만 안 산다.
+// 전부 공개 자료, 키 없음. 받은 것은 cointrade/worker/data/ 에 두고 다음엔 모자란 것만. 바이낸스를 못 받으면 그 자료를 쓰는 직원만 안 산다.
 //
 // 큰손·개미: 바이낸스 API 는 최근 30일만 준다 → 지난 날은 공개 파일(data.binance.vision, 하루 1개 zip), 그 뒤는 API.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { addFeatures } from './coinFeatures.js';
-import { TIMEFRAME_MS } from './strategy.js';
+import { addFeatures } from '../../features.mjs';
+import { TIMEFRAME_MS, needsOf } from '../../rules.mjs';
 
 const H = 3600e3;
 const DAY = 86400e3;
@@ -138,15 +138,15 @@ export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = http
   const out = {};
   const problems = new Map(); // 같은 종류 오류는 한 줄로
   const attempt = async (what, sym, fn, dflt) => {
-    try { return await fn(); } catch (e) { const k = `${what}: ${e.message}`; problems.set(k, [...(problems.get(k) || []), sym.replace('USDT', '')]); return dflt; }
+    try { return await fn(); } catch (e) { const k = `${what}: ${e.message}`; problems.set(k, [...(problems.get(k) || []), sym]); return dflt; }
   };
   const from = (list, u) => Math.min(...list.map((n) => n.uses[u] ?? Infinity)); // 안 쓰면 Infinity
   const btcFrom = from(needs, 'btc');
-  const btc = Number.isFinite(btcFrom) ? await attempt('비트코인 일봉', 'BTCUSDT', () => getUpbit('BTCUSDT', '1d', btcFrom - 210 * DAY), null) : null;
+  const btc = Number.isFinite(btcFrom) ? await attempt('비트코인 일봉', 'BTC', () => getUpbit('BTC', '1d', btcFrom - 210 * DAY), null) : null;
   const usdt = {};
   for (const tf of new Set(needs.filter((n) => n.uses.kimchi).map((n) => n.timeframe))) {
     const since = from(needs.filter((n) => n.timeframe === tf), 'kimchi');
-    const c = await attempt('테더 원화', 'USDT', () => getUpbit('USDTUSDT', tf, since), []);
+    const c = await attempt('테더 원화', 'USDT', () => getUpbit('USDT', tf, since), []);
     usdt[tf] = new Map(c.map((k) => [k.time, k.close]));
   }
   const perSym = {};
@@ -155,20 +155,20 @@ export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = http
     const s = (perSym[sym] = {});
     const fundingFrom = from(mine, 'funding');
     if (Number.isFinite(fundingFrom)) {
-      const p = resolve(dir, `${sym}_funding.json`);
+      const p = resolve(dir, `${sym}USDT_funding.json`);
       const have = readJson(p, []);
-      const rows = await attempt('펀딩비', sym, () => fetchFunding(sym, { since: fundingFrom, now, have, getJson }), have);
+      const rows = await attempt('펀딩비', sym, () => fetchFunding(`${sym}USDT`, { since: fundingFrom, now, have, getJson }), have);
       if (rows !== have) writeJson(p, rows);
       s.funding = rows.map(([at, rate]) => ({ at, rate }));
     }
     const derivsFrom = from(mine, 'derivs');
     if (Number.isFinite(derivsFrom)) {
-      const p = resolve(dir, `${sym}_derivs.json`);
+      const p = resolve(dir, `${sym}USDT_derivs.json`);
       const have = readJson(p, {});
-      const st = await attempt('큰손·개미', sym, () => fetchDerivs(sym, { since: derivsFrom, now, store: have, getJson, getBuffer, deadline }), have);
+      const st = await attempt('큰손·개미', sym, () => fetchDerivs(`${sym}USDT`, { since: derivsFrom, now, store: have, getJson, getBuffer, deadline }), have);
       if (st !== have) writeJson(p, { days: st.days, rows: st.rows, api: st.api });
-      if (st.apiError) problems.set(`큰손·개미 최근: ${st.apiError}`, [...(problems.get(`큰손·개미 최근: ${st.apiError}`) || []), sym.replace('USDT', '')]);
-      if (st.missing) problems.set(`큰손·개미 지난 파일 ${st.missing}일치 남음 (다음에 이어 받음)`, [...(problems.get(`큰손·개미 지난 파일 ${st.missing}일치 남음 (다음에 이어 받음)`) || []), sym.replace('USDT', '')]);
+      if (st.apiError) problems.set(`큰손·개미 최근: ${st.apiError}`, [...(problems.get(`큰손·개미 최근: ${st.apiError}`) || []), sym]);
+      if (st.missing) problems.set(`큰손·개미 지난 파일 ${st.missing}일치 남음 (다음에 이어 받음)`, [...(problems.get(`큰손·개미 지난 파일 ${st.missing}일치 남음 (다음에 이어 받음)`) || []), sym]);
       s.derivs = derivRows(st);
     }
   }
@@ -178,23 +178,23 @@ export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = http
     let flow = null;
     const flowFrom = Math.min(u.flow ?? Infinity, u.kimchi ?? Infinity);
     if (Number.isFinite(flowFrom)) {
-      const p = resolve(dir, `${sym}_${tf}.json`);
+      const p = resolve(dir, `${sym}USDT_${tf}.json`);
       const have = readJson(p, []);
-      const rows = await attempt(`시장가 매수 ${tf}`, sym, () => fetchFlow(sym, tf, { since: flowFrom, now, have, getJson }), have);
+      const rows = await attempt(`시장가 매수 ${tf}`, sym, () => fetchFlow(`${sym}USDT`, tf, { since: flowFrom, now, have, getJson }), have);
       if (rows.length !== have.length) writeJson(p, rows);
       flow = new Map(rows.map(([t, close, qv, tbq]) => [t, { close, qv, tbq }]));
     }
-    const mineNews = u.news ? news.filter((n) => n.coin === sym.replace('USDT', '')) : null;
+    const mineNews = u.news ? news.filter((n) => n.coin === sym) : null;
     (out[tf] ||= {})[sym] = addFeatures(candles, tf, { flow, derivs: perSym[sym].derivs, funding: perSym[sym].funding, usdt: usdt[tf], btc, news: mineNews });
   }
   for (const [k, syms] of problems) log(`자료 문제 — ${k} (${syms.length > 6 ? `${syms.length}개 코인` : syms.join(', ')})`);
   return { series: out, problems: [...problems].map(([k, s]) => `${k} (${s.length}개)`) };
 }
 
-// 규칙표들 → 필요한 자료 목록 (봉·코인마다 하나로 합침). sinceOf(preset) 은 그 직원에게 필요한 가장 이른 시각
-export function needsList(presets, sinceOf, needsOf) {
+// 규칙표들 → 필요한 자료 목록 (봉·코인마다 하나로 합침). sinceOf(직원) 은 그 직원에게 필요한 가장 이른 시각
+export function needsList(list, sinceOf) {
   const m = new Map();
-  for (const p of presets) for (const symbol of p.rules.symbols) {
+  for (const p of list) for (const symbol of p.rules.coins) {
     const k = `${p.rules.timeframe}|${symbol}`;
     const n = m.get(k) || { timeframe: p.rules.timeframe, symbol, since: Infinity, uses: {} };
     const since = sinceOf(p);

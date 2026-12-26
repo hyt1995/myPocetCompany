@@ -5,49 +5,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { QUICK_COINS, checkOrder, marketOf } from '../protocol.mjs';
 import { formatTime, useApi } from '../core/client';
+import { cls, pct, price, won } from './format';
+import Strategies from './Strategies';
 
-const ok = (x) => x != null && Number.isFinite(Number(x));
-const won = (x) => (ok(x) ? `${Math.round(Number(x)).toLocaleString('ko-KR')}원` : '-');
-const price = (x) => (ok(x) ? `${Number(x).toLocaleString('ko-KR', { maximumFractionDigits: Number(x) >= 100 ? 0 : 6 })}원` : '-');
-const pct = (x) => (ok(x) ? `${x > 0 ? '+' : ''}${Number(x).toFixed(2)}%` : '-');
-const cls = (x) => (x > 0 ? 'up' : x < 0 ? 'down' : '');
 const small = { padding: '6px 10px', fontSize: 13 };
-
-function Paper({ paper }) {
-  const list = paper?.members || [];
-  const running = list.filter((m) => !m.ended);
-  const ended = list.filter((m) => m.ended);
-  const row = (m) => (
-    <div key={m.id} style={{ borderTop: '1px solid rgba(128,128,128,.25)', padding: '8px 0' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-        <b style={{ fontSize: 14 }}>{m.name}</b>
-        <b className={cls(m.won)} style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{m.n ? won(m.won) : '거래 0'}</b>
-      </div>
-      <div className="hint" style={{ fontSize: 13 }}>
-        {m.group} · 거래 {m.n}번{m.win != null ? ` · 승률 ${Math.round(m.win)}%` : ''} · 평균 {pct(m.avg)}
-        {m.base != null ? ` (아무 때나 ${pct(m.base)})` : ''} · 과거 시험 {m.bt || '없음'}
-      </div>
-      {m.open.length > 0 && <div className="hint" style={{ fontSize: 13 }}>보유 {m.open.map((o) => `${o.coin} ${pct(o.net)}`).join(', ')}</div>}
-      <div style={{ fontSize: 13 }}>{m.pass ? '✅ ' : ''}{m.verdict}</div>
-    </div>
-  );
-  return (
-    <section className="panel">
-      <h2>모의 직원 {running.length}명</h2>
-      <p className="hint">
-        {list.length ? `${paper.madeAt} 계산 · 한 번에 ${won(paper.krwPerTrade)}씩 샀다고 본 가짜 돈이에요. 비용을 뺀 값이고, 진 직원은 자동으로 꺼져요.` : paper?.note || '아직 결과가 없어요. 노트북 [업데이트] 뒤 과거 시험이 끝나면 시작해요.'}
-      </p>
-      {paper?.problems?.map((p) => <p key={p} className="hint">⚠ {p}</p>)}
-      {running.map(row)}
-      {ended.length > 0 && (
-        <details style={{ marginTop: 8 }}>
-          <summary className="hint">꺼진 직원 {ended.length}명</summary>
-          {ended.map(row)}
-        </details>
-      )}
-    </section>
-  );
-}
 
 function commandState(c) {
   if (c.status === 'done') return '완료';
@@ -58,10 +19,11 @@ function commandState(c) {
 
 function whyOff(data) {
   const w = data.worker;
-  if (!w.online) return '노트북 코인 프로그램(mpc-worker)이 연결 안 됨. 첫 화면 노트북 관리에서 [업데이트] 또는 [켜기]';
-  if (!w.hasKeys) return '노트북 worker/.env 에 UPBIT_ACCESS_KEY·UPBIT_SECRET_KEY 가 없음';
-  if (!w.enabled) return '노트북 worker/.env 의 UPBIT_LIVE_ENABLED 가 false (기본 꺼짐)';
-  if (!w.hasSecret) return '노트북 worker/.env 에 COMMAND_SIGNING_SECRET 이 없음';
+  if (!w.online) return '노트북 코인 프로그램(mpc-coin)이 연결 안 됨. 첫 화면 노트북 관리에서 [켜기]';
+  if (!w.hasKeys) return '노트북 cointrade/worker/.env 에 UPBIT_ACCESS_KEY·UPBIT_SECRET_KEY 가 없음';
+  if (w.orderProblem) return w.orderProblem;
+  if (!w.enabled) return '노트북 cointrade/worker/.env 의 UPBIT_LIVE_ENABLED 가 false (기본 꺼짐)';
+  if (!w.hasSecret) return '노트북 cointrade/worker/.env 에 COMMAND_SIGNING_SECRET 이 없음';
   if (!data.canSign) return 'Vercel 에 COMMAND_SIGNING_SECRET 이 없음';
   return '';
 }
@@ -210,7 +172,7 @@ export default function CoinsConsole() {
         <p className="hint">시장가로 바로 체결돼요. 손절 주문은 자동으로 걸리지 않아요. 확인한 가격보다 2% 넘게 움직였으면 주문하지 않아요.</p>
       </section>
 
-      <Paper paper={data.paper} />
+      <Strategies members={data.members} results={data.results} online={data.worker.online} api={api} reload={load} />
 
       {data.commands.length > 0 && (
         <section className="panel">

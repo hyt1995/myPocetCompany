@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { COIN_BT_MAX_AGE_H, COIN_BT_RETRY_H, RUN_AT_MIN, kstMinutes } from '../../protocol.mjs';
+import { RUN_AT_MIN, kstMinutes } from '../../protocol.mjs';
 
 // 켤 때의 코드 버전 = 저장소 git 커밋 앞 7자리 (git 명령 없이 .git 파일만 읽음, 실패하면 null).
 // 디지스트 맨 위에 적어서, 개발 세션·사장님이 GitHub main 맨 위 커밋과 비교해 노트북 [업데이트] 가 들어갔는지 바로 본다 (2026-12-26).
@@ -58,20 +58,4 @@ export function analysisDue({ latestDay, lockAt, nowMs = Date.now() }) {
 export function freshRequest(req, lastHandledAt) {
   if (!req || !['run', 'digest'].includes(req.action) || !Number.isFinite(req.at)) return null;
   return req.at > (lastHandledAt || 0) ? req : null;
-}
-
-// 코인 과거 시험을 지금 돌려야 하나.
-//   summaryAt: 결과 파일(coin_summary.json)을 마지막으로 쓴 시각 (없으면 0)
-//   lastTryAt: 마지막으로 자동 실행을 시도한 시각 (성공·실패 모두, 노트북 state 파일)
-// 결과가 없거나 20시간보다 오래됐고, 6시간 안에 시도한 적이 없으면 돌린다.
-export function coinBacktestDue({ summaryAt = 0, lastTryAt = 0, nowMs = Date.now() }) {
-  const H = 3600_000;
-  if (summaryAt && nowMs - summaryAt < COIN_BT_MAX_AGE_H * H) return false;
-  return !(lastTryAt && nowMs - lastTryAt < COIN_BT_RETRY_H * H);
-}
-
-// 자식 프로세스 출력 → 상태에 남길 짧은 한 줄 (마지막 의미 있는 줄, 300자)
-export function lastLine(text) {
-  const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
-  return (lines.at(-1) || '').slice(0, 300);
 }

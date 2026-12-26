@@ -1,12 +1,11 @@
 // 코인 규칙표 과거 시험 테스트 (외부 연결 없음)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { validateCoinRules } from '../src/coinFeatures.js';
-import { backtestStrategy, netPct, roundTripCostPct, runBacktest, summarizeTrades, verdictOf, avgHoldHours, baselineRules } from '../src/backtest.js';
-import { coinSummary, dropOpenCandle, fetchUpbitCandles, upbitRowsToCandles } from '../src/backtest-cli.js';
-import { validateRules } from '../src/capabilities.js';
-import { COIN_PRESETS, upbitMarketOf } from '../src/coinPresets.js';
-import { checkCondition } from '../src/strategy.js';
+import { backtestStrategy, netPct, roundTripCostPct, runBacktest, summarizeTrades, verdictOf, avgHoldHours, baselineRules } from '../backtest.mjs';
+import { checkCondition } from '../indicators.mjs';
+import { PRESETS } from '../presets.mjs';
+import { INDICATORS } from '../rules.mjs';
+import { dropOpenCandle, fetchUpbitCandles, upbitRowsToCandles } from '../worker/src/candles.js';
 
 const H = 3600e3;
 const T0 = Date.UTC(2026, 0, 1);
@@ -25,23 +24,16 @@ function fake(n, seed = 1) {
   return out;
 }
 
-test('후보 규칙표 5개가 지금 규칙 검사를 통과하고 종목은 업비트 원화 마켓으로 바뀐다', () => {
-  assert.ok(COIN_PRESETS.length >= 5);
-  for (const p of COIN_PRESETS) assert.deepEqual(validateCoinRules(p.rules), [], p.id);
-  assert.equal(new Set(COIN_PRESETS.map((p) => p.id)).size, COIN_PRESETS.length);
-  assert.equal(upbitMarketOf('BTCUSDT'), 'KRW-BTC');
-  assert.throws(() => upbitMarketOf('KRW-BTC'));
-});
-
 test('봉 번호로 확인한 결과 = 그 봉까지 잘라서 확인한 결과 (미래를 안 본다)', () => {
   const candles = fake(400, 7);
-  for (const p of COIN_PRESETS) {
+  for (const p of PRESETS) {
     const conds = [...p.rules.entry.conditions, ...(p.rules.exit.conditions || [])];
     for (const cond of conds) {
+      if (INDICATORS[cond.indicator].feature) continue; // 봉 밖의 자료는 flow.test.mjs
       const cache = new Map();
       for (const t of [5, 30, 61, 150, 201, 260, 399]) {
-        const a = checkCondition(candles, cond, cache, t).ok;
-        const b = checkCondition(candles.slice(0, t + 1), cond).ok;
+        const a = checkCondition(candles, cond, cache, t);
+        const b = checkCondition(candles.slice(0, t + 1), cond);
         assert.equal(a, b, `${p.id} ${cond.indicator} t=${t}`);
       }
     }
@@ -100,20 +92,6 @@ test('요약: 앞·뒤 절반은 기간 가운데로, 판정은 거래 100번 + 
   assert.equal(verdictOf({ ...s, n: 120, second_half: -0.1 }).verdict, '탈락');
 });
 
-test('여러 종목 시험 → 디지스트 요약 형식 (stocklab 요약과 같은 칸)', () => {
-  const p = COIN_PRESETS[0];
-  const series = { BTCUSDT: fake(1500, 3), ETHUSDT: fake(1500, 11) };
-  const r = backtestStrategy(p.rules, series);
-  assert.ok(r.n > 0, '가짜 시세에서도 거래가 나야 함');
-  assert.equal(r.perSymbol.XRPUSDT.missing, true);
-  const sum = coinSummary([{ preset: p, r }], { madeAt: '2026-12-24 07:00', days: 365, cost: { feePct: 0.05, slipPct: 0.05 }, coins: ['KRW-BTC'] });
-  const s = sum.strategies[p.id];
-  assert.equal(sum.kind, 'coin');
-  assert.equal(sum.cost, 0.2);
-  for (const k of ['name', 'days', 'n', 'win_pct', 'net_mean', 'first_half', 'second_half', 'max_dd', 'verdict']) assert.ok(k in s, k);
-  assert.equal(s.per_coin['KRW-XRP'].missing, true);
-});
-
 test('업비트 캔들: 최신이 앞인 응답을 시간순으로, 200개씩 거꾸로 받고, 있는 건 다시 안 받는다', async () => {
   const all = [];
   for (let i = 0; i < 450; i += 1) all.push(T0 + i * H);
@@ -136,14 +114,14 @@ test('업비트 캔들: 최신이 앞인 응답을 시간순으로, 200개씩 �
 });
 
 test('대조군: 언제나 사고 손절·익절은 같고 평균 보유시간에 판다, 최근 1년 평균은 마지막 365일에 산 거래만', () => {
-  const p = COIN_PRESETS[0];
+  const p = PRESETS[0];
   assert.equal(baselineRules(p.rules, null), null);
   const b = baselineRules(p.rules, 24);
   assert.deepEqual(b.exit, { stopLossPct: p.rules.exit.stopLossPct, takeProfitPct: p.rules.exit.takeProfitPct, maxHoldHours: 24 });
   assert.equal(avgHoldHours([{ entryAt: 0, exitAt: 3 * H }, { entryAt: 0, exitAt: 6 * H }], '1h'), 5);
   assert.equal(avgHoldHours([], '1h'), null);
   const c = fake(1500, 3);
-  const r = backtestStrategy(p.rules, { BTCUSDT: c });
+  const r = backtestStrategy(p.rules, { BTC: c });
   const nets = runBacktest(baselineRules(p.rules, r.hold_h), c).map((t) => t.net);
   assert.equal(r.base_n, nets.length);
   assert.ok(r.base_n > r.n, '대조군은 쉬지 않고 사므로 거래가 더 많다');
@@ -151,7 +129,7 @@ test('대조군: 언제나 사고 손절·익절은 같고 평균 보유시간�
 });
 
 test('일봉 후보: 사고파는 날이 규칙 그대로 (28일 전보다 비싸짐 → 다음 날 시가에 삼)', () => {
-  const p = COIN_PRESETS.find((x) => x.id === 'coin_mom28_1d');
+  const p = PRESETS.find((x) => x.id === 'coin_mom28_1d');
   const px = (i) => (i < 40 ? 100 - i * 0.1 : i < 60 ? 96 + (i - 40) * 2 : 134 - (i - 60) * 2);
   const c = Array.from({ length: 100 }, (_, i) => ({ time: T0 + i * 24 * H, open: px(i), high: px(i) + 0.01, low: px(i) - 0.01, close: px(i), volume: 1 }));
   const t = runBacktest(p.rules, c);

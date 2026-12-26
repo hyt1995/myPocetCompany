@@ -32,7 +32,7 @@ export class UpbitError extends Error {
 const HELP = [
   [/no_authorization_i_?p/, '이 노트북의 공인 IP 가 업비트 키에 등록돼 있지 않아요. 업비트 → Open API 관리에서 허용 IP 를 확인해 주세요.'],
   [/out_of_scope/, '업비트 키에 이 기능 권한이 없어요. 자산조회·주문조회·주문하기 권한을 확인해 주세요.'],
-  [/invalid_access_key|jwt_verification/, '업비트 키가 맞지 않아요. 노트북 worker/.env 의 UPBIT_ACCESS_KEY·UPBIT_SECRET_KEY 를 확인해 주세요.'],
+  [/invalid_access_key|jwt_verification/, '업비트 키가 맞지 않아요. 노트북 cointrade/worker/.env 의 UPBIT_ACCESS_KEY·UPBIT_SECRET_KEY 를 확인해 주세요.'],
   [/expired_access_key/, '업비트 키 기간이 끝났어요. 새로 발급해 주세요.'],
   [/insufficient_funds/, '업비트 잔고가 부족해요.'],
   [/under_min_total/, '업비트 최소 주문 금액보다 작아요.'],

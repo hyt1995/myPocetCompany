@@ -1,11 +1,11 @@
-// 외국 코인 뉴스 읽기 (노트북, mpc-improve 가 3분마다 띄움). 기록: worker/data/news/coin.json → 뉴스 직원이 쓴다.
+// 외국 코인 뉴스 읽기 (노트북, mpc-coin 이 3분마다 띄움). 기록: data/news/coin.json → 뉴스 직원이 쓴다.
 // 키·주문·Firestore·AI 없음. 한 곳이 실패해도 나머지는 계속. 실패는 기록 파일의 feeds 칸에.
 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR } from './backtest-cli.js';
-import { readJson, writeJson } from './coinData.js';
-import { NEWS_FEEDS, addNews, parseFeed } from './coinNews.js';
+import { NEWS_FEEDS, addNews, parseFeed } from '../../news.mjs';
+import { readJson, writeJson } from './data.js';
+import { DATA_DIR } from './paths.js';
 
 export const newsPath = (dataDir) => resolve(dataDir, 'news', 'coin.json');
 

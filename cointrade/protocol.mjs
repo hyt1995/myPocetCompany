@@ -1,12 +1,14 @@
-// 업비트 코인 실제 매매 — 사이트와 노트북(mpc-worker, worker/src/upbit/)이 같이 쓰는 약속.
+// 코인 매매 — 사이트(/coins)와 노트북 프로그램(mpc-coin, cointrade/worker/)이 같이 쓰는 약속. 전략(규칙표) 형식은 rules.mjs.
 // 화면에서도 읽으므로 node 전용 기능(crypto 등)을 넣지 않는다. 서명은 signing.mjs.
 //
-// 사장님이 /coins 에서 누른 시장가 매수·매도만 있다. 자동 매매·지정가·출금 기능은 없다.
+// 사이트가 하는 일: 전략 고치기·켜고 끄기, 실제 매수·매도 버튼(서명). 나머지(시세·뉴스·과거 시험·모의매매·주문 실행)는 전부 노트북.
+// 실제 주문은 사장님이 누른 시장가 매수·매도만. 자동 매매·지정가·출금 기능은 없다.
 
 export const COLLECTIONS = {
+  members: 'mpc_coin_members', // 전략(직원). 사이트가 고치고 노트북이 리스너로 받음. 하위 versions/v{n} = 고친 기록
   commands: 'mpc_coin_commands', // 사이트 → 노트북
   trades: 'mpc_coin_trades', // 실제 체결 기록 (문서 id = 명령 id)
-  status: 'mpc_coin_status', // 노트북 → 사이트 ('worker' 연결·설정, 'account' 잔고, 'paper' 모의 직원 성적)
+  status: 'mpc_coin_status', // 노트북 → 사이트 ('worker' 연결·설정, 'account' 잔고, 'strategies' 과거 시험·모의 성적)
 };
 
 export const COMMAND_TTL_MS = 5 * 60_000; // 5분 안에 처리되지 않은 명령은 무효
@@ -39,17 +41,35 @@ export function checkOrder(o) {
   return out;
 }
 
-// 모의 직원 결과 파일(worker/data/coinpaper/summary.json) → 화면용. 필요한 칸만, 도는 직원 먼저·성적 순.
-export function paperView(doc) {
+// 노트북 결과 파일들 → 사이트 화면용 문서 1개 (mpc_coin_status/strategies). 필요한 칸만.
+//   members[id] = { status, why, bt: 과거 시험, paper: 모의 성적 }
+export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {} }) {
   const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
-  const members = (Array.isArray(doc?.members) ? doc.members : []).slice(0, 60).map((m) => ({
-    id: String(m.id), name: String(m.name || m.id), group: String(m.group || ''), control: Boolean(m.control), ended: Boolean(m.ended_at),
-    startAt: num(m.start_at), n: num(m.n) ?? 0, win: num(m.win_pct), avg: num(m.net_mean), withOpen: num(m.net_with_open), base: num(m.base_mean), won: num(m.won_sum),
-    bt: m.bt_verdict ? String(m.bt_verdict) : null, verdict: String(m.verdict?.label || ''), pass: m.verdict?.state === 'pass',
-    open: (Array.isArray(m.open) ? m.open : []).slice(0, 16).map((o) => ({ coin: String(o.coin || '').replace('KRW-', ''), net: num(o.net) })),
-  }));
-  members.sort((a, b) => Number(a.ended) - Number(b.ended) || (b.won ?? -Infinity) - (a.won ?? -Infinity));
-  return { madeAt: String(doc?.made_at || ''), krwPerTrade: num(doc?.krw_per_trade), note: String(doc?.note || ''), problems: (doc?.problems || []).map(String).slice(0, 8), members };
+  const members = {};
+  for (const [id, status] of Object.entries(paper?.status || {})) members[id] = { status };
+  for (const [id, s] of Object.entries(backtest?.strategies || {})) {
+    (members[id] ||= { status: 'waiting' }).bt = {
+      version: num(s.version), days: num(s.days), n: num(s.n), win: num(s.win_pct), avg: num(s.net_mean), base: num(s.base_mean), recent: num(s.recent_mean),
+      first: num(s.first_half), second: num(s.second_half), dd: num(s.max_dd), verdict: String(s.verdict?.verdict || ''), why: String(s.verdict?.why || ''),
+    };
+  }
+  for (const m of paper?.members || []) {
+    (members[m.id] ||= { status: m.status }).paper = {
+      version: num(m.version), activatedAt: num(m.activated_at) ?? 0, startAt: num(m.start_at), endedAt: num(m.ended_at), n: num(m.n) ?? 0, win: num(m.win_pct), avg: num(m.net_mean), base: num(m.base_mean), won: num(m.won_sum),
+      verdict: String(m.verdict?.label || ''), state: String(m.verdict?.state || ''),
+      open: (m.open || []).slice(0, 30).map((o) => ({ coin: String(o.coin).replace('KRW-', ''), net: num(o.net) })),
+      recent: (m.recent || []).slice(0, 8).map((t) => ({ coin: String(t.coin).replace('KRW-', ''), at: num(t.exitAt), net: num(t.net), reason: String(t.reason || '') })),
+    };
+  }
+  for (const [id, why] of Object.entries(bad)) members[id] = { status: 'bad', why: String(why).slice(0, 300) };
+  const job = (r) => (r ? { at: num(r.at), ok: Boolean(r.ok), message: String(r.message || '').slice(0, 300) } : null);
+  return {
+    backtestAt: String(backtest?.made_at || ''), paperAt: String(paper?.made_at || ''), krwPerTrade: num(paper?.krw_per_trade),
+    problems: [...new Set([...(backtest?.problems || []), ...(paper?.problems || [])])].map(String).slice(0, 8),
+    jobs: { backtest: job(runs.backtest), paper: job(runs.paper), news: job(runs.news) },
+    feeds: Object.fromEntries(Object.entries(feeds || {}).map(([k, f]) => [k, Boolean(f?.ok)])),
+    members,
+  };
 }
 
 // 서명할 문자열. 앞의 'upbit' 로 토스·바이낸스 명령 서명과 섞어 쓰지 못하게 한다.

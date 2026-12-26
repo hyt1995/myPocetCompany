@@ -7,12 +7,6 @@ const num = (key, fallback) => {
   const v = Number(env[key]);
   return Number.isFinite(v) && v > 0 ? v : fallback;
 };
-// 실제 돈 한도(원): 없으면 기본값, 잘못 적었으면 0 = 막음 (기본값으로 돌아가지 않는다)
-const krwLimit = (key, fallback) => {
-  if (env[key] == null || env[key].trim() === '') return fallback;
-  const v = Number(env[key]);
-  return Number.isFinite(v) && v > 0 ? v : 0;
-};
 const bool = (key, fallback = false) => {
   if (env[key] == null) return fallback;
   return ['1', 'true', 'yes', 'on'].includes(String(env[key]).toLowerCase());
@@ -41,17 +35,6 @@ export const config = {
     maxOrderUsdt: num('LIVE_MAX_ORDER_USDT', 50),
     maxDailyUsdt: num('LIVE_MAX_DAILY_USDT', 200),
     defaultStopLossPct: num('LIVE_DEFAULT_STOP_LOSS_PCT', 3), // 승인 전략이 없을 때 손절 %
-  },
-
-  // 업비트 (원화 마켓). 사이트 /coins 의 서명된 버튼 주문만. 자동 매매 없음
-  upbit: {
-    accessKey: (env.UPBIT_ACCESS_KEY || '').trim(),
-    secretKey: (env.UPBIT_SECRET_KEY || '').trim(),
-    live: {
-      enabled: bool('UPBIT_LIVE_ENABLED', false), // 기본: 실제 주문 꺼짐
-      maxOrderKrw: krwLimit('UPBIT_LIVE_MAX_ORDER_KRW', 50_000),
-      maxDailyKrw: krwLimit('UPBIT_LIVE_MAX_DAILY_KRW', 200_000),
-    },
   },
 
   paperFeeRate: num('PAPER_FEE_RATE', 0.001), // 0.1%

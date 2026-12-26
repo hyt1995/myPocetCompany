@@ -3,8 +3,8 @@
 //   5. 매수: 1번 한도·하루 한도 (.env, 장부로 합계)   6. 확인창에서 본 가격과 2% 안   7. 업비트 잔고·최소 주문 금액
 // 한 번만 보낸다. 응답을 못 받으면 다시 보내지 않고 명령 id(identifier)로 조회만 한다. 업비트는 같은 identifier 를 두 번 받지 않는다.
 
-import { COMMAND_TTL_MS, MAX_PRICE_MOVE_PCT, checkOrder } from '../../../cointrade/protocol.mjs';
-import { verify } from '../../../cointrade/signing.mjs';
+import { COMMAND_TTL_MS, MAX_PRICE_MOVE_PCT, checkOrder } from '../../../protocol.mjs';
+import { verify } from '../../../signing.mjs';
 import { kstDay } from './journal.js';
 
 const won = (x) => `${Math.round(x).toLocaleString('ko-KR')}원`;
@@ -61,8 +61,8 @@ async function track(upbit, id, { tries, pauseMs }) {
 const UNKNOWN = '주문이 들어갔는지 확인하지 못했어요. 다시 누르지 말고 업비트 앱의 주문 내역을 먼저 확인해 주세요.';
 
 export async function executeOrder(id, c, { upbit, journal, live, now = Date.now, tries = 8, pauseMs = 1000 }) {
-  if (!live.enabled) throw new Error('노트북 worker/.env 의 UPBIT_LIVE_ENABLED 가 false 라서 실제 주문을 막았어요.');
-  if (!live.hasKeys) throw new Error('노트북 worker/.env 에 업비트 키가 없어요.');
+  if (!live.enabled) throw new Error('노트북 cointrade/worker/.env 의 UPBIT_LIVE_ENABLED 가 false 라서 실제 주문을 막았어요.');
+  if (!live.hasKeys) throw new Error('노트북 cointrade/worker/.env 에 업비트 키가 없어요.');
   if (!verify(c, id, live.secret)) throw new Error('서명이 맞지 않아요 (Vercel 과 노트북의 COMMAND_SIGNING_SECRET 이 같은지 확인).');
   const fresh = () => now() <= c.expiresAt && now() - c.createdAt <= COMMAND_TTL_MS;
   if (!fresh()) throw new Error('명령이 만료됐어요 (5분). 주문은 나가지 않았어요.');

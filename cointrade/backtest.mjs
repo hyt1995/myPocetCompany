@@ -1,7 +1,6 @@
-// 코인 규칙표 과거 시험 (순수 로직, 외부 연결 없음). 실행은 backtest-cli.js (노트북, 업비트 공개 캔들).
+// 코인 규칙표 과거 시험 (순수 로직, 외부 연결 없음). 실행은 worker/src/backtest-cli.js (노트북 mpc-coin, 업비트 공개 캔들).
 //
-// 같은 규칙표: worker/src/capabilities.js 형식 그대로 (진입 조건·손절·익절·최대 보유시간·청산 조건).
-// 같은 판단: 조건은 strategy.js checkCondition 을 봉 번호만 바꿔 부른다 (완성된 봉 기준, 미래 안 봄).
+// 규칙표 형식은 rules.mjs, 조건 확인은 indicators.mjs checkCondition (완성된 봉 기준, 미래 안 봄).
 //
 // 시험 방법 (DIRECTIVE §7):
 //  - 봉 t 가 끝나면 조건 확인 → 맞으면 다음 봉(t+1) 시가에 산다 (확인은 봉이 끝난 직후라고 본다).
@@ -13,8 +12,9 @@
 //    조건 없이 사도 평균이 플러스라, 대조군보다 나아야 '사는 조건'이 값을 한 것이다. 과거 시험 판정은 바꾸지 않고 옆에 적는다.
 //  - 판정: 거래 100번 이상 + 비용 뺀 거래당 평균·기간 앞 절반·뒤 절반 모두 플러스 = 통과 (stocklab 주식 과거 시험과 같은 기준).
 
-import { trimToFeatures } from './coinFeatures.js';
-import { checkCondition, TIMEFRAME_MS } from './strategy.js';
+import { trimToFeatures } from './features.mjs';
+import { checkCondition } from './indicators.mjs';
+import { TIMEFRAME_MS } from './rules.mjs';
 
 export const DEFAULT_COST = { feePct: 0.05, slipPct: 0.05 };
 export const MIN_TRADES = 100;
@@ -34,7 +34,7 @@ export function roundTripCostPct(cost = DEFAULT_COST) {
 
 function conditionsAt(candles, conditions, logic, cache, t) {
   if (!Array.isArray(conditions) || conditions.length === 0) return false;
-  const ok = (c) => checkCondition(candles, c, cache, t).ok;
+  const ok = (c) => checkCondition(candles, c, cache, t);
   return logic === 'any' ? conditions.some(ok) : conditions.every(ok);
 }
 
@@ -43,7 +43,7 @@ export function runBacktest(rules, candles, opts = {}) {
   return simulate(rules, candles, opts).trades; // 시험 끝까지 들고 있던 것은 거래로 치지 않는다
 }
 
-// runBacktest 와 같은 계산 + 끝에 들고 있는 것(open). 코인 모의 직원(coinPaper.js, 앞으로 시험)도 이 함수 하나를 쓴다.
+// runBacktest 와 같은 계산 + 끝에 들고 있는 것(open). 코인 모의 직원(paper.mjs, 앞으로 시험)도 이 함수 하나를 쓴다.
 //   startAt: 이 시각 이후에 시작하는 봉(산 봉의 시가 시각 ≥ startAt)에서만 산다 — 앞쪽 봉은 지표 계산에만 쓴다. 기본은 처음부터.
 //   open: { symbol, entryAt, entry, bars, last, lastAt, net(지금 종가에 팔면, 비용 뺀 %) } | null
 export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', startAt = -Infinity } = {}) {
@@ -144,13 +144,13 @@ export function avgHoldHours(trades, timeframe) {
   return Math.max(1, Math.round(mean(trades.map((t) => (t.exitAt - t.entryAt) / 3600e3)) / barH)) * barH;
 }
 
-// 규칙표 1개를 여러 종목에. series: { 'BTCUSDT': candles, ... }
+// 규칙표 1개를 여러 종목에. series: { BTC: candles, ... }
 export function backtestStrategy(rules, allSeries, { cost = DEFAULT_COST, minN = MIN_TRADES } = {}) {
   const trades = [];
   const perSymbol = {};
   const seriesBySymbol = Object.fromEntries(Object.entries(allSeries).map(([s, c]) => [s, trimToFeatures(c, rules)]));
   let from = Infinity; let to = -Infinity;
-  for (const sym of rules.symbols || []) {
+  for (const sym of rules.coins) {
     const candles = seriesBySymbol[sym];
     if (!candles?.length) { perSymbol[sym] = { n: 0, missing: true }; continue; }
     from = Math.min(from, candles[0].time);
@@ -165,7 +165,7 @@ export function backtestStrategy(rules, allSeries, { cost = DEFAULT_COST, minN =
   for (const t of trades) reasons[t.reason] = (reasons[t.reason] || 0) + 1;
   const holdH = avgHoldHours(trades, rules.timeframe);
   const base = baselineRules(rules, holdH);
-  const baseNets = base ? (rules.symbols || []).flatMap((sym) => (seriesBySymbol[sym]?.length ? runBacktest(base, seriesBySymbol[sym], { cost, symbol: sym }) : [])).map((t) => t.net) : [];
+  const baseNets = base ? rules.coins.flatMap((sym) => (seriesBySymbol[sym]?.length ? runBacktest(base, seriesBySymbol[sym], { cost, symbol: sym }) : [])).map((t) => t.net) : [];
   const recent = trades.filter((t) => t.entryAt >= to - 365 * 86400e3).map((t) => t.net);
   const extra = { hold_h: holdH, base_mean: r2(mean(baseNets)), base_n: baseNets.length, recent_mean: r2(mean(recent)), recent_n: recent.length };
   return { ...s, ...extra, days: span.from != null ? Math.round((span.to - span.from) / 86400e3) : 0, reasons, perSymbol, verdict: verdictOf(s, minN), trades };
