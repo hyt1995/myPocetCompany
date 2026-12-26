@@ -1,12 +1,14 @@
 // 코인 전략 = 규칙표(JSON). 할 수 있는 일을 여기 한 곳에서 정한다 → 사이트 편집 화면·저장 검사·노트북 실행 검사·사람 말 설명이 모두 이 표에서 나온다.
 // 화면에서도 읽으므로 node 전용 기능을 넣지 않는다. 표에 없는 칸·지표·범위 밖 값은 저장도 실행도 안 된다.
 //
+// coins 가 ['@SURGE'] 면 고정 목록 대신 업비트 원화 코인 전체에서 거래대금이 갑자기 늘어난 코인 (surge.mjs).
 // { coins: ['BTC'], timeframe: '4h',
 //   entry: { logic: 'all', conditions: [{ indicator, params?, op, value }] },
 //   exit: { stopLossPct, takeProfitPct?, trailingStopPct?, maxHoldHours?, logic?, conditions? } }
 
 export const TIMEFRAMES = { '5m': '5분봉', '15m': '15분봉', '1h': '1시간봉', '4h': '4시간봉', '1d': '일봉' };
 export const TIMEFRAME_MS = { '5m': 300e3, '15m': 900e3, '1h': 3600e3, '4h': 4 * 3600e3, '1d': 24 * 3600e3 };
+export const SURGE = '@SURGE';
 export const OPERATORS = { '>': '보다 큼', '>=': '이상', '<': '보다 작음', '<=': '이하', crosses_above: '위로 넘는 순간', crosses_below: '아래로 내려가는 순간' };
 export const LIMITS = {
   coins: 30, conditions: 8,
@@ -43,6 +45,8 @@ export const INDICATORS = {
   kimchi_z: feature('김치프리미엄 쏠림', [-20, 20], 'kimchi', '0 = 평소, 1 이상 = 국내가 과열'),
   vol_break: feature('변동성 돌파(배)', [-100, 100], null, '오늘 오전 9시 가격에서 어제 움직인 폭(고가−저가)의 몇 배 올랐나. 0.5 를 위로 넘으면 흔히 쓰는 변동성 돌파. 일봉에는 못 씀'),
   day_hour: feature('오전 9시부터 지난 시간', [0, 24], null, '24 이상 = 하루가 끝나는 다음 날 오전 9시. 파는 조건에 쓰면 매일 9시에 팜. 일봉에는 못 씀'),
+  day_pct: feature('오늘 오전 9시보다(%)', [-100, 10000], null, '오늘 이미 얼마나 올랐나. 사는 조건에 "10 보다 작음" = 많이 오른 코인은 안 삼. 일봉에는 못 씀'),
+  surge_min: feature('거래대금 급증 발견 뒤(분)', [0, 1440], 'surge', '30 이하 = 거래대금이 앞 하루 평균의 5배로 늘고 값도 오른 것을 본 지 30분 안. 사는 조건에만. 과거 자료가 없어 모의만'),
   etf_5d: feature('비트코인 ETF 5일 순유입(백만 달러)', [-100000, 100000], 'etf', '플러스 = 최근 거래일 5일 동안 미국 비트코인 ETF 에 돈이 들어옴 (SoSoValue·TFTC, 하루 넘게 늦음)'),
   stable_7d: feature('스테이블코인 7일 변화(%)', [-100, 1000], 'stable', '플러스 = 코인을 살 수 있는 달러 코인이 늘어남 (DefiLlama)'),
   news_good_min: feature('외국 호재 기사 뒤(분)', [0, 100000], 'news', '30 이하 = 호재를 본 지 30분 안. 과거 자료가 없어 과거 시험 없이 모의만'),
@@ -56,7 +60,9 @@ export const featuresUsed = (rules) => [...new Set(conditionsOf(rules).map((c) =
 export const needsOf = (rules) => [...new Set(featuresUsed(rules).map((f) => INDICATORS[f].needs).filter(Boolean))];
 // 뉴스는 과거 자료가 없다. 악재에 파는 조건(하나라도)만 뉴스면 그것만 빼고 과거 시험을 한다.
 const isNews = (c) => INDICATORS[c?.indicator]?.needs === 'news';
-export const hasBacktest = (rules) => !(rules?.entry?.conditions || []).some(isNews) && !(rules?.exit?.logic === 'all' && (rules.exit.conditions || []).some(isNews));
+const isSurge = (c) => c?.indicator === 'surge_min';
+export const usesSurge = (rules) => rules?.coins?.[0] === SURGE;
+export const hasBacktest = (rules) => !usesSurge(rules) && !(rules?.entry?.conditions || []).some((c) => isNews(c) || isSurge(c)) && !(rules?.exit?.logic === 'all' && (rules.exit.conditions || []).some(isNews));
 export const daysOf = (rules) => Math.min(BACKTEST_DAYS[rules.timeframe] ?? 365, needsOf(rules).includes('derivs') ? 365 : Infinity);
 export const rulesKeyOf = (rules) => JSON.stringify(rules);
 
@@ -112,7 +118,8 @@ export function validateRules(input) {
   const coins = Array.isArray(input.coins) ? input.coins : [];
   if (!coins.length) bad('코인이 없어요.');
   if (coins.length > LIMITS.coins) bad(`코인은 최대 ${LIMITS.coins}개예요.`);
-  const badCoins = coins.filter((c) => typeof c !== 'string' || !/^[A-Z0-9]{1,15}$/.test(c) || ['KRW', 'USDT'].includes(c));
+  const surge = coins.length === 1 && coins[0] === SURGE;
+  const badCoins = surge ? [] : coins.filter((c) => typeof c !== 'string' || !/^[A-Z0-9]{1,15}$/.test(c) || ['KRW', 'USDT'].includes(c));
   if (badCoins.length) bad(`코인 이름이 이상해요: ${badCoins.join(', ')} (예: BTC)`);
   if (new Set(coins).size !== coins.length) bad('같은 코인이 두 번 들어 있어요.');
   if (!Object.hasOwn(TIMEFRAMES, input.timeframe)) bad(`봉은 ${Object.values(TIMEFRAMES).join('·')} 중 하나여야 해요.`);
@@ -129,11 +136,16 @@ export function validateRules(input) {
   const exitConds = list(ex.conditions, '파는', false);
   if (exitConds.length) Object.assign(exit, { logic: logic(ex.logic ?? 'any', '파는'), conditions: exitConds });
   if (exit.takeProfitPct == null && exit.trailingStopPct == null && exit.maxHoldHours == null && !exitConds.length) bad('이익일 때 파는 방법이 없어요 (익절·따라가는 손절·최대 보유시간·파는 조건 중 하나).');
+  if (exitConds.some(isSurge)) bad('거래대금 급증은 사는 조건에만 쓸 수 있어요.');
+  if (surge) {
+    if (entry.logic !== 'all' || !entry.conditions.some((c) => isSurge(c) && ['<', '<='].includes(c.op))) bad('급증 코인 자동 선택에는 사는 조건에 "거래대금 급증 발견 뒤(분) ○○ 이하"가 있어야 하고, 조건이 모두 맞을 때 사야 해요.');
+    if (!(exit.maxHoldHours <= 168)) bad('급증 코인 자동 선택에는 최대 보유시간(168시간 이하)이 있어야 해요.');
+  }
   for (const c of exitConds.filter(isNews)) {
     if (c.indicator === 'news_good_min') bad('호재는 사는 조건에만 쓸 수 있어요. 악재에 팔려면 "외국 악재 기사 뒤(분)"를 고르세요.');
     else if (['<', '<='].includes(c.op) && c.value < TIMEFRAME_MS[input.timeframe] / 60e3) bad(`악재에 파는 시간은 봉 길이(${TIMEFRAME_MS[input.timeframe] / 60e3}분) 이상이어야 해요. 짧으면 악재를 놓쳐요.`);
   }
-  if (input.timeframe === '1d' && featuresUsed({ entry: { conditions: entry.conditions.filter(Boolean) }, exit: { conditions: exitConds.filter(Boolean) } }).some((f) => ['vol_break', 'day_hour'].includes(f))) bad('변동성 돌파·시각은 일봉에 쓸 수 없어요. 15분봉이나 1시간봉으로 고르세요.');
+  if (input.timeframe === '1d' && featuresUsed({ entry: { conditions: entry.conditions.filter(Boolean) }, exit: { conditions: exitConds.filter(Boolean) } }).some((f) => ['vol_break', 'day_hour', 'day_pct', 'surge_min'].includes(f))) bad('변동성 돌파·시각·오늘 오른 폭·급증은 일봉에 쓸 수 없어요. 15분봉이나 1시간봉으로 고르세요.');
   const ok = problems.length === 0;
   return { ok, problems, rules: ok ? { coins: [...coins], timeframe: input.timeframe, entry, exit } : null };
 }
@@ -152,7 +164,7 @@ export const conditionText = (c) => `${indicatorText(c)} 이(가) ${typeof c.val
 export function describeRules(r) {
   const ex = r.exit;
   return [
-    `${TIMEFRAMES[r.timeframe]}이 끝날 때마다 코인 ${r.coins.length}개를 봐요: ${r.coins.join(', ')}`,
+    usesSurge(r) ? `${TIMEFRAMES[r.timeframe]}이 끝날 때마다, 업비트 원화 코인 전체에서 거래대금이 갑자기 늘어난 코인을 봐요 (5분마다 찾음)` : `${TIMEFRAMES[r.timeframe]}이 끝날 때마다 코인 ${r.coins.length}개를 봐요: ${r.coins.join(', ')}`,
     `사는 조건 (${r.entry.logic === 'any' ? '하나라도' : '모두'} 맞으면 다음 봉 시작 가격에 삼):`,
     ...r.entry.conditions.map((c) => `· ${conditionText(c)}`),
     `손절: 산 값보다 ${n(ex.stopLossPct)}% 떨어지면`,
@@ -160,6 +172,7 @@ export function describeRules(r) {
     ...(ex.trailingStopPct != null ? [`따라가는 손절: 산 뒤 가장 높았던 값보다 ${n(ex.trailingStopPct)}% 떨어지면`] : []),
     ...(ex.maxHoldHours != null ? [`최대 보유: ${n(ex.maxHoldHours)}시간`] : []),
     ...(ex.conditions ? [`파는 조건 (${ex.logic === 'all' ? '모두' : '하나라도'} 맞으면):`, ...ex.conditions.map((c) => `· ${conditionText(c)}`)] : []),
-    hasBacktest(r) ? `과거 시험: 최근 ${daysOf(r)}일${needsOf(r).includes('news') ? ' (악재에 파는 조건은 빼고)' : ''}` : '과거 시험: 없음 (뉴스는 과거 자료가 없어 모의만)',
+    hasBacktest(r) ? `과거 시험: 최근 ${daysOf(r)}일${needsOf(r).includes('news') ? ' (악재에 파는 조건은 빼고)' : ''}` : '과거 시험: 없음 (뉴스·거래대금 급증은 과거 자료가 없어 모의만)',
+    ...(usesSurge(r) ? ['비용: 왕복 0.4%로 계산 (작은 코인은 사고팔 때 손해가 더 커서 다른 전략의 2배)'] : []),
   ];
 }

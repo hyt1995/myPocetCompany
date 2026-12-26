@@ -3,7 +3,7 @@
 // 숫자는 널리 쓰는 값으로 과거 시험을 보기 전에 정했다. 결과를 보고 숫자를 맞추면 과거에만 맞는 전략이 된다 (과최적화).
 // 같은 묶음 안에서 신호 1~2개만 다르게 해서 '무엇이 돈을 버나'를 가린다. control = 비교용 (져도 안 꺼짐).
 
-import { validateRules } from './rules.mjs';
+import { SURGE, validateRules } from './rules.mjs';
 
 const MAJOR = ['BTC', 'ETH', 'XRP', 'SOL', 'DOGE', 'ADA', 'AVAX', 'LINK'];
 const WIDE = [...MAJOR, 'TRX', 'DOT', 'BCH', 'ETC', 'SUI', 'NEAR', 'HBAR', 'XLM'];
@@ -19,6 +19,11 @@ const noBad = x('news_bad_min', '>', 60); // 1시간 안에 악재가 없을 때
 const sellOnBad = (min) => ({ logic: 'any', conditions: [x('news_bad_min', '<=', min)] });
 
 const sellAt9 = { logic: 'any', conditions: [x('day_hour', '>=', 24)] }; // 다음 날 오전 9시
+
+// 급증 코인 전략 (업비트 전체에서 5분마다 찾은 코인, 5분봉)
+const surged = (min) => x('surge_min', '<=', min);
+const surgeRules = (conditions, exit) => ({ coins: [SURGE], timeframe: '5m', entry: { logic: 'all', conditions }, exit });
+const aboveEma20 = { indicator: 'price', op: 'crosses_above', value: { indicator: 'ema', params: { period: 20 } } };
 
 export const PRESETS = [
   {
@@ -181,6 +186,17 @@ export const PRESETS = [
     rules: rules('15m', [x('vol_break', 'crosses_above', 0.5)], { stopLossPct: 5, ...sellAt9 }) },
   { id: 'coin_volbreak_money_15m', group: '변동성', name: '변동성 돌파 + 돈이 들어올 때만 (15분봉)', why: '위와 같지만 비트코인 ETF 5일 순유입과 스테이블코인 7일 변화가 둘 다 플러스일 때만 산다.',
     rules: rules('15m', [x('vol_break', 'crosses_above', 0.5), x('etf_5d', '>', 0), x('stable_7d', '>', 0)], { stopLossPct: 5, ...sellAt9 }) },
+  // ---- 급증: 고정 16개가 아니라 업비트 원화 코인 전체에서 거래대금이 갑자기 늘어난 코인 (2026-12-26 사장님: 오른 코인은 많은데 산 게 없다)
+  { id: 'coin_surge_now_5m', group: '급증', control: true, name: '급증 코인 바로 사기 (비교용)', why: '다른 확인 없이 거래대금 급증만 보고 사면 어떤지 재는 기준. 아래 전략은 이것보다 나아야 한다.',
+    rules: surgeRules([surged(10)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 6 }) },
+  { id: 'coin_surge_early_5m', group: '급증', name: '급증 초반에 사기 (5분봉)', why: '급증을 찾은 지 20분 안에 계속 오르고 있고, 오늘 아직 10% 넘게 오르지 않은 코인만. 고점에서 4% 빠지면 판다.',
+    rules: surgeRules([surged(20), chgPct(1, '>', 0.3), chgPct(6, '>', 1), x('day_pct', '<', 10)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 12 }) },
+  { id: 'coin_surge_scalp_5m', group: '급증', name: '급증 짧게 먹기 (5분봉)', why: '급증 초반에 사서 +3% 에 바로 판다. 급등은 금방 꺼지는 일이 많아 길게 안 든다. 자주 거래하는 쪽.',
+    rules: surgeRules([surged(15), chgPct(1, '>', 0), x('day_pct', '<', 15)], { stopLossPct: 2, takeProfitPct: 3, maxHoldHours: 2 }) },
+  { id: 'coin_surge_pullback_5m', group: '급증', name: '급증 뒤 쉬었다 다시 오를 때 (5분봉)', why: '급등을 따라 사지 않고, 한 번 내려와 20봉 평균 아래로 갔다가 다시 올라설 때 산다. 오늘 오른 상태가 남아 있는 코인만.',
+    rules: surgeRules([surged(360), x('surge_min', '>=', 30), aboveEma20, x('day_pct', '>', 2), x('day_pct', '<', 25)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 12 }) },
+  { id: 'coin_surge_break_5m', group: '급증', name: '급증 뒤 고점 다시 넘기 (5분봉)', why: '급증을 찾은 지 30분~3시간 사이에 앞 2시간 고점을 다시 넘으면 산다. 힘이 남은 코인만 고르려는 것.',
+    rules: surgeRules([surged(180), x('surge_min', '>=', 30), breakUp, x('day_pct', '<', 25)], { stopLossPct: 3, trailingStopPct: 5, maxHoldHours: 24 }) },
 ];
 
 // 아직 없는 기본 직원 → 만들 문서. ids = 지금 있는 직원 id

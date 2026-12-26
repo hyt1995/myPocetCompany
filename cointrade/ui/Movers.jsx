@@ -31,7 +31,7 @@ function Mover({ m, api }) {
           {m.surge && <div>· 가장 많이 오른 때: {formatTime(m.surge.at)}부터 1시간 {pct(m.surge.pct)}</div>}
           {m.fromHigh != null && <div>· 오늘 최고가보다 {pct(m.fromHigh)} · 24시간 거래대금 {Math.round(m.value / 1e8).toLocaleString('ko-KR')}억 원</div>}
           {(m.warning || m.caution.length > 0) && <div>· ⚠ 업비트 {m.warning ? '유의종목' : '주의'}{m.caution.length ? `: ${m.caution.join(', ')}` : ''}</div>}
-          <div>· 우리 전략: {m.caught.names.length ? `샀음 (${m.caught.names.join(', ')})` : m.caught.watching ? '보고 있었지만 안 삼' : '보는 코인이 아님'}</div>
+          <div>· 우리 전략: {m.caught.names.length ? `샀음 (${m.caught.names.join(', ')})` : m.caught.watching ? '보고 있었지만 안 삼' : '고른 코인이 아니고, 거래대금 급증으로도 못 찾음'}</div>
           {m.articles.map((a) => <div key={a.title} className="hint" style={{ fontSize: 13, margin: '4px 0 0' }}>{a.source} {formatTime(a.published)} {/^https?:\/\//.test(a.url) ? <a href={a.url} target="_blank" rel="noreferrer">{a.title}</a> : a.title}</div>)}
           {ans ? (
             <div style={{ marginTop: 10 }}>

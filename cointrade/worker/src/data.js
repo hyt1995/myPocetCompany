@@ -126,7 +126,7 @@ export function derivRows(store) {
 
 // 한꺼번에: needs = [{ timeframe, symbol, since, uses: { flow: 언제부터, ... } }] → { timeframe: { symbol: 자료 붙은 봉 } }
 //   getUpbit(symbol, timeframe, since) → 끝난 업비트 봉. news = 뉴스 기록.
-export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = httpJson, getBuffer = httpBuffer, news = [], budgetMs = 8 * 60e3, log = console.log }) {
+export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = httpJson, getBuffer = httpBuffer, news = [], surge = [], budgetMs = 8 * 60e3, log = console.log }) {
   const dir = resolve(dataDir, 'binance');
   const deadline = Date.now() + budgetMs;
   const out = {};
@@ -171,8 +171,8 @@ export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = http
       s.derivs = derivRows(st);
     }
   }
-  for (const { timeframe: tf, symbol: sym, since, uses: u } of needs) {
-    const candles = await attempt(`업비트 ${tf} 봉`, sym, () => getUpbit(sym, tf, since), null);
+  for (const { timeframe: tf, symbol: sym, since, until, uses: u } of needs) {
+    const candles = await attempt(`업비트 ${tf} 봉`, sym, () => getUpbit(sym, tf, since, until), null);
     if (!candles?.length) continue;
     let flow = null;
     const flowFrom = Math.min(u.flow ?? Infinity, u.kimchi ?? Infinity);
@@ -184,19 +184,21 @@ export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = http
       flow = new Map(rows.map(([t, close, qv, tbq]) => [t, { close, qv, tbq }]));
     }
     const mineNews = u.news ? news.filter((n) => n.coin === sym || n.coin === 'ALL') : null;
-    (out[tf] ||= {})[sym] = addFeatures(candles, tf, { flow, derivs: perSym[sym].derivs, funding: perSym[sym].funding, usdt: usdt[tf], btc, news: mineNews, etf: u.etf != null ? money.etf : null, stable: u.stable != null ? money.stable : null });
+    (out[tf] ||= {})[sym] = addFeatures(candles, tf, { flow, derivs: perSym[sym].derivs, funding: perSym[sym].funding, usdt: usdt[tf], btc, news: mineNews, surge: u.surge != null ? surge.filter((s) => s.coin === sym) : null, etf: u.etf != null ? money.etf : null, stable: u.stable != null ? money.stable : null });
   }
   for (const [k, syms] of problems) log(`자료 문제 — ${k} (${syms.length > 6 ? `${syms.length}개 코인` : syms.join(', ')})`);
   return { series: out, problems: [...problems].map(([k, s]) => `${k} (${s.length}개)`) };
 }
 
 // 규칙표들 → 필요한 자료 목록 (봉·코인마다 하나로 합침). sinceOf(직원) 은 그 직원에게 필요한 가장 이른 시각
-export function needsList(list, sinceOf) {
+// coinsOf(직원) → [{ symbol, since?, until? }]: 코인마다 필요한 기간이 다르면 (급증 코인)
+export function needsList(list, sinceOf, coinsOf = (p) => p.rules.coins.map((symbol) => ({ symbol }))) {
   const m = new Map();
-  for (const p of list) for (const symbol of p.rules.coins) {
+  for (const p of list) for (const { symbol, since: from = -Infinity, until = Infinity } of coinsOf(p)) {
     const k = `${p.rules.timeframe}|${symbol}`;
-    const n = m.get(k) || { timeframe: p.rules.timeframe, symbol, since: Infinity, uses: {} };
-    const since = sinceOf(p);
+    const n = m.get(k) || { timeframe: p.rules.timeframe, symbol, since: Infinity, until: -Infinity, uses: {} };
+    const since = Math.max(sinceOf(p), from);
+    n.until = Math.max(n.until, until);
     n.since = Math.min(n.since, since);
     for (const u of needsOf(p.rules)) n.uses[u] = Math.min(n.uses[u] ?? Infinity, since); // 자료마다 그걸 쓰는 직원의 기간만
     m.set(k, n);

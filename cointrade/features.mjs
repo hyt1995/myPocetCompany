@@ -44,8 +44,8 @@ export function asOf(rows, maxAgeMs) {
 const H = 3600e3;
 const chg = (a, b) => (a != null && b ? (a / b - 1) * 100 : null);
 
-// data: { flow: Map(봉 시각 → { qv, tbq, close }), derivs: [{ at, top, all, oi }], funding: [{ at, rate }], usdt: Map(봉 시각 → 원), news: [{ at, good }], btc: 비트코인 일봉, etf·stable: money.mjs 줄 }
-export function addFeatures(candles, timeframe, { flow = null, derivs = null, funding = null, usdt = null, news = null, btc = null, etf = null, stable = null } = {}) {
+// data: { flow: Map(봉 시각 → { qv, tbq, close }), derivs: [{ at, top, all, oi }], funding: [{ at, rate }], usdt: Map(봉 시각 → 원), news: [{ at, good }], surge: [{ at }], btc: 비트코인 일봉, etf·stable: money.mjs 줄 }
+export function addFeatures(candles, timeframe, { flow = null, derivs = null, funding = null, usdt = null, news = null, surge = null, btc = null, etf = null, stable = null } = {}) {
   const tf = TIMEFRAME_MS[timeframe];
   const n = candles.length;
   const zBars = Z_BARS[timeframe];
@@ -66,6 +66,7 @@ export function addFeatures(candles, timeframe, { flow = null, derivs = null, fu
       if (day?.d !== d) { prev = day; day = { d, open: c.open, hi: c.high, lo: c.low, n: 0 }; }
       day.hi = Math.max(day.hi, c.high); day.lo = Math.min(day.lo, c.low); day.n += 1;
       col.day_hour[i] = (c.time + tf - d * 24 * H) / H;
+      if (prev || c.time === d * 24 * H) col.day_pct[i] = (c.close / day.open - 1) * 100; // 하루 중간부터 있는 첫날은 모름
       const range = prev && prev.d === d - 1 && prev.n * tf >= 0.8 * 24 * H ? prev.hi - prev.lo : 0; // 전날 봉이 거의 다 있을 때만
       if (range > 0) col.vol_break[i] = Math.max(-100, Math.min(100, (c.close - day.open) / range));
     }
@@ -129,6 +130,10 @@ export function addFeatures(candles, timeframe, { flow = null, derivs = null, fu
     });
     const at = asOf(rows, 48 * H);
     for (let i = 0; i < n; i += 1) col.btc_trend[i] = at(candles[i].time + tf)?.v ?? null;
+  }
+  if (surge?.length) {
+    const at = asOf(surge, 24 * H);
+    for (let i = 0; i < n; i += 1) { const s = at(candles[i].time + tf); if (s) col.surge_min[i] = (candles[i].time + tf - s.at) / 60e3; }
   }
   if (news) {
     const at = asOf(news, 24 * H); // 이 코인 + 시장 전체('ALL') 기사

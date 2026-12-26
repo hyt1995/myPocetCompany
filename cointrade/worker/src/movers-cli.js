@@ -10,6 +10,7 @@ import { httpJson, readJson, writeJson } from './data.js';
 import { loadMembers } from './members.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, files } from './paths.js';
+import { surgePath } from './surge-cli.js';
 
 const DAY = 86400e3;
 export const moversPath = (dataDir) => resolve(dataDir, 'movers.json');
@@ -20,6 +21,7 @@ export async function runMovers({ now = Date.now(), dataDir = DATA_DIR, getUpbit
   const articles = readJson(newsPath(dataDir), {}).read || [];
   const members = loadMembers(dataDir);
   const paper = readJson(files(dataDir).paper, null);
+  const surges = readJson(surgePath(dataDir), {}).signals || [];
   const since = now - 3 * DAY;
   const day0 = Math.floor(now / DAY) * DAY;
   const list = [];
@@ -27,7 +29,7 @@ export async function runMovers({ now = Date.now(), dataDir = DATA_DIR, getUpbit
     const candles = await fetchUpbitCandles(`KRW-${m.coin}`, '15m', { since, until: now, getJson: getUpbitJson, sleepMs });
     const world = await getBinance(`https://api.binance.com/api/v3/klines?symbol=${m.coin}USDT&interval=15m&startTime=${day0}&limit=100`)
       .then((ks) => ks.map((k) => ({ time: k[0], open: Number(k[1]), close: Number(k[4]), qv: Number(k[7]), tbq: Number(k[10]) }))).catch(() => null); // 바이낸스에 없는 코인
-    list.push({ ...explain(m, { candles, world, market, articles, now, since }), caught: caughtBy(m.coin, members, paper, now) });
+    list.push({ ...explain(m, { candles, world, market, articles, now, since }), caught: caughtBy(m.coin, members, paper, now, surges) });
   }
   const date = new Date(now).toISOString().slice(0, 10); // 09시~09시 하루 = UTC 날짜
   const out = { at: now, date, total: market.total, up: market.up, median: market.median, btc: market.btc, movers: list };

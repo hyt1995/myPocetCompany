@@ -2,7 +2,7 @@
 //
 //   전략      Firestore mpc_coin_members 를 리스너로 → data/members.json. 기본 직원이 없으면 만들어 넣는다.
 //             바뀌면 바로: 모의매매 새로 시작 → 그 전략만 과거 시험 (참고용)
-//   매일 05:20 전체 과거 시험 · 15분마다 모의매매 계산 · 매시간 :08 오른 코인 분석 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
+//   매일 05:20 전체 과거 시험 · 15분마다 모의매매 계산 · 매시간 :08 오른 코인 분석 · 5분마다 급증 코인 찾기 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
 //   실제 주문  사장님 버튼 → 서명된 명령 → upbit/ (기본 꺼짐)
 // AI 를 쓰지 않는다.
 
@@ -21,8 +21,9 @@ import { moneyPath } from './money-data.js';
 import { moversPath } from './movers-cli.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
-import { FULL_BACKTEST_AT, MOVERS_MINUTE, NEWS_EVERY_MS, PAPER_MINUTES, fullDue, msUntilKst, msUntilMinute } from './schedule.js';
+import { FULL_BACKTEST_AT, MOVERS_MINUTE, NEWS_EVERY_MS, PAPER_MINUTES, SURGE_EVERY_MS, fullDue, msUntilKst, msUntilMinute, msUntilStep } from './schedule.js';
 import { createMembers, initDb, mergeDoc, onMembers, putDoc, upgradeMember } from './store.js';
+import { surgePath } from './surge-cli.js';
 import { startOrders } from './upbit/index.js';
 
 const problems = configProblems();
@@ -48,7 +49,7 @@ function run(kind, cli, args, timeoutMin, why) {
       const before = runs[kind];
       runs = { ...runs, [kind]: r };
       writeJson(F.runs, runs);
-      if (kind !== 'news' || before?.ok !== r.ok) log(`${kind} ${r.ok ? '끝' : '실패'} (${why}, ${Math.round(r.ms / 1000)}초): ${message}`);
+      if (!['news', 'surge'].includes(kind) || before?.ok !== r.ok) log(`${kind} ${r.ok ? '끝' : '실패'} (${why}, ${Math.round(r.ms / 1000)}초): ${message}`);
       done(r);
     });
   });
@@ -58,7 +59,7 @@ function run(kind, cli, args, timeoutMin, why) {
 async function publish() {
   const news = readJson(newsPath(DATA_DIR), {});
   const m = readJson(moneyPath(DATA_DIR), null);
-  const view = strategyView({ backtest: readJson(F.backtest, null), paper: readJson(F.paper, null), bad: badMembers, runs, feeds: news.feeds, news: news.signals, read: news.read, blocks: activeBlocks(news.blocks, Date.now()), money: m && { etf: m.etf?.rows?.at(-1), stable: m.stable?.rows?.at(-1) } });
+  const view = strategyView({ backtest: readJson(F.backtest, null), paper: readJson(F.paper, null), bad: badMembers, runs, feeds: news.feeds, news: news.signals, read: news.read, blocks: activeBlocks(news.blocks, Date.now()), surges: readJson(surgePath(DATA_DIR), {}).signals, money: m && { etf: m.etf?.rows?.at(-1), stable: m.stable?.rows?.at(-1) } });
   const key = JSON.stringify(view);
   if (key === lastPublished) return;
   await putDoc(COLLECTIONS.status, 'strategies', view);
@@ -134,6 +135,16 @@ const movers = async (why) => {
 };
 setTimeout(() => movers('켤 때'), 60_000); // 첫 뉴스를 읽은 뒤
 every(() => msUntilMinute(MOVERS_MINUTE, Date.now()), () => movers('매시간'));
+
+// 급증 코인: 봉이 끝난 직후(5초 뒤) 전체 시세 한 번
+let surgeBusy = false;
+const findSurge = async () => {
+  if (surgeBusy) return;
+  surgeBusy = true;
+  try { await run('surge', 'surge-cli.js', [], 1, '5분마다'); } finally { surgeBusy = false; }
+};
+findSurge();
+every(() => msUntilStep(SURGE_EVERY_MS, Date.now()), findSurge);
 
 let newsBusy = false;
 let newsPaper = null;

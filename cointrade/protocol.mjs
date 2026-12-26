@@ -44,7 +44,7 @@ export function checkOrder(o) {
 
 // 노트북 결과 파일들 → 사이트 화면용 문서 1개 (mpc_coin_status/strategies). 필요한 칸만.
 //   members[id] = { status, why, bt: 과거 시험, paper: 모의 성적 }
-export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {}, news = [], blocks = [], money = null, read = [] }) {
+export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {}, news = [], blocks = [], money = null, read = [], surges = [] }) {
   const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
   const members = {};
   for (const [id, status] of Object.entries(paper?.status || {})) members[id] = { status };
@@ -73,7 +73,8 @@ export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {},
   return {
     backtestAt: String(backtest?.made_at || ''), paperAt: String(paper?.made_at || ''), krwPerTrade: num(paper?.krw_per_trade),
     problems: [...new Set([...(backtest?.problems || []), ...(paper?.problems || [])])].map(String).slice(0, 8),
-    jobs: { backtest: job(runs.backtest), paper: job(runs.paper), news: job(runs.news), movers: job(runs.movers) },
+    jobs: { backtest: job(runs.backtest), paper: job(runs.paper), news: job(runs.news), movers: job(runs.movers), surge: job(runs.surge) && { ...job(runs.surge), at: null, message: runs.surge.ok ? '' : job(runs.surge).message } }, // 5분마다라 시각을 넣으면 매번 새로 쓰게 된다
+    surges: [...(surges || [])].slice(-20).reverse().map((s) => ({ coin: String(s.coin), at: num(s.at), x: num(s.x), up: num(s.up), day: num(s.day) })),
     feeds: Object.fromEntries(Object.entries(feeds || {}).map(([k, f]) => [k, Boolean(f?.ok)])),
     blocked: blocks.slice(0, 100).map((b) => ({ coin: String(b.coin), why: b.why === 'binance' ? '바이낸스 상장폐지' : '업비트 유의종목' })),
     money: money ? { etf: num(money.etf?.v), etfDate: String(money.etf?.date || ''), stable: num(money.stable?.v), stableDate: String(money.stable?.date || '') } : null,

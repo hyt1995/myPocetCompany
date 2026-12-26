@@ -160,6 +160,17 @@ export default function Strategies({ members, results, online, api, reload }) {
           <p className="hint">{results.blocked.map((b) => `${b.coin} (${b.why})`).join(', ')}</p>
         </details>
       )}
+      {results?.surges && (
+        <details>
+          <summary>거래대금이 갑자기 늘어난 코인 (최근 {results.surges.length}개)</summary>
+          <p className="hint">업비트 원화 코인 전체를 5분마다 봐서, 10분 거래대금이 앞 하루 평균의 5배를 넘고 값도 1% 넘게 오른 코인이에요. 샀다는 뜻은 아니에요.</p>
+          {results.surges.map((s) => (
+            <div key={`${s.at}${s.coin}`} style={{ borderTop: '1px solid rgba(128,128,128,.25)', padding: '6px 0', fontSize: 13 }}>
+              <b>{s.coin}</b> · {formatTime(s.at)} · 거래대금 {Math.round(s.x)}배 · 10분에 {pct(s.up)} · 그때 오늘 {pct(s.day)}
+            </div>
+          ))}
+        </details>
+      )}
       {results?.news && (
         <details>
           <summary>외국 기사: 호재·악재 {results.news.length}개</summary>
