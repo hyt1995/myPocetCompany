@@ -1,5 +1,7 @@
 // 외국 코인 뉴스 (노트북 worker/src/news-cli.js 가 3분마다 읽음): 기사 제목 → (코인, 호재/악재). 규칙으로만, AI 안 씀 (비용 0). 순수 로직.
-// 값이 이미 오른 이야기("surges")·예측·의견·질문은 신호로 치지 않는다. 호재·악재 말이 같이 있으면 악재.
+// 값이 이미 오른 이야기("surges")·예측·의견·질문은 신호로 치지 않는다. 호재·악재 말이 같이 있으면 악재 (소송 취하·금지 해제는 호재).
+// 악재는 두 가지: 진짜 사건 = 새로 안 사고 들고 있으면 팜 / 약한 것(weak: 의견·"값이 내렸다") = 새로 안 사기만.
+// 시장 전체 악재(coin 'ALL': 큰 거래소·스테이블코인 사고, 금지, 폭락, 금리 인상)는 모든 코인에 적용. 시장 전체 호재는 쓰지 않는다 (16개를 한꺼번에 사게 됨).
 
 export const NEWS_FEEDS = [
   { source: 'CoinDesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/' },
@@ -14,23 +16,31 @@ const KEEP_MS = 60 * 86400e3;
 const COINS = [
   ['BCH', /\bbitcoin cash\b|\bBCH\b/gi], ['ETC', /\bethereum classic\b|\bETC\b/g],
   ['BTC', /\bbitcoin\b|\bBTC\b/gi], ['ETH', /\bethereum\b|\bether\b|\bETH\b/gi], ['XRP', /\bXRP\b|\bripple\b/gi], ['SOL', /\bSolana\b|\bSOL\b/g],
-  ['DOGE', /\bdogecoin\b|\bDOGE\b/g], ['ADA', /\bCardano\b|\bADA\b/g], ['AVAX', /\bAvalanche\b|\bAVAX\b/g], ['LINK', /\bChainlink\b/gi],
+  ['DOGE', /\b[Dd]ogecoin\b|\bDOGE\b/g], ['ADA', /\bCardano\b|\bADA\b/g], ['AVAX', /\bAvalanche\b|\bAVAX\b/g], ['LINK', /\bChainlink\b/gi],
   ['TRX', /\bTRON\b|\bTron\b|\bTRX\b/g], ['DOT', /\bPolkadot\b/gi], ['SUI', /\bSui\b|\bSUI\b/g], ['NEAR', /\bNEAR Protocol\b|\bNEAR\b/g],
   ['HBAR', /\bHedera\b|\bHBAR\b/g], ['XLM', /\bStellar\b|\bXLM\b/g],
 ];
-const GOOD = /\bapprov(?:e|es|ed|al)\b|\bpartner(?:s|ed|ship)?\b|\bintegrat(?:e|es|ed|ion)\b|\badopt(?:s|ed|ion)?\b|\b(?:to )?list(?:s|ed|ing)? on\b|\binflows?\b|\bbuys?\b|\bacquires?\b|\baccumulat(?:e|es|ed|ing)\b|\btreasury\b|\bgreen ?lights?\b|\bwins?\b|\bgoes live\b|\blaunch(?:es|ed)?\b.*\b(?:etf|futures|fund|staking)\b|\bfiles? for\b.*\betf\b/i;
-const BAD = /\bhack(?:ed|s|er|ers)?\b|\bexploit(?:ed|s)?\b|\blawsuit\b|\bsu(?:es|ed)\b|\bcharg(?:es|ed)\b|\bdelist(?:s|ed|ing)?\b|\bban(?:s|ned)?\b|\boutage\b|\bhalt(?:s|ed)?\b|\bprobe\b|\binvestigat|\bliquidat|\boutflows?\b|\bplunge|\bcrash|\btumbl|\bslump|\bsell-?off\b|\bdump|\bunlocks?\b|\breject(?:s|ed)?\b|\bden(?:ies|ied)\b|\bdelay(?:s|ed)?\b|\bstolen\b|\bfraud\b|\bsells?\b|\bsold\b|\bslips?\b|\bfalls?\b|\bdrops?\b/i;
+const GOOD = /\bapprov(?:e|es|ed|al)\b|\bpartner(?:s|ed|ship)?\b|\bintegrat(?:e|es|ed|ion)\b|\badopt(?:s|ed|ion)?\b|\b(?:to )?list(?:s|ed|ing)? on\b|\binflows?\b|\bbuys?\b|\bacquires?\b|\baccumulat(?:e|es|ed|ing)\b|\btreasury\b|\bgreen ?lights?\b|\bwins?\b|\bgoes live\b|\blaunch(?:es|ed)?\b.*\b(?:etfs?|futures|fund|staking)\b|\bfiles? for\b.*\betfs?\b/i;
+const BAD = /\bhack(?:ed|s|er|ers)?\b|\bexploit(?:ed|s)?\b|\blawsuit\b|\bsu(?:es|ed)\b|\bcharg(?:es|ed)\b|\bdelist(?:s|ed|ing)?\b|\bban(?:s|ned)?\b|\boutage\b|\bhalt(?:s|ed)?\b|\bprobe\b|\binvestigat|\bliquidat|\boutflows?\b|\bplunge|\bcrash|\btumbl|\bslump|\bsell-?off\b|\bdump|\bunlocks?\b|\breject(?:s|ed)?\b|\bden(?:ies|ied)\b|\bdelay(?:s|ed)?\b|\bstolen\b|\bfraud\b|\bsells?\b|\bsold\b|\bslips?\b|\bfalls?\b|\bdrops?\b|\bsinks?\b|\bslides?\b|\bsheds?\b|\bcapitulation\b|\bwilts?\b/i;
+const RELIEF = /\b(?:drop(?:s|ped)?|dismiss(?:es|ed)?|ends?|ended|clos(?:es|ed)|settl(?:es|ed)|withdraws?|withdrew|wins?|tosses|lift(?:s|ed)?|overturns?|revers(?:es|ed))\b.*\b(?:lawsuit|case|probe|investigation|charges|ban|appeal)\b|\b(?:lawsuit|case|probe|investigation|charges|ban|appeal)\b.*\b(?:dropped|dismissed|ended|closed|settled|lifted|overturned|tossed)\b/i;
+const WEAK_ONLY = /\bsells?\b|\bsold\b|\bslips?\b|\bfalls?\b|\bdrops?\b|\bslides?\b|\bwilts?\b/gi; // 값 이야기이거나 뜻이 여러 가지인 말
+const OPINION = /\?|\bcould\b|\bmay\b|\bmight\b|\bprice (?:prediction|analysis|forecast)\b|\banalysts?\b|\bopinion\b|\bhere'?s (?:why|what)\b|\bweek in\b|\bexplained\b|\bwhat to\b|\bsays\b|\bpredicts?\b|\bwarns?\b|\brisks?\b|\breport\b|\brecover|\bwhite ?hats?\b|\brefund|\bcompensat|\bannual\b|\bthis year\b|\baccounted\b/i; // 의견 + 지난 일 정리
+const BIG_VENUE = /\b(?:Binance|Coinbase|Upbit|Bithumb|Kraken|OKX|Bybit|Tether|USDT|USDC)\b/i;
+const VENUE_TROUBLE = /\bhack(?:ed|s)?\b|\bexploit(?:ed)?\b|\bstolen\b|\b(?:halt|freez|suspend|paus)\w*\b.*\bwithdrawals?\b|\bwithdrawals?\b.*\b(?:halt|frozen|suspend|paus)\w*|\binsolven|\bbankrupt|\bde-?peg/i;
+const MARKET_BAD = /\bcrypto(?:currency|currencies)?(?: markets?)?\b.*\b(?:crash(?:es|ed)?|plunges?|plunged|sell-?off|bloodbath|crackdown|outlaws?)\b|\b(?:bans|banned|outlaws|outlawed)\b.*\bcrypto(?:currency|currencies)?\b|\bFed\b.*\b(?:hikes?|raises?)\b.*\brates?\b/i;
 const NOISE = /\?|\bcould\b|\bmay\b|\bmight\b|\bprice (?:prediction|analysis|forecast)\b|\banalysts?\b|\bopinion\b|\bsurg|\bsoar|\brall(?:y|ies)|\bjumps?\b|\bhere'?s (?:why|what)\b|\bweek in\b|\bexplained\b|\bwhat to\b|\bsays\b|\bpredicts?\b/i;
 
 export function classifyTitle(title) {
-  let rest = String(title || '');
+  let rest = String(title || '').replace(/\bwrapped (?:bitcoin|ether|btc|eth)\b/gi, ' ');
   const coins = [];
   for (const [coin, re] of COINS) {
     const next = rest.replace(re, ' ');
     if (next !== rest) { coins.push(coin); rest = next; }
   }
+  if (!RELIEF.test(title) && !OPINION.test(title) && ((BIG_VENUE.test(title) && VENUE_TROUBLE.test(title)) || MARKET_BAD.test(title))) return { coins: ['ALL'], good: false };
   if (!coins.length || coins.length > 3) return null;
-  if (BAD.test(title)) return { coins, good: false };
+  if (RELIEF.test(title)) return OPINION.test(title) ? null : { coins, good: true };
+  if (BAD.test(title)) return { coins, good: false, ...(OPINION.test(title) || !BAD.test(String(title).replace(WEAK_ONLY, ' ')) ? { weak: true } : {}) };
   if (NOISE.test(title) || !GOOD.test(title)) return null;
   return { coins, good: true };
 }
@@ -57,7 +67,7 @@ export function addNews(log, items, now) {
     if (lagMin > NEWS_MAX_LAG_MIN || lagMin < -5) continue;
     const c = classifyTitle(it.title);
     if (!c) continue;
-    for (const coin of c.coins) fresh.push({ at: now, coin, good: c.good, title: it.title, source: it.source, url: it.url, lagMin });
+    for (const coin of c.coins) fresh.push({ at: now, coin, good: c.good, ...(c.weak ? { weak: true } : {}), title: it.title, source: it.source, url: it.url, lagMin });
   }
   for (const k of Object.keys(seen)) if (now - seen[k] > KEEP_MS) delete seen[k];
   return { log: { ...log, seen, signals: [...signals, ...fresh].filter((s) => now - s.at < KEEP_MS) }, fresh };

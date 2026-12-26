@@ -43,7 +43,7 @@ export function checkOrder(o) {
 
 // 노트북 결과 파일들 → 사이트 화면용 문서 1개 (mpc_coin_status/strategies). 필요한 칸만.
 //   members[id] = { status, why, bt: 과거 시험, paper: 모의 성적 }
-export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {} }) {
+export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {}, news = [] }) {
   const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
   const members = {};
   for (const [id, status] of Object.entries(paper?.status || {})) members[id] = { status };
@@ -62,12 +62,19 @@ export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {} 
     };
   }
   for (const [id, why] of Object.entries(bad)) members[id] = { status: 'bad', why: String(why).slice(0, 300) };
+  const articles = new Map();
+  for (const s of [...(news || [])].slice(-60).reverse()) {
+    const a = articles.get(s.url) || { at: num(s.at), coins: [], good: Boolean(s.good), weak: Boolean(s.weak), title: String(s.title || '').slice(0, 200), source: String(s.source || ''), url: /^https?:\/\//.test(s.url) ? s.url : '' };
+    a.coins.unshift(String(s.coin));
+    articles.set(s.url, a);
+  }
   const job = (r) => (r ? { at: num(r.at), ok: Boolean(r.ok), message: String(r.message || '').slice(0, 300) } : null);
   return {
     backtestAt: String(backtest?.made_at || ''), paperAt: String(paper?.made_at || ''), krwPerTrade: num(paper?.krw_per_trade),
     problems: [...new Set([...(backtest?.problems || []), ...(paper?.problems || [])])].map(String).slice(0, 8),
     jobs: { backtest: job(runs.backtest), paper: job(runs.paper), news: job(runs.news) },
     feeds: Object.fromEntries(Object.entries(feeds || {}).map(([k, f]) => [k, Boolean(f?.ok)])),
+    news: [...articles.values()].slice(0, 15),
     members,
   };
 }

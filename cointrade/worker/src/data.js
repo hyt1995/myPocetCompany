@@ -184,7 +184,7 @@ export async function loadSeries(needs, { dataDir, now, getUpbit, getJson = http
       if (rows.length !== have.length) writeJson(p, rows);
       flow = new Map(rows.map(([t, close, qv, tbq]) => [t, { close, qv, tbq }]));
     }
-    const mineNews = u.news ? news.filter((n) => n.coin === sym) : null;
+    const mineNews = u.news ? news.filter((n) => n.coin === sym || n.coin === 'ALL') : null;
     (out[tf] ||= {})[sym] = addFeatures(candles, tf, { flow, derivs: perSym[sym].derivs, funding: perSym[sym].funding, usdt: usdt[tf], btc, news: mineNews });
   }
   for (const [k, syms] of problems) log(`자료 문제 — ${k} (${syms.length > 6 ? `${syms.length}개 코인` : syms.join(', ')})`);

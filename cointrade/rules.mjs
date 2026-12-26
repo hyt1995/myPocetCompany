@@ -42,6 +42,7 @@ export const INDICATORS = {
   btc_trend: feature('비트코인이 200일 평균보다(%)', [-100, 1000], 'btc', '0 위면 상승장, 아래면 하락장'),
   kimchi_z: feature('김치프리미엄 쏠림', [-20, 20], 'kimchi', '0 = 평소, 1 이상 = 국내가 과열'),
   news_good_min: feature('외국 호재 기사 뒤(분)', [0, 100000], 'news', '30 이하 = 호재를 본 지 30분 안. 과거 자료가 없어 과거 시험 없이 모의만'),
+  news_bad_min: feature('외국 악재 기사 뒤(분)', [0, 100000], 'news', '파는 조건에 "15 이하" = 악재를 보면 바로 팜 (봉 길이 이상으로). 사는 조건에 "60 보다 큼" = 1시간 안에 악재가 없을 때만. 거래소 해킹 같은 시장 전체 악재도 포함'),
 };
 
 const isObject = (x) => x != null && typeof x === 'object' && !Array.isArray(x);
@@ -49,7 +50,9 @@ const conditionsOf = (rules) => [...(rules?.entry?.conditions || []), ...(rules?
 export const paramsOf = (spec) => Object.fromEntries(Object.entries(INDICATORS[spec?.indicator]?.params || {}).map(([k, s]) => [k, spec.params?.[k] ?? s.default]));
 export const featuresUsed = (rules) => [...new Set(conditionsOf(rules).map((c) => c.indicator).filter((i) => INDICATORS[i]?.feature))];
 export const needsOf = (rules) => [...new Set(featuresUsed(rules).map((f) => INDICATORS[f].needs).filter(Boolean))];
-export const hasBacktest = (rules) => !needsOf(rules).includes('news');
+// 뉴스는 과거 자료가 없다. 악재에 파는 조건(하나라도)만 뉴스면 그것만 빼고 과거 시험을 한다.
+const isNews = (c) => INDICATORS[c?.indicator]?.needs === 'news';
+export const hasBacktest = (rules) => !(rules?.entry?.conditions || []).some(isNews) && !(rules?.exit?.logic === 'all' && (rules.exit.conditions || []).some(isNews));
 export const daysOf = (rules) => Math.min(BACKTEST_DAYS[rules.timeframe] ?? 365, needsOf(rules).includes('derivs') ? 365 : Infinity);
 export const rulesKeyOf = (rules) => JSON.stringify(rules);
 
@@ -122,7 +125,10 @@ export function validateRules(input) {
   const exitConds = list(ex.conditions, '파는', false);
   if (exitConds.length) Object.assign(exit, { logic: logic(ex.logic ?? 'any', '파는'), conditions: exitConds });
   if (exit.takeProfitPct == null && exit.trailingStopPct == null && exit.maxHoldHours == null && !exitConds.length) bad('이익일 때 파는 방법이 없어요 (익절·따라가는 손절·최대 보유시간·파는 조건 중 하나).');
-  if (needsOf({ exit: { conditions: exitConds.filter(Boolean) } }).includes('news')) bad('뉴스는 사는 조건에만 쓸 수 있어요.');
+  for (const c of exitConds.filter(isNews)) {
+    if (c.indicator === 'news_good_min') bad('호재는 사는 조건에만 쓸 수 있어요. 악재에 팔려면 "외국 악재 기사 뒤(분)"를 고르세요.');
+    else if (['<', '<='].includes(c.op) && c.value < TIMEFRAME_MS[input.timeframe] / 60e3) bad(`악재에 파는 시간은 봉 길이(${TIMEFRAME_MS[input.timeframe] / 60e3}분) 이상이어야 해요. 짧으면 악재를 놓쳐요.`);
+  }
   const ok = problems.length === 0;
   return { ok, problems, rules: ok ? { coins: [...coins], timeframe: input.timeframe, entry, exit } : null };
 }
@@ -149,6 +155,6 @@ export function describeRules(r) {
     ...(ex.trailingStopPct != null ? [`따라가는 손절: 산 뒤 가장 높았던 값보다 ${n(ex.trailingStopPct)}% 떨어지면`] : []),
     ...(ex.maxHoldHours != null ? [`최대 보유: ${n(ex.maxHoldHours)}시간`] : []),
     ...(ex.conditions ? [`파는 조건 (${ex.logic === 'all' ? '모두' : '하나라도'} 맞으면):`, ...ex.conditions.map((c) => `· ${conditionText(c)}`)] : []),
-    hasBacktest(r) ? `과거 시험: 최근 ${daysOf(r)}일` : '과거 시험: 없음 (뉴스는 과거 자료가 없어 모의만)',
+    hasBacktest(r) ? `과거 시험: 최근 ${daysOf(r)}일${needsOf(r).includes('news') ? ' (악재에 파는 조건은 빼고)' : ''}` : '과거 시험: 없음 (뉴스는 과거 자료가 없어 모의만)',
   ];
 }

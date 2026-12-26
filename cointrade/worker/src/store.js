@@ -31,6 +31,17 @@ export async function createMembers(list) {
   await batch.commit();
 }
 
+// 기본 전략을 새 버전으로. 그 사이 사장님이 고쳤으면 그대로 둔다
+export const upgradeMember = ({ id, name, why, rules, reason }) => runTransaction(db, async (tx) => {
+  const ref = doc(db, COLLECTIONS.members, id);
+  const snap = await tx.get(ref);
+  if (!snap.exists() || (snap.data().rulesVersion || 1) !== 1) return false;
+  const now = Date.now();
+  tx.set(doc(ref, 'versions', 'v2'), clean({ version: 2, rules, reason, savedAt: now }));
+  tx.update(ref, clean({ name, why, rules, rulesVersion: 2, updatedAt: now }));
+  return true;
+});
+
 export const onPendingCommands = (handler, onError) =>
   onSnapshot(query(collection(db, COLLECTIONS.commands), where('status', '==', 'pending')), (snap) => snap.docChanges().forEach((c) => c.type === 'added' && handler(c.doc.id)), onError);
 

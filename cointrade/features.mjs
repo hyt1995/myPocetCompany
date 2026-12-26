@@ -113,11 +113,14 @@ export function addFeatures(candles, timeframe, { flow = null, derivs = null, fu
     for (let i = 0; i < n; i += 1) col.btc_trend[i] = at(candles[i].time + tf)?.v ?? null;
   }
   if (news) {
-    const at = asOf(news, 24 * H);
+    const at = asOf(news, 24 * H); // 이 코인 + 시장 전체('ALL') 기사
+    const badAt = asOf(news.filter((x) => !x.good && !x.weak), 24 * H);
     for (let i = 0; i < n; i += 1) {
       const end = candles[i].time + tf;
       const a = at(end);
       if (a?.good) col.news_good_min[i] = (end - a.at) / 60e3; // 마지막 기사가 악재면 null = 안 삼
+      const b = badAt(end);
+      col.news_bad_min[i] = b ? (end - b.at) / 60e3 : 1440; // 하루 안에 악재가 없으면 1440
     }
   }
   return candles.map((c, i) => ({ ...c, x: Object.fromEntries(Object.entries(col).map(([k, v]) => [k, v[i]])) }));

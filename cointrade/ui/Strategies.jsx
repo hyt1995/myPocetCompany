@@ -146,6 +146,19 @@ export default function Strategies({ members, results, online, api, reload }) {
       )}
       {msg && <p className="msg">{msg}</p>}
       {err && <p className="msg error">{err}</p>}
+      {results?.news && (
+        <details>
+          <summary>외국 기사 {results.news.length}개 (읽고 판단한 것)</summary>
+          {!results.news.length && <p className="hint">아직 호재·악재로 본 새 기사가 없어요. 3분마다 읽어요.</p>}
+          {results.news.map((a) => (
+            <div key={`${a.at}${a.title}`} style={{ borderTop: '1px solid rgba(128,128,128,.25)', padding: '8px 0', fontSize: 13 }}>
+              <b className={a.good ? 'up' : 'down'}>{a.good ? '호재' : a.weak ? '약한 악재 (안 사기만)' : '악재 (팔기)'}</b> · {a.coins.includes('ALL') ? '시장 전체' : a.coins.join(', ')} · {a.source} · {formatTime(a.at)}
+              <br />
+              {/^https?:\/\//.test(a.url) ? <a href={a.url} target="_blank" rel="noreferrer">{a.title}</a> : a.title}
+            </div>
+          ))}
+        </details>
+      )}
       {!members.length && <p className="hint">아직 전략이 없어요. 노트북에서 mpc-coin 을 처음 켜면 기본 전략이 만들어져요.</p>}
       {live.map(row)}
       {rest.length > 0 && (

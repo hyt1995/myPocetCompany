@@ -81,7 +81,7 @@ export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', sta
     if (pos) {
       const held = c.time + tfMs - pos.at;
       if (exit.maxHoldHours && held >= exit.maxHoldHours * 3600e3) pendingExit = '최대 보유시간';
-      else if (conditionsAt(candles, exit.conditions, exit.logic || 'any', cache, i)) pendingExit = '청산 조건';
+      else if (conditionsAt(candles, exit.conditions, exit.logic || 'any', cache, i)) pendingExit = (exit.conditions || []).some((x) => x.indicator === 'news_bad_min' && checkCondition(candles, x, cache, i)) ? '악재 기사' : '청산 조건';
     } else if (candles[i + 1].time >= startAt && conditionsAt(candles, entry.conditions, entry.logic, cache, i)) {
       const n = candles[i + 1];
       pos = { i: i + 1, at: n.time, price: n.open, high: n.open };

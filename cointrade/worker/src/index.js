@@ -2,14 +2,14 @@
 //
 //   전략      Firestore mpc_coin_members 를 리스너로 → data/members.json. 기본 직원이 없으면 만들어 넣는다.
 //             바뀌면 바로: 그 전략만 과거 시험 → 모의매매 다시 시작
-//   매일 05:20 전체 과거 시험 · 매시간 :03 모의매매 계산 · 3분마다 외국 뉴스 (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
+//   매일 05:20 전체 과거 시험 · 매시간 :03 모의매매 계산 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
 //   실제 주문  사장님 버튼 → 서명된 명령 → upbit/ (기본 꺼짐)
 // AI 를 쓰지 않는다.
 
 import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { staleMembers } from '../../paper.mjs';
-import { missingMembers } from '../../presets.mjs';
+import { missingMembers, presetUpgrades } from '../../presets.mjs';
 import { COLLECTIONS, strategyView } from '../../protocol.mjs';
 import { config, configProblems } from './config.js';
 import { readJson, writeJson } from './data.js';
@@ -19,7 +19,7 @@ import { migrate } from './migrate.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
 import { FULL_BACKTEST_AT, NEWS_EVERY_MS, PAPER_MINUTE, fullDue, msUntilKst, msUntilMinute } from './schedule.js';
-import { createMembers, initDb, mergeDoc, onMembers, putDoc } from './store.js';
+import { createMembers, initDb, mergeDoc, onMembers, putDoc, upgradeMember } from './store.js';
 import { startOrders } from './upbit/index.js';
 
 const problems = configProblems();
@@ -54,7 +54,7 @@ function run(kind, cli, args, timeoutMin, why) {
 // 결과를 사이트로. 내용이 바뀌었을 때만 1번 쓴다.
 async function publish() {
   const news = readJson(newsPath(DATA_DIR), {});
-  const view = strategyView({ backtest: readJson(F.backtest, null), paper: readJson(F.paper, null), bad: badMembers, runs, feeds: news.feeds });
+  const view = strategyView({ backtest: readJson(F.backtest, null), paper: readJson(F.paper, null), bad: badMembers, runs, feeds: news.feeds, news: news.signals });
   const key = JSON.stringify(view);
   if (key === lastPublished) return;
   await putDoc(COLLECTIONS.status, 'strategies', view);
@@ -85,6 +85,12 @@ async function membersChanged(list) {
     try { await createMembers(add); log(`기본 직원 ${add.length}명 만듦`); } finally { seeding = false; }
     return; // 만든 뒤의 목록이 리스너로 다시 온다
   }
+  const up = presetUpgrades(list);
+  if (up.length && !seeding) {
+    seeding = true;
+    try { for (const u of up) if (await upgradeMember(u)) log(`전략 새 버전: ${u.name}`); } finally { seeding = false; }
+    return;
+  }
   badMembers = checkMembers(list).bad;
   for (const [id, why] of Object.entries(badMembers)) log(`전략 검사 실패 → 실행 안 함: ${id} ${why}`);
   const slim = list.map(({ id, name, group, control, active, activatedAt, rulesVersion, rules }) => ({ id, name, group, control, active, activatedAt, rulesVersion, rules })).sort((a, b) => a.id.localeCompare(b.id));
@@ -109,11 +115,18 @@ every(() => msUntilKst(FULL_BACKTEST_AT, Date.now()), () => both('매일 05:20')
 every(() => msUntilMinute(PAPER_MINUTE, Date.now()), () => both('매시간'));
 
 let newsBusy = false;
+let newsPaper = null;
+const lastNewsAt = () => (readJson(newsPath(DATA_DIR), {}).signals || []).at(-1)?.at || 0;
 const readNews = async () => {
   if (newsBusy) return;
   newsBusy = true;
+  const before = lastNewsAt();
   await run('news', 'news-cli.js', [], 1, '3분마다');
   newsBusy = false;
+  if (lastNewsAt() === before) return;
+  enqueue('새 뉴스', () => {}); // 기사 목록을 사이트에 바로
+  // 산 봉이 끝나야 거래가 잡힌다: 11분 뒤 모의 계산 한 번 (그 사이 온 기사는 같이)
+  newsPaper ||= setTimeout(() => { newsPaper = null; enqueue('새 뉴스', () => paper('새 뉴스')); }, 11 * 60e3);
 };
 readNews();
 setInterval(readNews, NEWS_EVERY_MS);

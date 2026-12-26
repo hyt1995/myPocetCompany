@@ -14,6 +14,10 @@ const chgPct = (lookbackBars, op, value) => ({ indicator: 'price_change_pct', pa
 const bull = x('btc_trend', '>', 0);
 const breakUp = x('breakout', 'crosses_above', 0);
 
+const goodNews = (min) => x('news_good_min', '<=', min);
+const noBad = x('news_bad_min', '>', 60); // 1시간 안에 악재가 없을 때만
+const sellOnBad = (min) => ({ logic: 'any', conditions: [x('news_bad_min', '<=', min)] });
+
 export const PRESETS = [
   {
     id: 'coin_rsi_rebound',
@@ -157,13 +161,19 @@ export const PRESETS = [
     rules: rules('4h', [breakUp, x('oi_chg24', '>', 5)], { stopLossPct: 5, trailingStopPct: 8, maxHoldHours: 240 }) },
   { id: 'coin_funding_short_4h', group: '큰손·개미', name: '숏 쏠림 되감기 (4시간봉)', why: '펀딩비가 마이너스(숏이 돈을 냄)인데 값이 20선 위로 올라설 때.',
     rules: rules('4h', [x('funding', '<', 0), { indicator: 'price', op: 'crosses_above', value: { indicator: 'ema', params: { period: 20 } } }], { stopLossPct: 5, trailingStopPct: 8, maxHoldHours: 120 }) },
-  // ---- 외국 뉴스 (과거 자료가 없어 모의부터. 기사 제목을 규칙으로 분류, AI 안 씀)
-  { id: 'coin_news_vol_5m', group: '뉴스', name: '외국 호재 + 거래량 (5분봉)', why: '호재 기사를 본 뒤 30분 안에 거래대금 3배 + 15분 0.5% 상승이 붙을 때만.',
-    rules: rules('5m', [x('news_good_min', '<=', 30), x('vol_x', '>', 3), chgPct(3, '>', 0.5)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24 }) },
-  { id: 'coin_news_flow_5m', group: '뉴스', name: '외국 호재 + 자본 유입 (5분봉)', why: '위와 같지만 거래량 대신 시장가 매수가 평소보다 많을 때.',
-    rules: rules('5m', [x('news_good_min', '<=', 30), x('buy_z', '>', 1), chgPct(3, '>', 0)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24 }) },
-  { id: 'coin_news_fast_5m', group: '뉴스', control: true, name: '외국 호재 바로 매수 (5분봉, 비교용)', why: '확인 없이 바로 사면 어떤지 재는 기준.',
-    rules: rules('5m', [x('news_good_min', '<=', 10)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24 }) },
+  // ---- 외국 뉴스: 호재에 사고 악재에 판다 (과거 자료가 없어 모의부터. 기사 제목을 규칙으로 분류, AI 안 씀)
+  { id: 'coin_news_vol_5m', group: '뉴스', name: '외국 호재 + 거래량, 악재에 팔기 (5분봉)', why: '호재 기사를 본 뒤 30분 안에 거래대금 3배 + 15분 0.5% 상승이 붙으면 사고, 악재가 뜨면 바로 판다.',
+    rules: rules('5m', [goodNews(30), noBad, x('vol_x', '>', 3), chgPct(3, '>', 0.5)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24, ...sellOnBad(15) }) },
+  { id: 'coin_news_flow_5m', group: '뉴스', name: '외국 호재 + 자본 유입, 악재에 팔기 (5분봉)', why: '위와 같지만 거래량 대신 시장가 매수가 평소보다 많을 때.',
+    rules: rules('5m', [goodNews(30), noBad, x('buy_z', '>', 1), chgPct(3, '>', 0)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24, ...sellOnBad(15) }) },
+  { id: 'coin_news_fast_5m', group: '뉴스', control: true, name: '외국 호재 바로 매수, 악재에 팔기 (5분봉, 비교용)', why: '다른 확인 없이 뉴스만 보고 사고팔면 어떤지 재는 기준.',
+    rules: rules('5m', [goodNews(10), noBad], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24, ...sellOnBad(15) }) },
+  { id: 'coin_news_scalp_5m', group: '뉴스', name: '외국 호재 짧게 먹기 (5분봉)', why: '호재를 보고 값이 움직이기 시작하면 사서 +2% 에 빨리 팔고, 악재나 6시간이면 나온다. 자주 거래하는 쪽.',
+    rules: rules('5m', [goodNews(20), noBad, chgPct(1, '>', 0.2)], { stopLossPct: 1.5, takeProfitPct: 2, maxHoldHours: 6, ...sellOnBad(15) }) },
+  { id: 'coin_news_break_15m', group: '뉴스', name: '외국 호재 + 고점 돌파, 악재에 팔기 (15분봉)', why: '호재 뒤 1시간 안에 8시간 고점을 넘으면 사서 며칠 들고 가고, 악재가 뜨면 판다.',
+    rules: rules('15m', [goodNews(60), noBad, breakUp], { stopLossPct: 4, trailingStopPct: 5, maxHoldHours: 72, ...sellOnBad(30) }) },
+  { id: 'coin_news_keep_5m', group: '뉴스', control: true, name: '외국 호재 + 거래량, 악재에 안 팔기 (5분봉, 비교용)', why: '첫 번째 뉴스 전략에서 악재 매도만 뺀 것. 악재에 파는 게 값을 하는지 재는 기준.',
+    rules: rules('5m', [goodNews(30), noBad, x('vol_x', '>', 3), chgPct(3, '>', 0.5)], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 24 }) },
 ];
 
 // 아직 없는 기본 직원 → 만들 문서. ids = 지금 있는 직원 id
@@ -173,4 +183,15 @@ export function missingMembers(ids, now = Date.now()) {
     id: p.id, name: p.name, group: p.group, why: p.why, control: Boolean(p.control), presetId: p.id,
     rules: validateRules(p.rules).rules, rulesVersion: 1, active: true, activatedAt: now, createdAt: now,
   }));
+}
+
+// 이미 만들어진 직원 중 새 기본 전략으로 바꿀 것 (2026-12-26 뉴스: 악재에 팔기). 사장님이 고친 적 있으면(버전 2 이상) 안 건드린다.
+const UPGRADE_IDS = ['coin_news_vol_5m', 'coin_news_flow_5m', 'coin_news_fast_5m'];
+export function presetUpgrades(members) {
+  return members.flatMap((m) => {
+    const p = UPGRADE_IDS.includes(m.id) && (m.rulesVersion || 1) === 1 ? PRESETS.find((q) => q.id === m.id) : null;
+    if (!p) return [];
+    const next = validateRules(p.rules).rules;
+    return JSON.stringify(validateRules(m.rules).rules) === JSON.stringify(next) ? [] : [{ id: m.id, name: p.name, why: p.why, rules: next, reason: '호재에 사고 악재에 팔기 (2026-12-26 사장님 지시)' }];
+  });
 }
