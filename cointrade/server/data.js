@@ -21,16 +21,17 @@ const publicCommand = (c) => ({
 });
 
 export async function getOverview() {
-  const [worker, account, results, members, trades, commands] = await Promise.all([
+  const [worker, account, results, movers, members, trades, commands] = await Promise.all([
     one(COLLECTIONS.status, 'worker'),
     one(COLLECTIONS.status, 'account'),
     one(COLLECTIONS.status, 'strategies'),
+    one(COLLECTIONS.status, 'movers'),
     getDocs(collection(requireDb(), COLLECTIONS.members)).then((s) => s.docs.map((d) => ({ ...d.data(), id: d.id }))),
     recent(COLLECTIONS.trades, 'at', 15),
     recent(COLLECTIONS.commands, 'createdAt', 12),
   ]);
   const online = Boolean(worker?.lastSeenAt && Date.now() - worker.lastSeenAt < WORKER_ONLINE_MS);
-  return { worker: { ...(worker || {}), online }, account, results, members, trades, commands: commands.map(publicCommand), canSign: Boolean(secretOf()) };
+  return { worker: { ...(worker || {}), online }, account, results, movers, members, trades, commands: commands.map(publicCommand), canSign: Boolean(secretOf()) };
 }
 
 // ---------------------------------------------------------------- 전략 (직원). 계산은 노트북이 한다: 저장하면 mpc-coin 이 바로 받아 과거 시험 → 모의매매

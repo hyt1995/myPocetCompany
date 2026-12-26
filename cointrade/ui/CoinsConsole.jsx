@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { QUICK_COINS, checkOrder, marketOf } from '../protocol.mjs';
 import { formatTime, useApi } from '../core/client';
 import { cls, pct, price, won } from './format';
+import Movers from './Movers';
 import Strategies from './Strategies';
 
 const small = { padding: '6px 10px', fontSize: 13 };
@@ -171,6 +172,8 @@ export default function CoinsConsole() {
         </button>
         <p className="hint">시장가로 바로 체결돼요. 손절 주문은 자동으로 걸리지 않아요. 확인한 가격보다 2% 넘게 움직였으면 주문하지 않아요.</p>
       </section>
+
+      <Movers data={data.movers} api={api} />
 
       <Strategies members={data.members} results={data.results} online={data.worker.online} api={api} reload={load} />
 

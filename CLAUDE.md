@@ -37,7 +37,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   사는 순간(선택) `entry.setup: orb` = 시가 범위 돌파 (토스 1분봉 → 5분봉, day-trader-skill-kr 진입 타이머를 옮긴 `stocktrade/setups.mjs`, 출처 `stocktrade/THIRD_PARTY_NOTICES.md`).
   직원은 실제 주문을 내지 않는다. 테스트 `npm run test:stocktrade`.
 
-- 코인 매매(업비트): `cointrade/` (별도 모듈, `/coins`) + 노트북 프로그램 `cointrade/worker` (pm2 `mpc-coin`). **사이트는 전략(규칙표)만 고치고, 시세·외국 뉴스·과거 시험·모의매매·주문은 전부 노트북이 한다** (AI 안 씀).
+- 코인 매매(업비트): `cointrade/` (별도 모듈, `/coins`) + 노트북 프로그램 `cointrade/worker` (pm2 `mpc-coin`). **사이트는 전략(규칙표)만 고치고, 시세·외국 뉴스·과거 시험·모의매매·주문은 전부 노트북이 한다** (AI 안 씀. 사이트의 '왜 올랐나' 버튼만 `callClaude` + 웹 검색, 누를 때만).
   전략 형식·할 수 있는 일은 `cointrade/rules.mjs` 한 곳 (편집 화면·저장 검사·노트북 실행 검사 공용). 저장하면 노트북이 리스너로 받아 모의를 바로 새로 시작한다 (15분마다 계산, 과거 시험은 참고용).
   실제 주문은 **사장님 버튼의 시장가 매수·매도만**, 자동 매매 없음, 기본 꺼짐: 확인창 → `COMMAND_SIGNING_SECRET` 서명 → 노트북이 서명·5분·`UPBIT_LIVE_ENABLED`(기본 false)·한도·가격 2%·잔고 확인 → 한 번만 보냄 (재전송 없음, 명령 id = 업비트 identifier).
   한도·중복 판단은 노트북 장부 `cointrade/worker/data/upbit/journal.json`. 업비트 키는 노트북 `cointrade/worker/.env` 에만 (허용 IP). 테스트 `npm run test:cointrade`.
@@ -103,7 +103,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
 - 시장조사 프로그램: `mpc_rsh_runs` (조사 1번 = 문서 1개: 키워드·결과 rows·진행 cursor) — `research/` 모듈만 쓴다
 - 국내 주식 매매: `mpc_stk_members` (+ `versions/v*`), `mpc_stk_ledger`, `mpc_stk_positions`, `mpc_stk_trades`, `mpc_stk_commands`, `mpc_stk_account/live`, `mpc_stk_status/worker` — `stocktrade/` 모듈만 쓴다.
   장중 하루 기록(5분 가격·후보·분위기·직원별 매수/안 산 이유)과 모의 체결 사본은 **노트북 파일** `stocktrade/worker/data/review/{days,fills}/` (14일, `stocktrade/review.mjs`). `mpc_stk_days` 는 12/18 부터 안 씀 (예전 문서는 처음 한 번 파일로 옮길 때만 읽음)
-- 코인 매매: `mpc_coin_members` (전략, + `versions/v*`), `mpc_coin_commands`, `mpc_coin_trades` (문서 id = 명령 id), `mpc_coin_status/{worker|account|strategies}` — `cointrade/` 모듈만 쓴다
+- 코인 매매: `mpc_coin_members` (전략, + `versions/v*`), `mpc_coin_commands`, `mpc_coin_trades` (문서 id = 명령 id), `mpc_coin_status/{worker|account|strategies|movers}`, `mpc_coin_why` ('왜 올랐나' AI 답) — `cointrade/` 모듈만 쓴다
 - 시장 현황판: `mpc_mw_latest/{coin|stock|brief}`, `mpc_mw_snapshots`, `mpc_mw_briefs`, `mpc_mw_status/{collector|request}`, `mpc_mw_settings/{current|v*}` — `marketwatch/` 모듈만 쓴다 (매매 프로그램은 읽기만)
 - 매일 개선 루프: `mpc_imp_cards` (제안 카드), `mpc_imp_runs/{날짜}` (하루 분석 요약), `mpc_imp_digest/latest` (디지스트), `mpc_imp_status/{run|request|agent}` (잠금·노트북 요청·노트북 상태) — `improve/` 모듈만 쓴다.
   주식·현황판 자료는 각 모듈의 공개 입구로만 읽고 바꾼다 (사이트 `stocktrade/index.js`·`marketwatch/index.js`, 노트북 `stocktrade/laptop.mjs`·`marketwatch/laptop.mjs` ← `improve/core/laptop.mjs`)

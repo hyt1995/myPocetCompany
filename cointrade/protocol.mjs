@@ -5,10 +5,11 @@
 // 실제 주문은 사장님이 누른 시장가 매수·매도만. 자동 매매·지정가·출금 기능은 없다.
 
 export const COLLECTIONS = {
+  why: 'mpc_coin_why', // '왜 올랐나' AI 답 (문서 id = 날짜_코인)
   members: 'mpc_coin_members', // 전략(직원). 사이트가 고치고 노트북이 리스너로 받음. 하위 versions/v{n} = 고친 기록
   commands: 'mpc_coin_commands', // 사이트 → 노트북
   trades: 'mpc_coin_trades', // 실제 체결 기록 (문서 id = 명령 id)
-  status: 'mpc_coin_status', // 노트북 → 사이트 ('worker' 연결·설정, 'account' 잔고, 'strategies' 과거 시험·모의 성적)
+  status: 'mpc_coin_status', // 노트북 → 사이트 ('worker' 연결·설정, 'account' 잔고, 'strategies' 과거 시험·모의 성적, 'movers' 오늘 오른 코인)
 };
 
 export const COMMAND_TTL_MS = 5 * 60_000; // 5분 안에 처리되지 않은 명령은 무효
@@ -72,7 +73,7 @@ export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {},
   return {
     backtestAt: String(backtest?.made_at || ''), paperAt: String(paper?.made_at || ''), krwPerTrade: num(paper?.krw_per_trade),
     problems: [...new Set([...(backtest?.problems || []), ...(paper?.problems || [])])].map(String).slice(0, 8),
-    jobs: { backtest: job(runs.backtest), paper: job(runs.paper), news: job(runs.news) },
+    jobs: { backtest: job(runs.backtest), paper: job(runs.paper), news: job(runs.news), movers: job(runs.movers) },
     feeds: Object.fromEntries(Object.entries(feeds || {}).map(([k, f]) => [k, Boolean(f?.ok)])),
     blocked: blocks.slice(0, 100).map((b) => ({ coin: String(b.coin), why: b.why === 'binance' ? '바이낸스 상장폐지' : '업비트 유의종목' })),
     money: money ? { etf: num(money.etf?.v), etfDate: String(money.etf?.date || ''), stable: num(money.stable?.v), stableDate: String(money.stable?.date || '') } : null,

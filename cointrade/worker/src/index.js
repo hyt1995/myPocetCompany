@@ -2,7 +2,7 @@
 //
 //   전략      Firestore mpc_coin_members 를 리스너로 → data/members.json. 기본 직원이 없으면 만들어 넣는다.
 //             바뀌면 바로: 모의매매 새로 시작 → 그 전략만 과거 시험 (참고용)
-//   매일 05:20 전체 과거 시험 · 15분마다 모의매매 계산 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
+//   매일 05:20 전체 과거 시험 · 15분마다 모의매매 계산 · 매시간 :08 오른 코인 분석 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
 //   실제 주문  사장님 버튼 → 서명된 명령 → upbit/ (기본 꺼짐)
 // AI 를 쓰지 않는다.
 
@@ -18,9 +18,10 @@ import { log } from './log.js';
 import { checkMembers, loadMembers, saveMembers } from './members.js';
 import { migrate } from './migrate.js';
 import { moneyPath } from './money-data.js';
+import { moversPath } from './movers-cli.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
-import { FULL_BACKTEST_AT, NEWS_EVERY_MS, PAPER_MINUTES, fullDue, msUntilKst, msUntilMinute } from './schedule.js';
+import { FULL_BACKTEST_AT, MOVERS_MINUTE, NEWS_EVERY_MS, PAPER_MINUTES, fullDue, msUntilKst, msUntilMinute } from './schedule.js';
 import { createMembers, initDb, mergeDoc, onMembers, putDoc, upgradeMember } from './store.js';
 import { startOrders } from './upbit/index.js';
 
@@ -125,6 +126,14 @@ onMembers((list) => membersChanged(list).catch((e) => log(`전략 받기 오류:
 if (readJson(F.members, null)) both('켤 때');
 every(() => msUntilKst(FULL_BACKTEST_AT, Date.now()), () => both('매일 05:20'));
 for (const m of PAPER_MINUTES) every(() => msUntilMinute(m, Date.now()), () => (m === PAPER_MINUTES[0] ? both('매시간') : paperOnly('15분마다')));
+
+// 오늘 오른 코인: 시세 파일을 같이 안 쓰므로 계산 줄과 따로 돈다
+const movers = async (why) => {
+  const r = await run('movers', 'movers-cli.js', [], 5, why);
+  if (r.ok) await putDoc(COLLECTIONS.status, 'movers', readJson(moversPath(DATA_DIR), null)).catch((e) => log(`오른 코인 올리기 오류: ${e.message}`));
+};
+setTimeout(() => movers('켤 때'), 60_000); // 첫 뉴스를 읽은 뒤
+every(() => msUntilMinute(MOVERS_MINUTE, Date.now()), () => movers('매시간'));
 
 let newsBusy = false;
 let newsPaper = null;

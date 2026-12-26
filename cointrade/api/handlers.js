@@ -2,6 +2,7 @@
 
 import { guarded, httpError, readJson } from '../core/server';
 import { copyMember, getCommand, getOverview, getQuote, getVersions, order, refreshAccount, saveRules, setActive } from '../server/data';
+import { whyRise } from '../server/why';
 
 export const overviewHandler = guarded(async (request) => {
   const q = new URL(request.url).searchParams;
@@ -11,7 +12,7 @@ export const overviewHandler = guarded(async (request) => {
   return Response.json(await getOverview());
 });
 
-const ACTIONS = { buy: order, sell: order, refreshAccount: () => refreshAccount(), saveRules, setActive, copyMember };
+const ACTIONS = { buy: order, sell: order, refreshAccount: () => refreshAccount(), saveRules, setActive, copyMember, whyRise };
 
 export const actionHandler = guarded(async (request) => {
   const b = await readJson(request);
