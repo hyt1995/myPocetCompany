@@ -9,6 +9,7 @@
 // 기록이 빠진 판단(노트북 꺼짐)은 건너뛴다. 산 날 이후 기록이 없으면 마지막 가격으로 계산한다.
 // 사는 순간(entry.setup = orb) 직원: 그날 노트북이 1분봉으로 본 시가 범위 고가·저가·첫 돌파 시각을 setups[신호 이름][종목] = { l, lo, t } 로 남기고,
 // 다시 돌려 볼 때 그 기록을 신호로 쓴다. 그날 계산 안 한 신호(다른 범위 길이·다른 종목)는 '분봉 자료 없음'으로 안 산다.
+// 범위가 없는 신호(entry.setup = vwap·vol, 2026-12-28~)는 그 판단 때 신호가 맞았는지만 setups[신호 이름][종목] = { ok: [판단 번호] } 로 남긴다 (그 전 날짜는 '분봉 자료 없음').
 // 저가 lo 는 청산 계획(exits.mjs, 2026-12-21)부터 남긴다 → 그 전 날짜는 범위 손절(exit.stopRule or_mid·or_low) 규칙표를 다시 돌리면 '자료 없음'으로 안 산다.
 // 위험 점검(risk.mjs, 2026-12-20~): 그날 노트북이 토스에서 상태를 받아 막힌 종목만 risk[종목][판단 번호] = { a: 항상 막는 이유, w: 유의사항 } 로 남기고
 // (rv = 1 은 그날 위험 점검이 돌았다는 표시), 다시 돌려 볼 때 같은 판단 번호에서 막는다. 그날 상태를 안 받은 종목은 막히지 않은 것으로 본다.
@@ -76,7 +77,15 @@ export function recordTick(rec, { nowMs, market, quotes, names = new Map(), memb
 
   for (const [key, bySym] of signals || []) {
     for (const [sym, sig] of bySym) {
-      if (sig?.level == null) continue;
+      if (sig?.level == null) {
+        // 2026-12-28: 범위 고가가 없는 신호(vwap·vol = 그 순간 상태)는 신호가 맞았던 판단 번호만 남긴다 → setups[이름][종목] = { ok: [판단 번호] }
+        if (!sig || sig.status === 'pre-open') continue;
+        const box2 = ((rec.setups ||= {})[key] ||= {});
+        if (!box2[sym] && Object.keys(box2).length >= MAX_DAY_SYMBOLS) continue;
+        const x = (box2[sym] ||= { ok: [] });
+        if (sig.status === 'triggered' && !x.ok.includes(i)) x.ok = [...x.ok, i].sort((a, b) => a - b);
+        continue;
+      }
       const box = ((rec.setups ||= {})[key] ||= {});
       if (!box[sym] && Object.keys(box).length >= MAX_DAY_SYMBOLS) continue;
       const prevT = box[sym]?.t ?? null;
@@ -163,6 +172,12 @@ function signalsAt(rec, i) {
   for (const [key, bySym] of Object.entries(rec.setups || {})) {
     const m = new Map();
     for (const [sym, x] of Object.entries(bySym)) {
+      if (Array.isArray(x?.ok)) {
+        // vwap·vol: 그 판단 번호에 신호가 맞았으면 '방금 끝난 봉'의 신호로, 아니면 대기 (그날 기록한 판단만, 미래를 안 봄)
+        if (x.ok.includes(i)) m.set(sym, { status: 'triggered', trigger: { barStartMin: nowMin - 5, endMin: nowMin, price: null, volumeX: null, vwap: null, pctAbove: null } });
+        else m.set(sym, { status: 'waiting', reason: '그 판단 때 신호 아님' });
+        continue;
+      }
       if (x?.l == null) continue;
       const range = x.lo ? { high: x.l, low: x.lo } : null;
       if (x.t != null && x.t <= nowMin) m.set(sym, { status: 'triggered', level: x.l, range, trigger: { barStartMin: x.t - 5, endMin: x.t, price: null, pctOver: null, volumeX: null } });

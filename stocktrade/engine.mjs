@@ -221,6 +221,15 @@ export function setupGate(rules, sig, nowMs) {
     if (vage > ORB_MAX_SIGNAL_AGE_MIN) return { ok: false, why: `거래량 급증 봉(${hhmm(vt.barStartMin)})이 ${vage}분 지남` };
     return { ok: true, reason: `거래량 급증 (${hhmm(vt.barStartMin)} 봉 ${vt.volumeX}배), `, setup: { kind: so.key, barStartMin: vt.barStartMin, ageMin: vage, volumeX: vt.volumeX } };
   }
+  if (so.setup === 'vwap') {
+    if (!sig) return { ok: false, why: '분봉 자료 없음 (VWAP 판단 불가)' };
+    if (sig.status !== 'triggered') return { ok: false, why: `VWAP: ${sig.reason || sig.status}` };
+    const wt = sig.trigger;
+    const wage = kst(nowMs).minutes - wt.endMin;
+    if (wage > ORB_MAX_SIGNAL_AGE_MIN) return { ok: false, why: `VWAP 확인 봉(${hhmm(wt.barStartMin)})이 ${wage}분 지남` };
+    const pa = wt.pctAbove != null ? ` +${wt.pctAbove}%` : '';
+    return { ok: true, reason: `VWAP 위${pa} (${hhmm(wt.barStartMin)} 봉), `, setup: { kind: so.key, barStartMin: wt.barStartMin, ageMin: wage, vwap: wt.vwap ?? null, pctAbove: wt.pctAbove ?? null } };
+  }
   if (!sig) return { ok: false, why: '분봉 자료 없음 (시가 범위 돌파 판단 불가)' };
   if (sig.status !== 'triggered') return { ok: false, why: sig.status === 'waiting' ? sig.reason || '시가 범위 고가 아직 안 넘음' : `시가 범위: ${sig.reason || sig.status}` };
   const t = sig.trigger;

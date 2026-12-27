@@ -140,6 +140,8 @@ export function reviewMembers(members = [], ledgers = []) {
       rules: v.ok ? v.rules : m.rules,
       rulesOk: v.ok,
       rulesVersion: m.rulesVersion || 1,
+      twinOf: m.twinOf || null, // 쌍둥이 직원이면 원본 직원 id (개선 루프 '쌍둥이 vs 원본 같은 기간', 2026-12-28)
+      createdAt: m.rosterAddedAt || m.createdAt || null,
       ledger: l && { returnPct: l.returnPct ?? null, equity: l.equity ?? null, realizedPnl: l.realizedPnl ?? 0, wins: l.wins || 0, losses: l.losses || 0, initialCash: l.initialCash, dayStats: l.dayStats || null },
     };
   });

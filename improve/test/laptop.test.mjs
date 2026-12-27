@@ -428,3 +428,34 @@ test('노트북 코드 버전: .git 파일에서 커밋 앞 7자리 (브랜치·
   assert.match(md, /노트북 코드 \(켤 때 git 커밋\): mpc-improve 4335d93 · mpc-stock 0184799 · mpc-market 기록 없음\(12\/26 이전 코드\)/);
   assert.match(digestMarkdown(digestData({ now: 1 })), /mpc-improve 기록 없음/); // 예전 저장 자료여도 깨지지 않음
 });
+
+test('쌍둥이 vs 원본: 쌍둥이가 생긴 뒤 산 거래만 둘 다 세고 차이를 디지스트 0-E 에 (2026-12-28)', async () => {
+  const { twinBoard, roundTrip } = await import('../analyze.mjs');
+  const born = at('2026-12-28', '09:00');
+  const trips = [
+    fill({ member: 'stk-ctl', day: '2026-12-24', pnlPct: 4 }), // 쌍둥이가 생기기 전 → 안 셈
+    fill({ member: 'stk-ctl', day: '2026-12-28', time: '10:00', pnlPct: -2.5 }),
+    fill({ member: 'stk-ctl', day: '2026-12-29', time: '10:00', pnlPct: 1 }),
+    fill({ member: 'stk-control-vwap', day: '2026-12-28', time: '10:05', pnlPct: 1 }),
+    fill({ member: 'stk-control-vwap', day: '2026-12-29', time: '10:05', pnlPct: 2 }),
+  ].map(roundTrip);
+  const base = { universe: { source: 'market_candidates', max: 3 }, filters: { stockMoodMin: null }, entry: {}, exit: { stopLossPct: 2.5 } };
+  const members = [
+    { id: 'stk-ctl', name: '대조군: 분위기 무시', active: true, rules: base, twinOf: null, createdAt: null },
+    { id: 'stk-control-vwap', name: '대조군 (VWAP 자리 확인)', active: true, rules: { ...base, entry: { setup: 'vwap', vwapMaxPct: 2 } }, twinOf: 'stk-ctl', createdAt: born },
+    { id: 'stk-control-wide', name: '대조군 (넓은 손절)', active: true, rules: { ...base, exit: { stopLossPct: 5 } }, twinOf: 'stk-ctl', createdAt: born },
+    { id: 'stk-orphan', name: '원본 없는 쌍둥이', active: true, rules: base, twinOf: 'stk-gone', createdAt: born },
+  ];
+  const b = twinBoard(trips, members);
+  assert.deepEqual(b.rows.map((r) => [r.memberId, r.kind, r.twin.n, r.source.n]), [['stk-control-vwap', 'vwap', 2, 2], ['stk-control-wide', 'wide', 0, 2]]);
+  const v = b.rows[0];
+  assert.deepEqual([v.twin.avgPct, v.source.avgPct, v.diffPct], [1.5, -0.75, 2.25]);
+  assert.equal(b.rows[1].diffPct, null, '쌍둥이 거래가 없으면 차이 없음');
+  const run = { day: '2026-12-29', at: at('2026-12-29', '15:40'), trigger: 'laptop', tradesWeek: 4, members: [], blockers: [], scoreDays: 14, scoreboard: [], newsDelay: { trades: 0, all: [], byMember: [] }, twinBoard: b };
+  const md = digestMarkdown(digestData({ run, now: at('2026-12-29', '18:40') }));
+  assert.match(md, /## 0-E\. 쌍둥이 vs 원본/);
+  assert.match(md, /\| 대조군 \(VWAP 자리 확인\) \| VWAP 자리 확인 \| 2 \| \+1\.5% \| \+1% \/ \+2% \| 2 \| -0\.75% \| -2\.5% \/ \+1% \| \+2\.25% \|/);
+  assert.match(md, /\| 대조군 \(넓은 손절\) \| 넓은 손절 -5%\/\+8% \| 0 \| - \|/);
+  const old = digestMarkdown(digestData({ run: { ...run, twinBoard: undefined }, now: run.at }));
+  assert.match(old, /0-E[^\n]*\n- 아직 없음: 노트북 mpc-improve 업데이트 뒤/);
+});

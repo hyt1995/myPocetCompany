@@ -250,6 +250,29 @@ export function themeBoardMarkdown(L, run) {
   L.push('');
 }
 
+// 0-E. 쌍둥이 vs 원본 — 쌍둥이가 생긴 뒤 같은 기간 (2026-12-28~). 쌍둥이는 원본과 한 가지만 달라서 그 한 가지가 돈을 버는지 보인다
+const TWIN_KIND = { nomood: '분위기 조건 뺌', wide: '넓은 손절 -5%/+8%', vwap: 'VWAP 자리 확인', other: '기타' };
+export function twinBoardMarkdown(L, run) {
+  L.push('## 0-E. 쌍둥이 vs 원본 (쌍둥이가 생긴 뒤 같은 기간, 모의, 비용 뺀 값)');
+  const tb = run?.twinBoard;
+  if (!tb) {
+    L.push('- 아직 없음: 노트북 mpc-improve 업데이트 뒤 다음 장 운영일 15:40 분석부터 보여요.', '');
+    return;
+  }
+  if (!tb.rows?.length) {
+    L.push('- 켜진 쌍둥이 직원이 없어요.', '');
+    return;
+  }
+  L.push('- 차이 = 쌍둥이 거래당 평균 − 원본 거래당 평균. 플러스면 바꾼 한 가지가 나은 쪽. 판정은 쌍둥이 거래 20번 또는 2주 (그 전엔 참고)');
+  L.push('', '| 쌍둥이 | 바꾼 것 | 쌍둥이 거래 | 쌍둥이 평균 | 쌍둥이 앞/뒤 | 원본 거래 | 원본 평균 | 원본 앞/뒤 | 차이 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const r of tb.rows) {
+    const t = r.twin || {};
+    const o = r.source || {};
+    L.push(`| ${r.name} | ${TWIN_KIND[r.kind] || r.kind} | ${t.n ?? 0} | ${pp(t.avgPct)} | ${pp(t.firstPct)} / ${pp(t.secondPct)} | ${o.n ?? 0} | ${pp(o.avgPct)} | ${pp(o.firstPct)} / ${pp(o.secondPct)} | ${pp(r.diffPct)} |`);
+  }
+  L.push('');
+}
+
 // 0-D. 대장 +5% → 수혜주 반응 (지시서 #10 3-5, 2026-12-27~). 사지 않아도 기록한 표본 — 직원 거래보다 훨씬 많아 가설을 빨리 본다
 export function reactionMarkdown(L, run) {
   const r = run?.reaction;
@@ -307,6 +330,7 @@ export function digestMarkdown(d) {
   newsDelayMarkdown(L, d.run);
   themeBoardMarkdown(L, d.run);
   reactionMarkdown(L, d.run);
+  twinBoardMarkdown(L, d.run);
 
   const q = d.q2;
   L.push('## 0-1. 대장주 급등 → 같은 테마 덜 오른 종목 (stocklab Q2-2 C 묶음, 과거 분봉)');

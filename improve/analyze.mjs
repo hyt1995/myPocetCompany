@@ -208,6 +208,39 @@ export function scoreboard(trips, members, now) {
   return rows.sort((a, b) => b.n - a.n || (b.avgPct ?? -99) - (a.avgPct ?? -99));
 }
 
+// 쌍둥이 vs 원본 (2026-12-28): 쌍둥이(분위기 무시·넓은 손절·VWAP 자리 확인)는 원본과 한 가지만 다르다.
+// 원본은 쌍둥이보다 먼저 켜져서 14일 성적을 그대로 비교하면 기간이 달라 불공평 → 쌍둥이가 생긴 뒤에 산 거래만 둘 다 센다.
+// diffPct = 쌍둥이 거래당 평균 − 원본 거래당 평균 (같은 기간, 비용 뺀 값). 둘 다 거래가 있어야 계산.
+export function twinBoard(trips, members) {
+  const pick = (s) => ({ n: s.n, winRate: s.winRate, avgPct: s.avgPct, pnl: s.pnl, firstPct: s.firstPct, secondPct: s.secondPct });
+  const rows = [];
+  for (const m of members) {
+    if (!m.twinOf) continue;
+    const src = members.find((x) => x.id === m.twinOf);
+    if (!src) continue;
+    const mine = trips.filter((t) => t.memberId === m.id);
+    if (!mine.length && !m.active) continue;
+    const since = Number.isFinite(m.createdAt) ? m.createdAt : null;
+    const after = (t) => since == null || (t.entryAt ?? t.at) >= since;
+    const tw = tradeStats(mine.filter(after));
+    const og = tradeStats(trips.filter((t) => t.memberId === src.id && after(t)));
+    const setup = m.rules?.entry?.setup || null;
+    const kind = setup === 'vwap' ? 'vwap' : m.rules?.filters?.stockMoodMin == null && src.rules?.filters?.stockMoodMin != null ? 'nomood' : m.rules?.exit?.stopLossPct !== src.rules?.exit?.stopLossPct ? 'wide' : 'other';
+    rows.push({
+      memberId: m.id,
+      name: m.name,
+      sourceId: src.id,
+      sourceName: src.name,
+      kind,
+      since,
+      twin: pick(tw),
+      source: pick(og),
+      diffPct: tw.n && og.n ? round2(tw.avgPct - og.avgPct) : null,
+    });
+  }
+  return { rows: rows.sort((a, b) => (b.twin.n + b.source.n) - (a.twin.n + a.source.n)) };
+}
+
 // 뉴스 속보: 첫 보도 후 몇 분 뒤 샀나별 성적 (산 기록에 news.delayMin 이 있는 거래만, 직원 합계 + 직원별)
 export function newsDelayBoard(trips, members) {
   const news = trips.filter((t) => t.delayMin != null);

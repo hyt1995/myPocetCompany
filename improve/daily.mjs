@@ -7,7 +7,7 @@
 //   existing 최근 카드 (중복·거절 기록 비교용)
 //   tools    { replay, validate, describe, fidelity, missed, reaction, minDays } — stocktrade 공개 입구에서 받아 넘긴다 (이 파일은 다른 모듈을 가져오지 않는다)
 
-import { devProposals, newsDelayBoard, planCards, themeBoard, replayProposals, researchProposals, scoreboard, setPath, strategyProposals, summarize, tripsOf } from './analyze.mjs';
+import { devProposals, newsDelayBoard, planCards, themeBoard, twinBoard, replayProposals, researchProposals, scoreboard, setPath, strategyProposals, summarize, tripsOf } from './analyze.mjs';
 import { LOOKBACK_DAYS, STRATEGY_LOOKBACK_DAYS, kstDate } from './protocol.mjs';
 
 const DAY = 86400_000;
@@ -102,6 +102,7 @@ export function planDaily({ review, settings, existing = [], now = Date.now(), t
     scoreboard: scoreboard(allTrips, review.members, now),
     newsDelay: newsDelayBoard(allTrips, review.members),
     themeBoard: themeBoard(allTrips, review.members), // 2026-12-26 저녁
+    twinBoard: twinBoard(allTrips, review.members), // 2026-12-28: 쌍둥이 vs 원본 (쌍둥이가 생긴 뒤 같은 기간)
     // 2026-12-27: 대장 +5% 에 닿은 테마의 수혜주 전부가 그 뒤 몇 % 움직였나 (사지 않아도, 하루 기록 react 칸, 디지스트 0-D)
     reaction: tools.reaction ? safeReaction(tools.reaction, records) : null,
     scoreDays: STRATEGY_LOOKBACK_DAYS,

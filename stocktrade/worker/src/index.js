@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, flowFresh, flowKeep, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
-import { orbSignal, volSignal } from '../../setups.mjs';
+import { VWAP_MIN_BARS, orbSignal, volSignal, vwapSignal } from '../../setups.mjs';
 import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, pendingStatusSymbols, resolveUniverse, tallyDay, themeBookLeaders, usesThemeBook } from '../../engine.mjs';
 import { BOOK_KEEP_DAYS, BOOK_SEED_LIMIT, bookSummary, emptyBook, mergeBrief } from '../../themebook.mjs';
 import { RISK_STATUS_TTL_MS, RISK_WARN_TTL_MS, riskOfStatus } from '../../risk.mjs';
@@ -384,8 +384,8 @@ async function setupSignals(list, universes, nowMs) {
   for (const m of list) {
     if (!m.active) continue;
     const so = setupOf(m.rules);
-    if (so.setup !== 'orb' && so.setup !== 'vol') continue;
-    const ws = Math.max(openMin + (so.setup === 'orb' ? so.orMinutes : 15), minutesOf(m.rules.entry.windowStart));
+    if (so.setup !== 'orb' && so.setup !== 'vol' && so.setup !== 'vwap') continue;
+    const ws = Math.max(openMin + (so.setup === 'orb' ? so.orMinutes : so.setup === 'vwap' ? VWAP_MIN_BARS * 5 : 15), minutesOf(m.rules.entry.windowStart));
     const we = minutesOf(m.rules.entry.windowEnd);
     if (t.minutes < ws || t.minutes > we) continue;
     if (!out.has(so.key)) out.set(so.key, new Map());
@@ -406,7 +406,16 @@ async function setupSignals(list, universes, nowMs) {
       continue;
     }
     for (const so of sos)
-      out.get(so.key).set(sym, so.setup === 'vol' ? volSignal({ bars, nowMs, openMin, surgeX: so.surgeX }) : orbSignal({ bars, nowMs, openMin, orMinutes: so.orMinutes, minVolumeX: so.minVolumeX }));
+      out
+        .get(so.key)
+        .set(
+          sym,
+          so.setup === 'vol'
+            ? volSignal({ bars, nowMs, openMin, surgeX: so.surgeX })
+            : so.setup === 'vwap'
+              ? vwapSignal({ bars, nowMs, openMin, maxAbovePct: so.vwapMaxPct })
+              : orbSignal({ bars, nowMs, openMin, orMinutes: so.orMinutes, minVolumeX: so.minVolumeX }),
+        );
   }
   return out;
 }

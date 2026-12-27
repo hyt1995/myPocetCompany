@@ -85,7 +85,9 @@ export const SETUPS = {
   none: '조건이 맞으면 바로 (5분 판단 때 현재가)',
   orb: '시가 범위 돌파 (토스 1분봉 → 5분봉, 개장 뒤 N분 고가를 처음 종가로 넘은 봉)',
   vol: '거래량 급증 (토스 1분봉 → 5분봉, 가장 최근 완성 봉 거래량이 그날 앞 봉 평균의 entry.surgeX 배 이상인 오른 봉)',
+  vwap: 'VWAP 자리 확인 (토스 1분봉, 가장 최근 완성 5분봉 종가가 그날 VWAP 위이고 VWAP 보다 entry.vwapMaxPct % 이하로만 위)',
 };
+export const VWAP_DEFAULT_MAX_PCT = 2; // 2026-12-28: 결과를 보기 전에 정함 (손절 폭 2.5% 보다 조금 좁게) — 판정 전에 안 바꾼다
 export const ORB_MAX_SIGNAL_AGE_MIN = 10; // 돌파 신호가 이보다 오래됐으면 늦은 진입이라 안 삼 (5분 판단 2번 안)
 export const ORB_DEFAULT_MINUTES = 15;
 // 손절가를 정하는 방법 (exit.stopRule). day-trader-skill-kr(MIT) 청산 계획을 옮긴 것 — stocktrade/exits.mjs
@@ -153,6 +155,7 @@ export const RULE_FIELDS = {
     orMinutes: { ...int(5, 60), optional: true, desc: 'orb 시가 범위 길이 (분, 5의 배수, 기본 15)' },
     minVolumeX: { ...num(0, 10), optional: true, desc: 'orb 신호 봉 거래량 ≥ 범위 봉 평균 × 이 값 (0 = 안 봄)' },
     surgeX: { ...num(1.5, 20), optional: true, desc: 'vol: 최근 완성 5분봉 거래량 ≥ 그날 앞 봉 평균 × 이 값' },
+    vwapMaxPct: { ...num(0.5, 10), optional: true, desc: 'vwap: 최근 완성 5분봉 종가가 VWAP 보다 이 % 넘게 위면 안 삼 (추격 방지)' },
   },
   sizing: {
     perTradeKrw: { ...int(100_000, 50_000_000), desc: '한 번에 사는 금액 (원)' },
@@ -239,6 +242,8 @@ export function validateRules(rules) {
     if (!th && out.universe.themeBookDays !== undefined) problems.push('universe.themeBookDays 는 universe.source 가 theme_followers 일 때만 써요.');
     if (e0(out).setup === 'vol' && out.entry.surgeX === undefined) problems.push('entry.setup vol 은 entry.surgeX 가 있어야 해요.');
     if (e0(out).setup !== 'vol' && out.entry.surgeX !== undefined) problems.push('entry.surgeX 는 entry.setup 이 vol 일 때만 써요.');
+    if (e0(out).setup === 'vwap' && out.entry.vwapMaxPct === undefined) problems.push('entry.setup vwap 은 entry.vwapMaxPct 가 있어야 해요.');
+    if (e0(out).setup !== 'vwap' && out.entry.vwapMaxPct !== undefined) problems.push('entry.vwapMaxPct 는 entry.setup 이 vwap 일 때만 써요.');
     if (!nf && (out.filters.newsMaxAgeMin !== undefined || out.filters.newsMinStrength !== undefined)) problems.push('filters.newsMaxAgeMin·newsMinStrength 는 universe.source 가 news_flash 일 때만 써요.');
     const e = out.entry;
     if (e.setup === 'orb') {
@@ -255,6 +260,7 @@ export function validateRules(rules) {
 export function setupOf(rules) {
   const e = rules?.entry || {};
   if (e.setup === 'vol') return { setup: 'vol', surgeX: e.surgeX, key: `vol${e.surgeX}` };
+  if (e.setup === 'vwap') return { setup: 'vwap', vwapMaxPct: e.vwapMaxPct, key: `vwap${e.vwapMaxPct}` };
   if (e.setup !== 'orb') return { setup: 'none', key: null };
   const orMinutes = e.orMinutes ?? ORB_DEFAULT_MINUTES;
   const minVolumeX = e.minVolumeX || 0;
@@ -301,6 +307,11 @@ export function describeRules(r) {
     );
   if (so.setup === 'vol')
     lines.push(`사는 순간: 거래량 급증 — 가장 최근 완성된 5분봉 거래량이 그날 앞 봉 평균의 ${so.surgeX}배 이상이고 오른 봉일 때 (5분봉 3개부터, 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래되면 안 삼). 위 살 조건도 다 맞아야 해요.`);
+  if (so.setup === 'vwap')
+    lines.push(
+      `사는 순간: VWAP 자리 확인 — 가장 최근 완성된 5분봉 종가가 그날 VWAP(개장부터 1분봉 거래량 가중 평균가) 위이고, VWAP 보다 ${so.vwapMaxPct}% 이하로만 위일 때 ` +
+        `(VWAP 아래 = 약한 자리, ${so.vwapMaxPct}% 넘게 위 = 추격이라 안 삼). 5분봉 2개(09:10)부터, 토스 1분봉으로 판단. 위 살 조건도 다 맞아야 해요.`,
+    );
   lines.push(`금액: 한 번에 ${won(r.sizing.perTradeKrw)}어치 (주 단위로 내림), 동시에 최대 ${r.sizing.maxPositions}종목.`);
   const po = exitPlanOf(r);
   const ex = po
@@ -332,6 +343,7 @@ export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-sto
 - 사는 순간(선택, entry.setup): none = 조건이 맞으면 바로 / orb = 시가 범위 돌파 — 토스 1분봉을 5분봉으로 묶어 개장 뒤 N분(entry.orMinutes, 기본 15) 고가를
   처음 종가로 넘은 완성 봉(하루 1번, 거래량 배수 entry.minVolumeX 선택). 신호가 ${ORB_MAX_SIGNAL_AGE_MIN}분보다 오래됐으면 안 삼. (day-trader-skill-kr 진입 타이머)
   / vol = 거래량 급증 — 최근 완성 5분봉 거래량이 그날 앞 봉 평균의 entry.surgeX 배 이상인 오른 봉 (5분봉 3개부터).
+  / vwap = VWAP 자리 확인 — 그날 1분봉으로 VWAP(거래량 가중 평균가)을 계산해 최근 완성 5분봉 종가가 VWAP 위이고 VWAP 보다 entry.vwapMaxPct % 이하로만 위일 때 (5분봉 2개부터).
 - 수급 거르기(선택, filters.requireNetBuy): 토스 종목별 투자자 매매동향의 오늘 잠정 순매수 수량으로 외국인 / 기관 / 둘 중 하나 / 둘 다 순매수일 때만 산다.
 - 팔기: 목표 이익 %, 손절 %, 최고가 대비 하락 %(트레일링), 정한 시각 정리(단타) 또는 최대 보유일. 보유 종목은 5분 판단 사이에도 1분마다 확인.
 - 청산 계획(선택, day-trader-skill-kr trader-kr-exit): exit.stopRule(pct / or_mid 시가 범위 중간값 / or_low 시가 범위 저가)·exit.targetR(위험의 몇 배에서 목표)·
@@ -345,7 +357,7 @@ export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-sto
   한 번 주문 금액 한도 TOSS_LIVE_MAX_ORDER_KRW 안에서만. 직원(전략)은 실제 주문을 내지 않는다.
 - 테마 사전(선택, universe.themeBookDays, theme_followers 만): 노트북이 AI 분석이 올 때마다 테마·대장·수혜를 파일에 모아 두고, 지난 N일 안에 나온 테마 중
   대장주가 filters.leaderMinPct 이상 오른 테마의 수혜주를 많이 오른 대장 순으로 본다 (대장 현재가를 먼저 받고 → 수혜주). 오늘 분석이 없어도 산다.
-못 하는 일: 기사 본문·AI 로 호재 판단(news_flash 는 제목 규칙만), 테마·대장·수혜 목록은 AI 분석(하루 2~3번)에서 나온 것만(테마 사전도 지난 분석을 모은 것, 장중 새 테마는 다음 분석 때, 공개 테마 분류 페이지는 안 읽음), 개인·기관 세부(연기금 등) 수급(장중엔 안 나옴), 순매수 금액(수량만 나옴), 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
+못 하는 일: 기사 본문·AI 로 호재 판단(news_flash 는 제목 규칙만), 테마·대장·수혜 목록은 AI 분석(하루 2~3번)에서 나온 것만(테마 사전도 지난 분석을 모은 것, 장중 새 테마는 다음 분석 때, 공개 테마 분류 페이지는 안 읽음), 개인·기관 세부(연기금 등) 수급(장중엔 안 나옴), 순매수 금액(수량만 나옴), 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등, VWAP 만 됨), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
   ETF·우선주 거르기·상한가·호가창 밀림·DART 공시 점검(아직), 보유 종목 팔 때 VI 확인, 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
 
 // ---------------------------------------------------------------- 기본 직원 (처음 열 때 만든다)
@@ -519,6 +531,10 @@ export const ROSTER_ADDITIONS = [
   { id: 'stk-theme-leader-wide', twinOf: 'stk-theme-leader', mutate: 'wideExit', name: '테마 대장주 단타 (넓은 손절)' },
   { id: 'stk-follow-a-wide', twinOf: 'stk-follow-a', mutate: 'wideExit', name: '수혜주 A (넓은 손절)' },
   { id: 'stk-news-flash-wide', twinOf: 'stk-news-flash', mutate: 'wideExit', name: '뉴스 속보 단타 (넓은 손절)' },
+  // 2026-12-28 아침: 'VWAP 자리 확인' 쌍둥이 — 원본 지금 규칙표 그대로 + 사는 순간에 VWAP 위·2% 이하만 (추격 매수·사자마자 손절이 줄어드는지).
+  // 원본 = 7일 거래가 가장 많은 두 직원 (대조군 12번: 사자마자 손절 5번 · 추격 4번 / 테마 대장주 9번: 사자마자 손절 3번 · 추격 2번) → 판정이 빨리 난다.
+  { id: 'stk-control-vwap', twinOfName: '대조군: 분위기 무시', mutate: 'vwap', name: '대조군 (VWAP 자리 확인)' },
+  { id: 'stk-theme-leader-vwap', twinOf: 'stk-theme-leader', mutate: 'vwap', name: '테마 대장주 단타 (VWAP 자리 확인)' },
 ];
 
 // 쌍둥이 규칙표 바꾸기: nomood = 분위기 조건만 뺌, wideExit = 팔기만 넓게
@@ -529,6 +545,15 @@ const TWIN = {
     apply: (r) => { r.exit = { ...r.exit, stopLossPct: WIDE_EXIT.stopLossPct, takeProfitPct: WIDE_EXIT.takeProfitPct }; },
     desc: `사는 조건은 같고 팔기만 손절 -${WIDE_EXIT.stopLossPct}% / 익절 +${WIDE_EXIT.takeProfitPct}% 로 넓혔어요 (산 직후 출렁임에 팔리는지 비교)`,
     reason: `넓은 손절 쌍둥이 (손절 -${WIDE_EXIT.stopLossPct}% / 익절 +${WIDE_EXIT.takeProfitPct}%)`,
+  },
+  vwap: {
+    // 원본에 다른 사는 순간(orb·vol)이 있으면 쌍둥이를 만들지 않는다 (두 가지가 섞이면 무엇 때문인지 모름)
+    apply: (r) => {
+      if (r.entry.setup && r.entry.setup !== 'none') return false;
+      r.entry = { ...r.entry, setup: 'vwap', vwapMaxPct: VWAP_DEFAULT_MAX_PCT };
+    },
+    desc: `사는 순간만 더했어요: 최근 완성 5분봉 종가가 그날 VWAP 위이고 VWAP 보다 ${VWAP_DEFAULT_MAX_PCT}% 이하로만 위일 때 (추격 매수·사자마자 손절이 줄어드는지 비교)`,
+    reason: `VWAP 자리 확인 쌍둥이 (VWAP 위·${VWAP_DEFAULT_MAX_PCT}% 이하)`,
   },
 };
 
@@ -549,14 +574,14 @@ export function rosterAdditions(members, now = Date.now()) {
       const rules = JSON.parse(JSON.stringify(src?.rules || p?.rules || null));
       if (!rules?.filters || !rules?.exit) continue;
       const tw = TWIN[r.mutate || 'nomood'];
-      tw.apply(rules);
+      if (tw.apply(rules) === false) continue;
       base = {
         name: r.name,
         desc: `"${src?.name || p?.name}" 과 규칙표가 같고 ${tw.desc}.`,
         presetId: src?.presetId || r.twinOf || null,
         twinOf: src?.id || r.twinOf,
         rules,
-        reason: `${r.mutate === 'wideExit' ? '사장님 결정 12/24' : '지시서 #10'}: ${src?.name || p?.name} v${src?.rulesVersion || 1} 의 ${tw.reason}`,
+        reason: `${{ wideExit: '사장님 결정 12/24', vwap: '12/28 예약 세션 (사장님 방향: 근거 있는 새 사는 방법은 모의 직원으로)' }[r.mutate] || '지시서 #10'}: ${src?.name || p?.name} v${src?.rulesVersion || 1} 의 ${tw.reason}`,
       };
     }
     const v = validateRules(base.rules);
