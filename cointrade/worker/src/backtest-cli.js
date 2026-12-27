@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_COST, backtestStrategy, roundTripCostPct } from '../../backtest.mjs';
 import { staleMembers } from '../../paper.mjs';
-import { daysOf, hasBacktest, rulesKeyOf } from '../../rules.mjs';
+import { daysOf, hasBacktest, rulesKeyOf, usesSurge } from '../../rules.mjs';
 import { getJson, upbitSource } from './candles.js';
 import { httpBuffer, httpJson, loadSeries, needsList, readJson, writeJson } from './data.js';
 import { loadMembers } from './members.js';
@@ -25,6 +25,13 @@ function rowOf(m, r) {
   };
 }
 
+// 예전 결과 중 남길 것: 지금 있는 직원 것만. 급증 전략 결과(surge-backtest-cli.js 가 씀)도 그대로 둔다
+export function keptRows(old, members) {
+  const out = {};
+  for (const m of members) if (old?.strategies?.[m.id] && (hasBacktest(m.rules) || usesSurge(m.rules))) out[m.id] = old.strategies[m.id];
+  return out;
+}
+
 export async function runBacktests({ stale = false, now = Date.now(), dataDir = DATA_DIR, cost = DEFAULT_COST, log = console.log, getUpbitJson = getJson, getBinance = httpJson, getBuffer = httpBuffer, sleepMs = 120 } = {}) {
   const f = files(dataDir);
   const members = loadMembers(dataDir);
@@ -35,8 +42,7 @@ export async function runBacktests({ stale = false, now = Date.now(), dataDir = 
   const needs = needsList(todo, (m) => now - daysOf(m.rules) * DAY);
   const { series, problems } = await loadSeries(needs, { dataDir, now, log, getUpbit: upbitSource({ now, dataDir, getJsonFn: getUpbitJson, sleepMs }), getJson: getBinance, getBuffer });
   if (!Object.keys(series).length) throw new Error('업비트 캔들을 하나도 못 받았어요 (인터넷·업비트 상태 확인). 예전 결과는 그대로 둡니다.');
-  const strategies = {};
-  for (const m of all) if (old?.strategies?.[m.id]) strategies[m.id] = old.strategies[m.id];
+  const strategies = keptRows(old, members);
   for (const m of todo) {
     const from = now - daysOf(m.rules) * DAY;
     const mine = Object.fromEntries(m.rules.coins.map((c) => [c, (series[m.rules.timeframe]?.[c] || []).filter((k) => k.time >= from)]));
@@ -48,6 +54,7 @@ export async function runBacktests({ stale = false, now = Date.now(), dataDir = 
     kind: 'coin', made_at: kst(now), full_at: stale ? old?.full_at || 0 : now, source: '업비트 원화 마켓 공개 캔들',
     period_days: Math.max(...all.map((m) => daysOf(m.rules))), coins: [...new Set(all.flatMap((m) => m.rules.coins))].map((c) => `KRW-${c}`),
     fee_pct: cost.feePct, slip_pct: cost.slipPct, cost: Math.round(roundTripCostPct(cost) * 1000) / 1000, problems, strategies,
+    ...(old?.surge ? { surge: old.surge } : {}),
   });
   return { n: todo.length, message: `전략 ${todo.length}개 시험 끝${problems.length ? ` · 자료 문제 ${problems.length}가지` : ''}` };
 }

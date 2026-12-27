@@ -15,6 +15,7 @@ export const LIMITS = {
   stopLossPct: [0.5, 50], takeProfitPct: [0.5, 1000], trailingStopPct: [0.5, 50], maxHoldHours: [1, 8760],
 };
 // 과거 시험 기간(일): 봉이 길수록 거래가 드물어 길게. 큰손·개미 자료를 쓰면 1년 (파일을 하루씩 받아서).
+export const SURGE_BT_DAYS = 30; // 급증 전략 과거 시험 기간: 업비트 원화 코인 전체의 5분봉 (처음 한 번 약 1만 번 요청, 그 뒤엔 새 봉만)
 export const BACKTEST_DAYS = { '5m': 45, '15m': 120, '1h': 365, '4h': 1095, '1d': 1825 };
 
 const int = (label, min, max, dflt) => ({ label, int: true, min, max, default: dflt });
@@ -46,7 +47,7 @@ export const INDICATORS = {
   vol_break: feature('변동성 돌파(배)', [-100, 100], null, '오늘 오전 9시 가격에서 어제 움직인 폭(고가−저가)의 몇 배 올랐나. 0.5 를 위로 넘으면 흔히 쓰는 변동성 돌파. 일봉에는 못 씀'),
   day_hour: feature('오전 9시부터 지난 시간', [0, 24], null, '24 이상 = 하루가 끝나는 다음 날 오전 9시. 파는 조건에 쓰면 매일 9시에 팜. 일봉에는 못 씀'),
   day_pct: feature('오늘 오전 9시보다(%)', [-100, 10000], null, '오늘 이미 얼마나 올랐나. 사는 조건에 "10 보다 작음" = 많이 오른 코인은 안 삼. 일봉에는 못 씀'),
-  surge_min: feature('거래대금 급증 발견 뒤(분)', [0, 1440], 'surge', '30 이하 = 거래대금이 앞 하루 평균의 5배로 늘고 값도 오른 것을 본 지 30분 안. 사는 조건에만. 과거 자료가 없어 모의만'),
+  surge_min: feature('거래대금 급증 발견 뒤(분)', [0, 1440], 'surge', '30 이하 = 거래대금이 앞 하루 평균의 5배로 늘고 값도 오른 것을 본 지 30분 안. 사는 조건에만. 과거 시험은 업비트 5분봉에서 같은 기준으로 급증을 다시 찾아서 한다'),
   etf_5d: feature('비트코인 ETF 5일 순유입(백만 달러)', [-100000, 100000], 'etf', '플러스 = 최근 거래일 5일 동안 미국 비트코인 ETF 에 돈이 들어옴 (SoSoValue·TFTC, 하루 넘게 늦음)'),
   stable_7d: feature('스테이블코인 7일 변화(%)', [-100, 1000], 'stable', '플러스 = 코인을 살 수 있는 달러 코인이 늘어남 (DefiLlama)'),
   news_good_min: feature('외국 호재 기사 뒤(분)', [0, 100000], 'news', '30 이하 = 호재를 본 지 30분 안. 과거 자료가 없어 과거 시험 없이 모의만'),
@@ -63,6 +64,8 @@ const isNews = (c) => INDICATORS[c?.indicator]?.needs === 'news';
 const isSurge = (c) => c?.indicator === 'surge_min';
 export const usesSurge = (rules) => rules?.coins?.[0] === SURGE;
 export const hasBacktest = (rules) => !usesSurge(rules) && !(rules?.entry?.conditions || []).some((c) => isNews(c) || isSurge(c)) && !(rules?.exit?.logic === 'all' && (rules.exit.conditions || []).some(isNews));
+// 급증 전략 과거 시험 (surgebt.mjs): 5분봉 거래대금으로 급증을 다시 찾을 수 있는 것만. 사는 조건에 뉴스·바이낸스 등 다른 자료가 없어야 한다 (악재에 파는 조건은 빼고 시험)
+export const surgeBacktestable = (rules) => usesSurge(rules) && !(rules?.entry?.conditions || []).some(isNews) && needsOf(rules).every((n) => n === 'surge' || n === 'news') && !(rules?.exit?.logic === 'all' && (rules.exit.conditions || []).some(isNews));
 export const daysOf = (rules) => Math.min(BACKTEST_DAYS[rules.timeframe] ?? 365, needsOf(rules).includes('derivs') ? 365 : Infinity);
 export const rulesKeyOf = (rules) => JSON.stringify(rules);
 
@@ -172,7 +175,9 @@ export function describeRules(r) {
     ...(ex.trailingStopPct != null ? [`따라가는 손절: 산 뒤 가장 높았던 값보다 ${n(ex.trailingStopPct)}% 떨어지면`] : []),
     ...(ex.maxHoldHours != null ? [`최대 보유: ${n(ex.maxHoldHours)}시간`] : []),
     ...(ex.conditions ? [`파는 조건 (${ex.logic === 'all' ? '모두' : '하나라도'} 맞으면):`, ...ex.conditions.map((c) => `· ${conditionText(c)}`)] : []),
-    hasBacktest(r) ? `과거 시험: 최근 ${daysOf(r)}일${needsOf(r).includes('news') ? ' (악재에 파는 조건은 빼고)' : ''}` : '과거 시험: 없음 (뉴스·거래대금 급증은 과거 자료가 없어 모의만)',
+    hasBacktest(r) ? `과거 시험: 최근 ${daysOf(r)}일${needsOf(r).includes('news') ? ' (악재에 파는 조건은 빼고)' : ''}`
+      : surgeBacktestable(r) ? `과거 시험: 최근 ${SURGE_BT_DAYS}일 업비트 5분봉에서 같은 기준으로 급증을 다시 찾아서${needsOf(r).includes('news') ? ' (악재에 파는 조건은 빼고)' : ''} (참고용)`
+        : '과거 시험: 없음 (뉴스·바이낸스 자료는 과거 기록이 없어 모의만)',
     ...(usesSurge(r) ? ['비용: 왕복 0.4%로 계산 (작은 코인은 사고팔 때 손해가 더 커서 다른 전략의 2배)'] : []),
   ];
 }

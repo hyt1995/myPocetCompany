@@ -11,7 +11,8 @@
     "start": "node --env-file=.env src/index.js",
     "backtest": "node src/backtest-cli.js",
     "paper": "node src/paper-cli.js",
-    "news": "node src/news-cli.js"
+    "news": "node src/news-cli.js",
+    "surge-backtest": "node src/surge-backtest-cli.js"
   },
   "dependencies": {
     "firebase": "^11.0.0"

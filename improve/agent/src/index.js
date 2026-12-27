@@ -101,7 +101,7 @@ async function writeDigest({ run, cards, why }) {
   const st = await loadStatuses();
   const now = Date.now();
   const coinRuns = readJsonFile(join(config.coinDataDir, 'runs.json'), '코인 프로그램 상태');
-  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), bt: readJsonFile(config.strategiesSummary, '과거 시험 요약'), coinBt: readJsonFile(join(config.coinDataDir, 'backtest', 'coin_summary.json'), '코인 과거 시험 요약'), coinBtRun: coinRuns?.backtest || null, coinPaper: readJsonFile(join(config.coinDataDir, 'coinpaper', 'summary.json'), '코인 모의 직원 결과'), coinPaperRun: coinRuns?.paper || null, coinCode: coinRuns?.code || null, code: config.code, now });
+  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), bt: readJsonFile(config.strategiesSummary, '과거 시험 요약'), coinBt: readJsonFile(join(config.coinDataDir, 'backtest', 'coin_summary.json'), '코인 과거 시험 요약'), coinBtRun: coinRuns?.backtest || null, coinSurgeRun: coinRuns?.surgebt || null, coinSurgeFetchRun: coinRuns?.surgebt_fetch || null, coinPaper: readJsonFile(join(config.coinDataDir, 'coinpaper', 'summary.json'), '코인 모의 직원 결과'), coinPaperRun: coinRuns?.paper || null, coinCode: coinRuns?.code || null, code: config.code, now });
   const secrets = secretValues();
   const markdown = scrubSecrets(digestMarkdown(data), secrets);
   await saveDigest({ at: now, why, markdown, data: JSON.parse(scrubSecrets(JSON.stringify(data), secrets)) });

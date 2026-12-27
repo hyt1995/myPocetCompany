@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { analysisDue, freshRequest, msUntilKst, msUntilMinuteOfHour, runAtMs } from '../agent/src/plan.js';
 import { MIN_REPLAY_DAYS, describeRules, missedReport, reactionReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
 import { planDaily } from '../daily.mjs';
-import { btData, coinBtData, coinBtRunData, coinPaperData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
+import { btData, coinBtData, coinBtRunData, coinPaperData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, surgeBtData, todayTrades } from '../digest.mjs';
 import { CARD_OPEN_DAYS, RUN_AT_MIN } from '../protocol.mjs';
 
 const KST = 9 * 3600_000;
@@ -143,6 +143,29 @@ test('디지스트 0-3: 자동 실행 상태(성공·실패)를 보이고, 결�
   assert.match(none, /켜면 바로·매일 05:20 자동으로 돌려요/);
   const okRun = digestMarkdown(digestData({ coinBtRun: { at: at('2026-12-26', '05:20'), ok: true, ms: 152_400, trigger: 'daily', message: '저장' }, now: at('2026-12-26', '05:50') }));
   assert.match(okRun, /마지막 2026-12-26 05:20 성공 \(152초\)/);
+});
+
+test('디지스트 0-3-급증: 급증 전략 과거 시험 줄(재구성 표시)·신호 반응·받기/계산 상태, 결과 없으면 안내', () => {
+  const none = digestMarkdown(digestData({ coinBt: { kind: 'coin', made_at: 'x', strategies: {} }, now: at('2026-12-27', '18:40') }));
+  assert.match(none, /### 0-3-급증\. 거래대금 급증 신호 뒤 값/);
+  assert.match(none, /노트북 관리 \[업데이트\] 뒤 3분부터 5분봉을 받기 시작/);
+  const st = (mean, median, up, n) => ({ n, mean, median, up_pct: up });
+  const doc = { kind: 'coin', made_at: '2026-12-28 05:20', cost: 0.2, strategies: {
+    coin_surge_now_5m: { kind: 'surge', name: '급증 코인 바로 사기 (비교용)', timeframe: '5m', days: 30, n: 140, win_pct: 38, net_mean: -0.61, first_half: -0.5, second_half: -0.7, base_mean: -0.42, recent_mean: -0.61, max_dd: -90, verdict: { verdict: '탈락', why: '평균 -0.61%, 앞 -0.5% · 뒤 -0.7%' } },
+  }, surge: { made_at: '2026-12-28 05:58', days: 30, coins_used: 231, coins_total: 233, complete: true, signals: 186, per_day: 6.2, cost: 0.401,
+    reaction: { n: 186, coins: 120, r30: st(-0.3, -0.6, 40, 186), r60: st(-0.8, -1.1, 35, 186), r180: st(-1.2, -1.6, 33, 186), r360: st(-1.9, -2.2, 31, 180), hi60: st(3.1, 2, 100, 186), lo60: st(-3.4, -2.9, 0, 186), slip: st(1.2, 0.8, 70, 186),
+      hit3_n: 150, hit3_up_pct: 41.3, first_r60: st(-0.5, -0.9, 37, 90), second_r60: st(-1.1, -1.3, 33, 96), by_day: [{ label: '그때 오늘 10% 미만', n: 80, r60: st(-0.2, -0.5, 42, 80), r360: st(-0.9, -1, 38, 78) }] },
+    recent: [{ coin: 'MOVE', at: at('2026-12-26', '21:35'), x: 31.2, up: 4.1, day: 18.3, r60: -2.2, r360: -6.1, hit3: 'down' }] } };
+  const d = digestData({ coinBt: doc, coinSurgeRun: { at: at('2026-12-28', '05:58'), ok: true, ms: 95_000, message: '급증 과거 시험: 30일 코인 231개 · 신호 186번' }, coinSurgeFetchRun: { at: at('2026-12-28', '05:50'), ok: false, ms: 1000, message: '급증 과거 시험 실패: 업비트 HTTP 500' }, now: at('2026-12-28', '06:00') });
+  assert.equal(d.coinBt.surge.signals, 186);
+  const md = digestMarkdown(d);
+  assert.match(md, /\| 급증 코인 바로 사기 \(비교용\) \(급증 재구성\) \| 5m \| 30 \| 140 \|/);
+  assert.match(md, /코인 231\/233개 · \*\*신호 186번 \(하루 6.2번\)\*\* · 왕복 비용 0.401%/);
+  assert.match(md, /\*\*1시간 평균 -0.8% · 중앙값 -1.1% · 오른 비율 35% \(186\)\*\*/);
+  assert.match(md, /\+3% 가 −3% 보다 먼저 닿은 비율 41.3% \(닿은 150번\)/);
+  assert.match(md, /5분봉 받기\(매일 05:50·켤 때, 처음은 30분쯤\): 마지막 2026-12-28 05:50 \*\*실패\*\* — 급증 과거 시험 실패: 업비트 HTTP 500/);
+  assert.match(md, /\| 2026-12-26 21:35 \| MOVE \| 31.2배 \| \+4.1% \| \+18.3% \| -2.2% \| -6.1% \| −3% \|/);
+  assert.equal(surgeBtData(null), null);
 });
 
 test('디지스트: 주소를 열 때마다 저장된 문서 1개만 읽는다 (DB 읽기 1번씩)', async () => {

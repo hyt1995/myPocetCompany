@@ -9,7 +9,7 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinPaper = null, coinPaperRun = null, coinCode = null, code = null, now = Date.now() }) {
+export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinSurgeRun = null, coinSurgeFetchRun = null, coinPaper = null, coinPaperRun = null, coinCode = null, code = null, now = Date.now() }) {
   return {
     at: now,
     code: { improve: code || null, coin: coinCode || null, stock: worker?.code || null, market: collector?.code || null },
@@ -18,6 +18,7 @@ export function digestData({ run = null, cards = [], worker = null, collector = 
     bt: btData(bt),
     coinBt: coinBtData(coinBt),
     coinBtRun: coinBtRunData(coinBtRun),
+    coinSurgeRun: coinBtRunData(coinSurgeRun), coinSurgeFetchRun: coinBtRunData(coinSurgeFetchRun),
     coinPaper: coinPaperData(coinPaper),
     coinPaperRun: coinBtRunData(coinPaperRun),
     devApproved: cards.filter((c) => c.kind === 'dev' && c.status === 'approved'),
@@ -80,8 +81,47 @@ export function coinBtData(doc) {
   return {
     madeAt: base.madeAt, source: String(doc.source || ''), periodDays: typeof doc.period_days === 'number' ? doc.period_days : null,
     coins: Array.isArray(doc.coins) ? doc.coins.map(String).slice(0, 20) : [], cost: base.cost,
-    rows: base.rows.map((r) => ({ ...r, timeframe: tf(r.id), group: String(doc.strategies[r.id]?.group || ''), recent: num(doc.strategies[r.id]?.recent_mean), base: num(doc.strategies[r.id]?.base_mean) })),
+    rows: base.rows.map((r) => ({ ...r, timeframe: tf(r.id), group: String(doc.strategies[r.id]?.group || ''), recent: num(doc.strategies[r.id]?.recent_mean), base: num(doc.strategies[r.id]?.base_mean), surge: doc.strategies[r.id]?.kind === 'surge' })),
+    surge: surgeBtData(doc.surge),
   };
+}
+
+// 급증 전략 과거 시험의 신호 반응 (coin_summary.json 의 surge 칸, cointrade/surgebt.mjs) → 숫자만
+export function surgeBtData(s) {
+  if (!s || typeof s !== 'object') return null;
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  const st = (x) => (x && typeof x === 'object' ? { n: num(x.n) ?? 0, mean: num(x.mean), median: num(x.median), up: num(x.up_pct) } : null);
+  const r = s.reaction && typeof s.reaction === 'object' ? s.reaction : {};
+  return {
+    madeAt: String(s.made_at || ''), days: num(s.days), coinsUsed: num(s.coins_used), coinsTotal: num(s.coins_total), complete: !!s.complete,
+    signals: num(s.signals) ?? 0, perDay: num(s.per_day), cost: num(s.cost),
+    r30: st(r.r30), r60: st(r.r60), r180: st(r.r180), r360: st(r.r360), hi60: st(r.hi60), lo60: st(r.lo60), slip: st(r.slip),
+    hit3N: num(r.hit3_n) ?? 0, hit3Up: num(r.hit3_up_pct), first60: st(r.first_r60), second60: st(r.second_r60),
+    byDay: (Array.isArray(r.by_day) ? r.by_day : []).slice(0, 5).map((b) => ({ label: String(b?.label || ''), n: num(b?.n) ?? 0, r60: st(b?.r60), r360: st(b?.r360) })),
+    recent: (Array.isArray(s.recent) ? s.recent : []).slice(0, 12).map((x) => ({ coin: String(x?.coin || ''), at: num(x?.at), x: num(x?.x), up: num(x?.up), day: num(x?.day), r60: num(x?.r60), r360: num(x?.r360), hit3: x?.hit3 === 'up' || x?.hit3 === 'down' ? x.hit3 : null })),
+  };
+}
+
+// 0-3 아래: 급증 신호 뒤 값이 어떻게 됐나 (급증 전략 5개의 근거)
+export function surgeBtMarkdown(L, s, run, fetchRun) {
+  L.push('', '### 0-3-급증. 거래대금 급증 신호 뒤 값 (업비트 원화 코인 전체 5분봉에서 노트북과 같은 기준으로 다시 찾음, 비용 뺀 값)');
+  const line = (r, what) => r && L.push(`- ${what}: 마지막 ${kstTime(r.at)} ${r.ok ? `성공 (${r.sec ?? '-'}초) ${r.message}` : `**실패** — ${r.message || '이유 기록 없음'}`}`);
+  line(fetchRun, '5분봉 받기(매일 05:50·켤 때, 처음은 30분쯤)');
+  line(run, '계산');
+  if (!s) { L.push('- 아직 없음: 이 기능이 머지되고 노트북 관리 [업데이트] 뒤 3분부터 5분봉을 받기 시작해요 (처음 한 번 약 1만 번 요청). 다 받으면 위 표에 급증 전략 5개 줄과 이 칸이 생겨요.'); return; }
+  const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
+  const st = (x) => (x ? `평균 ${p(x.mean)} · 중앙값 ${p(x.median)} · 오른 비율 ${x.up ?? '-'}% (${x.n})` : '-');
+  L.push(`- 계산 ${s.madeAt} · 최근 ${s.days ?? '-'}일 · 코인 ${s.coinsUsed ?? '-'}/${s.coinsTotal ?? '-'}개${s.complete ? '' : ' (아직 다 못 받음)'} · **신호 ${s.signals}번 (하루 ${s.perDay ?? '-'}번)** · 왕복 비용 ${s.cost ?? '-'}%`);
+  L.push('- 산 때 = 모의와 같음 (신호 뒤 처음 끝나는 5분봉 → 다음 봉 시가). 그때까지 이미 더 오른 폭(신호 때 값 대비): ' + st(s.slip));
+  L.push(`- 산 뒤 팔았다면: 30분 ${st(s.r30)} / **1시간 ${st(s.r60)}** / 3시간 ${st(s.r180)} / 6시간 ${st(s.r360)}`);
+  L.push(`- 1시간 안 최고 ${st(s.hi60)} · 최저 ${st(s.lo60)} (비용 전) · 6시간 안에 +3% 가 −3% 보다 먼저 닿은 비율 ${s.hit3Up ?? '-'}% (닿은 ${s.hit3N}번)`);
+  L.push(`- 1시간 뒤, 기간 앞 절반 ${st(s.first60)} · 뒤 절반 ${st(s.second60)}`);
+  for (const b of s.byDay) L.push(`  - ${b.label}: ${b.n}번 · 1시간 ${st(b.r60)} · 6시간 ${st(b.r360)}`);
+  if (s.recent.length) {
+    L.push('', '| 최근 신호 | 코인 | 거래대금 배수 | 10분 상승 | 그때 오늘 | 1시간 뒤 | 6시간 뒤 | ±3% 먼저 |', '| --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const x of s.recent) L.push(`| ${kstTime(x.at)} | ${x.coin} | ${x.x ?? '-'}배 | ${p(x.up)} | ${p(x.day)} | ${p(x.r60)} | ${p(x.r360)} | ${x.hit3 === 'up' ? '+3%' : x.hit3 === 'down' ? '−3%' : '-'} |`);
+  }
+  L.push('- 읽는 법: 1시간·6시간 평균이 0 이하면 \'급증을 보고 사는 것\' 자체가 비용을 못 넘는 것 → 급증 전략은 비교용(바로 사기)보다 나은지만 본다. 위 표의 급증 전략 줄은 30일이라 거래 100번 전이면 \'보류\'.');
 }
 
 // 코인 과거 시험 자동 실행 상태 (cointrade/worker/data/runs.json) → 시각·성공·한 줄만
@@ -303,8 +343,9 @@ export function digestMarkdown(d) {
     L.push(`- 시험 ${cb.madeAt} · ${cb.source || '업비트'} 최대 ${cb.periodDays ?? '-'}일 · 코인 ${cb.coins.length}개 · 왕복 비용 ${cb.cost ?? '-'}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스 → 탈락한 것만 빼고 코인 모의 직원(0-4)으로 자동 시작`);
     L.push("- '아무 때나 샀다면' = 조건 없이 사고 손절·익절·평균 보유시간은 같게 한 대조군. 통과여도 이보다 낮으면 사는 조건이 값을 못 한 것. '최근 1년'이 마이너스면 요즘 장에는 안 맞는 것");
     L.push('', '| 규칙표 | 봉 | 시험한 날 | 거래 | 승률 | 비용 뺀 평균 | 아무 때나 샀다면 | 최근 1년 | 앞 절반 | 뒤 절반 | 최대 낙폭 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
-    for (const r of cb.rows) L.push(`| ${r.name} | ${r.timeframe || '-'} | ${r.days} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.base)} | ${p(r.recent)} | ${p(r.first)} | ${p(r.second)} | ${r.dd == null ? '-' : `${r.dd}%p`} | **${r.verdict || '-'}** ${r.why} |`);
+    for (const r of cb.rows) L.push(`| ${r.name}${r.surge ? ' (급증 재구성)' : ''} | ${r.timeframe || '-'} | ${r.days} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.base)} | ${p(r.recent)} | ${p(r.first)} | ${p(r.second)} | ${r.dd == null ? '-' : `${r.dd}%p`} | **${r.verdict || '-'}** ${r.why} |`);
   }
+  surgeBtMarkdown(L, cb?.surge || null, d.coinSurgeRun, d.coinSurgeFetchRun);
   L.push('');
 
   coinPaperMarkdown(L, d.coinPaper, d.coinPaperRun);
