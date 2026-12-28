@@ -1,7 +1,7 @@
 // 코인 매매 프로그램 (노트북, pm2 이름 mpc-coin). 사이트 /coins 는 전략만 고치고, 나머지는 전부 여기서 한다.
 //
 //   전략      Firestore mpc_coin_members 를 리스너로 → data/members.json. 기본 직원이 없으면 만들어 넣는다.
-//             바뀌면 바로: 모의매매 새로 시작 → 그 전략만 과거 시험 (참고용)
+//             바뀌면 바로: 그 전략만 과거 시험 → 통과하면 모의매매 시작 (과거 자료가 없는 뉴스·급증은 바로 시작)
 //   매일 05:20 전체 과거 시험 · 15분마다 모의매매 계산 · 매시간 :08 오른 코인 분석 · 5분마다 급증 코인 찾기 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
 //   실제 주문  사장님 버튼 → 서명된 명령 → upbit/ (기본 꺼짐)
 // AI 를 쓰지 않는다.
@@ -78,7 +78,7 @@ async function backtest(why) { // 했으면 true
   else return false;
   return true;
 }
-// 모의매매를 먼저 (과거 시험을 기다리지 않는다). 과거 시험은 참고용으로 그 뒤에
+// 모의매매를 먼저 한 번 (들고 있는 것·뉴스·급증), 과거 시험을 했으면 통과한 것을 시작하려고 한 번 더
 const both = (why) => enqueue(why, async () => { await paper(why); await publish(); if (await backtest(why)) await paper(why); });
 let paperQueued = false; // 과거 시험이 오래 걸려도 계산이 쌓이지 않게
 const paperOnly = (why) => {

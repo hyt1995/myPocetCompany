@@ -2,8 +2,9 @@
 //
 // 직원 = 사이트에서 고치는 전략 1개 (Firestore mpc_coin_members → 노트북 data/members.json).
 // 언제 시작하나:
-//   켜져 있으면 바로. 과거 시험을 기다리지 않고, 과거 시험에서 탈락해도 돈다 (사장님 결정 2026-12-26: 지금 시세로 판단).
-//   과거 시험은 참고 숫자. 단 '실전 후보'가 되려면 모의와 과거 시험을 둘 다 통과해야 한다 (paperVerdict btOk).
+//   과거 시험을 할 수 있는 전략은 지금 규칙표가 '통과'여야 산다 (사장님 결정 2026-12-28). 도중에 탈락하면 새로 안 사고 들고 있던 것만 규칙대로 판다.
+//   과거 자료가 없는 전략(뉴스·급증)은 바로. 과거 시험 줄이 따로 생기면(급증) 탈락일 때만 멈춘다.
+//   '실전 후보'가 되려면 모의와 과거 시험을 둘 다 통과해야 한다 (paperVerdict btOk).
 //   규칙표를 고치거나 껐다 켜면 처음부터 다시 (예전 성적과 섞지 않음). 모의에서 탈락하면 성적을 남기고 꺼진다 (비교용은 계속).
 // 어떻게 사고파나: 과거 시험과 같은 함수(backtest.mjs simulate)를 시작 시각 뒤의 실제 업비트 봉에만 적용한다.
 //   봉이 끝나면 확인 → 다음 봉 시가에 삼, 손절·익절은 봉 저가·고가, 같은 비용. 매번 시작 시각부터 다시 계산하므로 노트북이 꺼져 있던 동안도 따라잡는다.
@@ -20,20 +21,29 @@ const DAY = 86400e3;
 
 const r2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
 
+// 과거 시험 기준이 바뀌면 올린다 → 예전 결과는 없는 것으로 보고 다시 시험. 2 = '그냥 보유'·'아무 때나' 이겨야 통과, 2021년부터
+export const BT_VERSION = 2;
 // 이 직원의 '지금 규칙표'로 한 과거 시험 결과 (규칙표가 바뀌었으면 없음)
 export function btOf(summary, m) {
   const s = summary?.kind === 'coin' ? summary.strategies?.[m.id] : null;
-  return s && s.rules_key === rulesKeyOf(m.rules) ? s : null;
+  return s && s.rules_key === rulesKeyOf(m.rules) && (s.bt_v === BT_VERSION || !hasBacktest(m.rules)) ? s : null;
 }
 export const btVerdictOf = (summary, m) => btOf(summary, m)?.verdict?.verdict || null;
 // 과거 시험을 새로 해야 하는 직원
 export const staleMembers = (members, summary) => members.filter((m) => hasBacktest(m.rules) && !btOf(summary, m));
 
+// 지금 새로 사도 되나: ok 됨 · wait 과거 시험 기다리는 중 · fail 통과 못 함
+export function gateOf(summary, m) {
+  const v = btVerdictOf(summary, m);
+  if (!hasBacktest(m.rules)) return v === '탈락' ? 'fail' : 'ok';
+  return v == null ? 'wait' : v === '통과' ? 'ok' : 'fail';
+}
+
 export const runKeyOf = (m) => `${rulesKeyOf(m.rules)}|${m.activatedAt || 0}`;
 
-// 명부 맞추기. state.members[id] = { runKey, startAt, last(마지막 결과), ended }
-// status: running 도는 중 · off 사장님이 끔 · ended 모의 탈락으로 꺼짐
-export function syncRoster(state, members, now = Date.now()) {
+// 명부 맞추기. state.members[id] = { runKey, startAt, last(마지막 결과), ended, noBuy: [{ from, to }] 새로 안 사는 동안, settled 멈춘 뒤 다 팔았음 }
+// gate(m) → gateOf 값. status: running 도는 중 · waiting 과거 시험 기다림(안 삼) · blocked 과거 시험 통과 못 함(안 사고 팔기만) · off 사장님이 끔 · ended 모의 탈락으로 꺼짐
+export function syncRoster(state, members, now = Date.now(), gate = () => 'ok') {
   const out = {};
   const status = {};
   const started = [];
@@ -41,7 +51,19 @@ export function syncRoster(state, members, now = Date.now()) {
     const old = state?.members?.[m.id];
     const same = old && old.runKey === runKeyOf(m);
     if (!m.active) { if (same) out[m.id] = old; status[m.id] = 'off'; continue; }
-    if (same) { out[m.id] = old; status[m.id] = old.ended ? 'ended' : 'running'; continue; }
+    const g = gate(m);
+    const stopped = g === 'fail' ? 'blocked' : 'waiting';
+    if (same) {
+      const { settled, ...s } = old;
+      const noBuy = (s.noBuy || []).map((p) => ({ ...p }));
+      const last = noBuy.at(-1);
+      if (g !== 'ok' && !(last && last.to == null)) noBuy.push({ from: now, to: null });
+      if (g === 'ok' && last && last.to == null) last.to = now;
+      out[m.id] = { ...s, ...(noBuy.length ? { noBuy } : {}), ...(g !== 'ok' && settled ? { settled } : {}) };
+      status[m.id] = s.ended ? 'ended' : g === 'ok' ? 'running' : stopped;
+      continue;
+    }
+    if (g !== 'ok') { status[m.id] = stopped; continue; } // 통과하는 순간부터 시작
     out[m.id] = { runKey: runKeyOf(m), startAt: now };
     status[m.id] = 'running';
     started.push(m.id);
@@ -70,7 +92,7 @@ export function paperVerdict(s, { startAt, now, withOpen = s, baseMean = null, b
 }
 
 // 직원 1명 계산. series: { BTC: 완성 봉[] } (시작 시각 앞 WARMUP_BARS 봉 포함)
-export function paperMember(rules, series, { startAt, now = Date.now(), cost = DEFAULT_COST, holdHours = null, btOk = true, blocks = [] }) {
+export function paperMember(rules, series, { startAt, now = Date.now(), cost = DEFAULT_COST, holdHours = null, btOk = true, blocks = [], noBuy = [] }) {
   const trades = [];
   const open = [];
   const missing = [];
@@ -79,11 +101,11 @@ export function paperMember(rules, series, { startAt, now = Date.now(), cost = D
   for (const sym of rules.coins) {
     const candles = series[sym];
     if (!candles?.length) { missing.push(`KRW-${sym}`); continue; }
-    const r = simulate(rules, candles, { cost, symbol: sym, startAt, blocks });
+    const r = simulate(rules, candles, { cost, symbol: sym, startAt, blocks, noBuy });
     trades.push(...r.trades);
     if (r.open) open.push(r.open);
     if (base) {
-      const b = simulate(base, candles, { cost, symbol: sym, startAt, blocks });
+      const b = simulate(base, candles, { cost, symbol: sym, startAt, blocks, noBuy });
       baseTrades.push(...b.trades, ...(b.open ? [b.open] : []));
     }
   }

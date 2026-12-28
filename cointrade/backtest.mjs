@@ -10,7 +10,11 @@
 //  - 비용: 수수료(한쪽) + 체결 손해(한쪽)를 살 때·팔 때 둘 다. 업비트 원화 마켓 수수료 0.05% (2026-11 기준), 체결 손해 0.05% 가정.
 //  - 대조군: 같은 손절·익절 + 이 규칙표의 평균 보유시간으로 '아무 때나' 산 결과(baselineRules). 코인은 크게 오른 구간이 섞이면
 //    조건 없이 사도 평균이 플러스라, 대조군보다 나아야 '사는 조건'이 값을 한 것이다. 과거 시험 판정은 바꾸지 않고 옆에 적는다.
-//  - 판정: 거래 100번 이상 + 비용 뺀 거래당 평균·기간 앞 절반·뒤 절반 모두 플러스 = 통과 (stocklab 주식 과거 시험과 같은 기준).
+//  - '그냥 들고 있었으면'(holdCompare): 코인마다 같은 돈을 나눠 처음부터 끝까지 들고 있던 것과 규칙대로 사고판 것의 마지막 돈 (이익은 다시 투자, 비용 포함).
+//  - 시장 구간별(regimesOf): 2021 까지 강세장 · 2022 하락장 · 2023 부터. 산 시각 기준.
+//  - 운 보정(luckOf): 규칙을 여러 개 시험하면 우연히 좋아 보이는 것이 나온다. 같은 주에 산 거래는 한 덩어리로 세고, 시험한 개수만큼 기준을 높인다. 참고 표시 (탈락 기준 아님).
+//  - 생존 편향: 지금 업비트에 있는 코인으로만 시험한다. 그동안 상장 폐지된 코인이 빠져서 실제보다 좋게 나온다 (결과 파일 survivor_bias).
+//  - 판정 (2026-12-28 사장님 기준): 거래 100번 이상 + 비용 뺀 거래당 평균·앞 절반·뒤 절반 모두 플러스 + '아무 때나'와 '그냥 보유'를 둘 다 이겨야 통과.
 
 import { trimToFeatures } from './features.mjs';
 import { checkCondition } from './indicators.mjs';
@@ -49,8 +53,9 @@ export function runBacktest(rules, candles, opts = {}) {
 // runBacktest 와 같은 계산 + 끝에 들고 있는 것(open). 코인 모의 직원(paper.mjs, 앞으로 시험)도 이 함수 하나를 쓴다.
 //   startAt: 이 시각 이후에 시작하는 봉(산 봉의 시가 시각 ≥ startAt)에서만 산다 — 앞쪽 봉은 지표 계산에만 쓴다. 기본은 처음부터.
 //   blocks: 거래소 경고(notices.mjs). 경고 중이면 안 사고, 들고 있으면 다음 봉에 판다. 과거 시험에는 자료가 없어 안 씀.
+//   noBuy: [{ from, to }] 이 동안은 새로 안 산다 (과거 시험을 통과 못 한 전략. 들고 있던 것은 규칙대로 판다).
 //   open: { symbol, entryAt, entry, bars, last, lastAt, net(지금 종가에 팔면, 비용 뺀 %) } | null
-export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', startAt = -Infinity, blocks = [] } = {}) {
+export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', startAt = -Infinity, blocks = [], noBuy = [] } = {}) {
   const trades = [];
   const exit = rules.exit || {};
   const entry = rules.entry || {};
@@ -87,7 +92,7 @@ export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', sta
       if (blockedAt(blocks, symbol, c.time + tfMs)) pendingExit = '거래소 경고';
       else if (exit.maxHoldHours && held >= exit.maxHoldHours * 3600e3) pendingExit = '최대 보유시간';
       else if (conditionsAt(candles, exit.conditions, exit.logic || 'any', cache, i)) pendingExit = (exit.conditions || []).some((x) => x.indicator === 'news_bad_min' && checkCondition(candles, x, cache, i)) ? '악재 기사' : '청산 조건';
-    } else if (candles[i + 1].time >= startAt && !blockedAt(blocks, symbol, c.time + tfMs) && conditionsAt(candles, entry.conditions, entry.logic, cache, i)) {
+    } else if (candles[i + 1].time >= startAt && !noBuy.some((p) => c.time + tfMs >= p.from && (p.to == null || c.time + tfMs < p.to)) && !blockedAt(blocks, symbol, c.time + tfMs) && conditionsAt(candles, entry.conditions, entry.logic, cache, i)) {
       const n = candles[i + 1];
       pos = { i: i + 1, at: n.time, price: n.open, high: n.open };
     }
@@ -123,12 +128,75 @@ export function summarizeTrades(trades, { from, to } = {}) {
   };
 }
 
+const DAY = 86400e3;
+export const REGIMES = [['bull21', '2021까지 강세장', -Infinity, Date.UTC(2022, 0, 1)], ['bear22', '2022 하락장', Date.UTC(2022, 0, 1), Date.UTC(2023, 0, 1)], ['after23', '2023부터', Date.UTC(2023, 0, 1), Infinity]];
+export function regimesOf(trades) {
+  return Object.fromEntries(REGIMES.map(([k, , a, b]) => { const xs = trades.filter((t) => t.entryAt >= a && t.entryAt < b).map((t) => t.net); return [k, { n: xs.length, mean: r2(mean(xs)) }]; }));
+}
+
+// 코인별 [{ candles, trades, open }] → 같은 돈을 나눠 넣었을 때 규칙 vs 그냥 보유. *_x = 처음 돈의 몇 배, *_dd = 하루 끝 기준 최대 낙폭(%)
+export function holdCompare(list, cost = DEFAULT_COST) {
+  const days = new Map(); // 날 → 코인마다 [규칙, 보유]
+  let sx = 0; let hx = 0; let beat = 0;
+  list.forEach(({ candles, trades, open }, k) => {
+    const all = open ? [...trades, { ...open, exitAt: Infinity }] : trades;
+    let cash = 1; let j = 0;
+    const first = candles[0].open;
+    for (const c of candles) {
+      while (all[j] && all[j].exitAt <= c.time) { cash *= 1 + all[j].net / 100; j += 1; }
+      const t = all[j];
+      const v = t && t.entryAt <= c.time ? cash * (1 + netPct(t.entry, c.close, cost) / 100) : cash;
+      const d = Math.floor(c.time / DAY);
+      if (!days.has(d)) days.set(d, []);
+      days.get(d)[k] = [v, 1 + netPct(first, c.close, cost) / 100];
+    }
+    // 마지막 봉 안에서 끝난 거래까지
+    while (all[j] && all[j].exitAt !== Infinity) { cash *= 1 + all[j].net / 100; j += 1; }
+    const s = all[j] ? cash * (1 + all[j].net / 100) : cash;
+    const h = 1 + netPct(first, candles.at(-1).close, cost) / 100;
+    sx += s; hx += h; if (s > h) beat += 1;
+  });
+  if (!list.length) return null;
+  const last = list.map(() => [1, 1]); // 아직 상장 전인 코인 몫은 현금
+  const peak = [0, 0]; const dd = [0, 0];
+  for (const d of [...days.keys()].sort((a, b) => a - b)) {
+    days.get(d).forEach((v, k) => { last[k] = v; });
+    for (const i of [0, 1]) { const e = last.reduce((a, v) => a + v[i], 0); peak[i] = Math.max(peak[i], e); dd[i] = Math.min(dd[i], (e / peak[i] - 1) * 100); }
+  }
+  return { rule_x: r2(sx / list.length), hold_x: r2(hx / list.length), rule_dd: r2(dd[0]), hold_dd: r2(dd[1]), beat_n: beat, coins: list.length };
+}
+
+// 표준정규 위쪽 확률 p 의 경계값 (이분법, 외부 라이브러리 없음)
+function zOf(p) {
+  const upper = (z) => { const t = 1 / (1 + 0.2316419 * z); return Math.exp((-z * z) / 2) / Math.sqrt(2 * Math.PI) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); };
+  let a = 0; let b = 10;
+  for (let i = 0; i < 60; i += 1) { const m = (a + b) / 2; if (upper(m) > p) a = m; else b = m; }
+  return (a + b) / 2;
+}
+// 거래당 평균의 t 값. 같은 주에 산 거래는 같이 움직이므로 한 덩어리로 센다 (주 단위 묶음 오차) vs 시험 개수를 넣은 기준 (본페로니, 한쪽 5%)
+export function luckOf(trades, tested = 1) {
+  const need = r2(zOf(0.05 / Math.max(1, tested)));
+  const m = mean(trades.map((t) => t.net));
+  const w = new Map();
+  for (const t of trades) { const k = Math.floor(t.entryAt / (7 * DAY)); w.set(k, (w.get(k) || 0) + t.net - m); }
+  const weeks = w.size;
+  if (weeks < 10) return { t: null, need, weeks, ok: false };
+  const se = Math.sqrt(([...w.values()].reduce((a, x) => a + x * x, 0) * weeks) / (weeks - 1)) / trades.length;
+  const t = se > 0 ? r2(m / se) : null;
+  return { t, need, weeks, ok: t != null && t >= need };
+}
+
 export function verdictOf(s, minN = MIN_TRADES) {
   const tag = s.net_mean == null ? '거래 없음' : `평균 ${s.net_mean >= 0 ? '+' : ''}${s.net_mean}%`;
   if (s.n < minN) return { verdict: '보류', why: `거래 ${s.n}번 (${minN}번 필요) — 지금까지는 ${tag}` };
-  const ok = s.net_mean > 0 && s.first_half > 0 && s.second_half > 0;
   const p = (x) => `${x >= 0 ? '+' : ''}${x ?? 0}%`;
-  return { verdict: ok ? '통과' : '탈락', why: `평균 ${p(s.net_mean)}, 앞 ${p(s.first_half)} · 뒤 ${p(s.second_half)}` };
+  const nums = `평균 ${p(s.net_mean)}, 앞 ${p(s.first_half)} · 뒤 ${p(s.second_half)}`;
+  const lost = [
+    ...(s.net_mean > 0 && s.first_half > 0 && s.second_half > 0 ? [] : ['평균이나 앞·뒤 절반이 0 이하']),
+    ...(s.base_mean != null && s.net_mean <= s.base_mean ? [`아무 때나 산 것(${p(s.base_mean)})보다 못함`] : []),
+    ...(s.hold && s.hold.rule_x <= s.hold.hold_x ? [`그냥 보유(${s.hold.hold_x}배)를 못 이김 (규칙 ${s.hold.rule_x}배)`] : []),
+  ];
+  return { verdict: lost.length ? '탈락' : '통과', why: lost.length ? `${nums} — ${lost.join(', ')}` : nums };
 }
 
 // 대조군 규칙표: 언제나 참인 조건으로 사고, 손절·익절은 그대로, 청산 조건 대신 평균 보유시간(holdHours)에 판다.
@@ -150,8 +218,9 @@ export function avgHoldHours(trades, timeframe) {
 }
 
 // 규칙표 1개를 여러 종목에. series: { BTC: candles, ... }
-export function backtestStrategy(rules, allSeries, { cost = DEFAULT_COST, minN = MIN_TRADES } = {}) {
+export function backtestStrategy(rules, allSeries, { cost = DEFAULT_COST, minN = MIN_TRADES, tested = 1 } = {}) {
   const trades = [];
+  const held = [];
   const perSymbol = {};
   const seriesBySymbol = Object.fromEntries(Object.entries(allSeries).map(([s, c]) => [s, trimToFeatures(c, rules)]));
   let from = Infinity; let to = -Infinity;
@@ -160,7 +229,8 @@ export function backtestStrategy(rules, allSeries, { cost = DEFAULT_COST, minN =
     if (!candles?.length) { perSymbol[sym] = { n: 0, missing: true }; continue; }
     from = Math.min(from, candles[0].time);
     to = Math.max(to, candles.at(-1).time);
-    const t = runBacktest(rules, candles, { cost, symbol: sym });
+    const { trades: t, open } = simulate(rules, candles, { cost, symbol: sym });
+    held.push({ candles, trades: t, open });
     trades.push(...t);
     perSymbol[sym] = summarizeTrades(t, { from: candles[0].time, to: candles.at(-1).time });
   }
@@ -172,6 +242,6 @@ export function backtestStrategy(rules, allSeries, { cost = DEFAULT_COST, minN =
   const base = baselineRules(rules, holdH);
   const baseNets = base ? rules.coins.flatMap((sym) => (seriesBySymbol[sym]?.length ? runBacktest(base, seriesBySymbol[sym], { cost, symbol: sym }) : [])).map((t) => t.net) : [];
   const recent = trades.filter((t) => t.entryAt >= to - 365 * 86400e3).map((t) => t.net);
-  const extra = { hold_h: holdH, base_mean: r2(mean(baseNets)), base_n: baseNets.length, recent_mean: r2(mean(recent)), recent_n: recent.length };
-  return { ...s, ...extra, days: span.from != null ? Math.round((span.to - span.from) / 86400e3) : 0, reasons, perSymbol, verdict: verdictOf(s, minN), trades };
+  const extra = { hold_h: holdH, base_mean: r2(mean(baseNets)), base_n: baseNets.length, recent_mean: r2(mean(recent)), recent_n: recent.length, regimes: regimesOf(trades), hold: holdCompare(held, cost), luck: luckOf(trades, tested) };
+  return { ...s, ...extra, days: span.from != null ? Math.round((span.to - span.from) / 86400e3) : 0, reasons, perSymbol, verdict: verdictOf({ ...s, ...extra }, minN), trades };
 }

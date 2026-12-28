@@ -125,7 +125,7 @@ const pp = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 0-4. 코인 모의 직원 (업비트, 과거 시험 통과 규칙표를 시작 시각 뒤 실제 봉에 — '앞으로 시험')
 export function coinPaperMarkdown(L, cp, run) {
-  L.push('## 0-4. 코인 모의 직원 (업비트 공개 시세, 주문 없음 · 과거 시험과 상관없이 바로 시작)');
+  L.push('## 0-4. 코인 모의 직원 (업비트 공개 시세, 주문 없음 · 과거 시험 통과한 것만 삼, 뉴스·급증은 바로)');
   if (run) L.push(`- 자동 실행(노트북 mpc-coin, 15분마다 + 전략이 바뀌면): 마지막 ${kstTime(run.at)} ${run.ok ? `성공 (${run.sec ?? '-'}초)` : `**실패** — ${run.message || '이유 기록 없음'}`}`);
   if (!cp) {
     L.push('- 아직 없음: 노트북 mpc-coin 을 켜면 바로·15분마다 돌려요.', '');
@@ -233,13 +233,13 @@ export function digestMarkdown(d) {
   L.push('');
 
   const cb = d.coinBt;
-  L.push('## 0-3. 코인 전략 과거 시험 (업비트 공개 캔들, 참고용 — 0-4 모의는 이 결과와 상관없이 시작)');
+  L.push('## 0-3. 코인 전략 과거 시험 (업비트 공개 캔들, 통과해야 0-4 모의에서 삼)');
   const cr = d.coinBtRun;
   if (cr) L.push(`- 자동 실행(노트북 mpc-coin, 매일 05:20 + 전략이 바뀌면): 마지막 ${kstTime(cr.at)} ${cr.ok ? `성공 (${cr.sec ?? '-'}초)` : `**실패** — ${cr.message || '이유 기록 없음'}`}`);
   if (!cb) L.push(cr && !cr.ok ? '- 아직 결과 없음 (위 실패 이유 확인, 6시간 뒤 다시 시도). 직접 돌리려면 노트북에서 `cd cointrade/worker && npm run backtest`.' : '- 아직 없음: 노트북 mpc-coin 을 켜면 바로·매일 05:20 자동으로 돌려요 (직접: `cd cointrade/worker && npm run backtest`). 결과는 다음 디지스트부터 보여요.');
   else {
     const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x * 100) / 100}%`);
-    L.push(`- 시험 ${cb.madeAt} · ${cb.source || '업비트'} 최대 ${cb.periodDays ?? '-'}일 · 코인 ${cb.coins.length}개 · 왕복 비용 ${cb.cost ?? '-'}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스 → 탈락한 것만 빼고 코인 모의 직원(0-4)으로 자동 시작`);
+    L.push(`- 시험 ${cb.madeAt} · ${cb.source || '업비트'} 최대 ${cb.periodDays ?? '-'}일 · 코인 ${cb.coins.length}개 · 왕복 비용 ${cb.cost ?? '-'}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스 + '아무 때나'·'그냥 보유'보다 나음 → 통과한 것만 코인 모의 직원(0-4)이 삼 · 생존 편향: 상장 폐지된 코인이 빠져 실제보다 좋게 나옴`);
     L.push("- '아무 때나 샀다면' = 조건 없이 사고 손절·익절·평균 보유시간은 같게 한 대조군. 통과여도 이보다 낮으면 사는 조건이 값을 못 한 것. '최근 1년'이 마이너스면 요즘 장에는 안 맞는 것");
     L.push('', '| 규칙표 | 봉 | 시험한 날 | 거래 | 승률 | 비용 뺀 평균 | 아무 때나 샀다면 | 최근 1년 | 앞 절반 | 뒤 절반 | 최대 낙폭 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
     for (const r of cb.rows) L.push(`| ${r.name} | ${r.timeframe || '-'} | ${r.days} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.base)} | ${p(r.recent)} | ${p(r.first)} | ${p(r.second)} | ${r.dd == null ? '-' : `${r.dd}%p`} | **${r.verdict || '-'}** ${r.why} |`);

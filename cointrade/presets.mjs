@@ -20,6 +20,9 @@ const sellOnBad = (min) => ({ logic: 'any', conditions: [x('news_bad_min', '<=',
 
 const sellAt9 = { logic: 'any', conditions: [x('day_hour', '>=', 24)] }; // 다음 날 오전 9시
 
+// 지금까지 시험해 본 규칙·숫자 조합의 수 (docs/STRATEGY_BOOK.md 와 같이 고친다). 많이 시험할수록 우연히 좋아 보이는 것이 섞이므로 운 보정 기준이 올라간다
+export const RULES_TRIED = 48;
+
 // 급증 코인 전략 (업비트 전체에서 5분마다 찾은 코인, 5분봉)
 const surged = (min) => x('surge_min', '<=', min);
 const surgeRules = (conditions, exit) => ({ coins: [SURGE], timeframe: '5m', entry: { logic: 'all', conditions }, exit });
@@ -130,6 +133,10 @@ export const PRESETS = [
       exit: { stopLossPct: 10, logic: 'any', conditions: [{ indicator: 'bollinger_pct_b', params: { period: 20, stdDev: 2 }, op: '<', value: 0.5 }] },
     },
   },
+  // 2026-12-28 코인팀장 채용 후보. 출처: Zarattini·Pagani·Barbon 2025 "Catching Crypto Trends" (SSRN 5209907).
+  // 20·10·30·60·90일 중 앞 기간(2020-12~2023-12, 바이낸스 6개 코인)에서 거래 100번 넘고 앞·뒤 절반 플러스인 것 중 가장 나은 20일을 골라 뒤 기간에서 확인. 원문의 변동성별 금액 조절은 못 옮김
+  { id: 'coin_donchian20_1d', group: '추세', name: '20일 신고가 추세 (일봉)', why: '종가가 20일 중 가장 높으면 사고, 20일 종가의 최고·최저 가운데 아래로 내려가면 판다. 몇 주씩 드는 스윙.',
+    rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }], { stopLossPct: 20, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'donchian_mid', params: { period: 20 } } }] }) },
   // ---- 자본 유입 (바이낸스 현물 시장가 매수 비중)
   { id: 'coin_break_1h', group: '자본', control: true, name: '고점 돌파만 (1시간봉, 비교용)', why: '자본 유입 조건이 값을 하는지 재는 기준.',
     rules: rules('1h', [breakUp], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 72 }) },

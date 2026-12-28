@@ -4,8 +4,9 @@
 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_COST, backtestStrategy, roundTripCostPct } from '../../backtest.mjs';
-import { staleMembers } from '../../paper.mjs';
+import { DEFAULT_COST, REGIMES, backtestStrategy, roundTripCostPct } from '../../backtest.mjs';
+import { BT_VERSION, btOf, staleMembers } from '../../paper.mjs';
+import { RULES_TRIED } from '../../presets.mjs';
 import { daysOf, hasBacktest, rulesKeyOf } from '../../rules.mjs';
 import { getJson, upbitSource } from './candles.js';
 import { httpBuffer, httpJson, loadSeries, needsList, readJson, writeJson } from './data.js';
@@ -15,12 +16,24 @@ import { DATA_DIR, files } from './paths.js';
 const DAY = 86400e3;
 export const kst = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
 
+const pc = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
+// 숫자 옆에 붙는 설명 한 줄 (디지스트 판정 칸·/coins)
+export function detailOf(r) {
+  const h = r.hold;
+  return [
+    ...(h ? [`돈 ${h.rule_x}배(최대 낙폭 ${Math.round(h.rule_dd)}%) vs 그냥 보유 ${h.hold_x}배(${Math.round(h.hold_dd)}%)`] : []),
+    ...(r.regimes ? [REGIMES.map(([k, name]) => `${name} ${pc(r.regimes[k].mean)}(${r.regimes[k].n}번)`).join(' · ')] : []),
+    ...(r.luck?.t != null ? [r.luck.ok ? `운으로 보기 어려움 (t ${r.luck.t} ≥ ${r.luck.need})` : `운일 수 있음 (t ${r.luck.t}, 필요 ${r.luck.need})`] : []),
+  ].join(' · ');
+}
+
 function rowOf(m, r) {
   return {
+    bt_v: BT_VERSION, regimes: r.regimes, hold: r.hold, luck: r.luck,
     name: m.name, group: m.group || '', control: Boolean(m.control), timeframe: m.rules.timeframe, version: m.rulesVersion || 1, rules_key: rulesKeyOf(m.rules),
     days: r.days, n: r.n, win_pct: r.win_pct, net_mean: r.net_mean, first_half: r.first_half, second_half: r.second_half, first_n: r.first_n, second_n: r.second_n,
     max_dd: r.max_dd, sum: r.sum, hold_h: r.hold_h, base_mean: r.base_mean, base_n: r.base_n, recent_mean: r.recent_mean, recent_n: r.recent_n,
-    reasons: r.reasons, verdict: r.verdict,
+    reasons: r.reasons, verdict: { ...r.verdict, why: `${r.verdict.why} · ${detailOf(r)}` },
     per_coin: Object.fromEntries(Object.entries(r.perSymbol).map(([c, x]) => [`KRW-${c}`, x.missing ? { n: 0, missing: true } : { n: x.n, net_mean: x.net_mean, win_pct: x.win_pct }])),
   };
 }
@@ -40,7 +53,8 @@ export async function runBacktests({ stale = false, now = Date.now(), dataDir = 
   for (const m of todo) {
     const from = now - daysOf(m.rules) * DAY;
     const mine = Object.fromEntries(m.rules.coins.map((c) => [c, (series[m.rules.timeframe]?.[c] || []).filter((k) => k.time >= from)]));
-    const r = backtestStrategy(m.rules, mine, { cost });
+    const r = backtestStrategy(m.rules, mine, { cost, tested: RULES_TRIED });
+    if (!r.days && btOf(old, m)) { log(`- ${m.name}: 이번에 자료를 못 받아 예전 결과를 그대로 둠`); continue; }
     strategies[m.id] = rowOf(m, r);
     log(`- ${m.name} v${m.rulesVersion || 1}: 거래 ${r.n} · 비용 뺀 평균 ${r.net_mean ?? '-'}% · 최근 1년 ${r.recent_mean ?? '-'}% · 아무 때나 ${r.base_mean ?? '-'}% → ${r.verdict.verdict}`);
   }
@@ -48,6 +62,7 @@ export async function runBacktests({ stale = false, now = Date.now(), dataDir = 
     kind: 'coin', made_at: kst(now), full_at: stale ? old?.full_at || 0 : now, source: '업비트 원화 마켓 공개 캔들',
     period_days: Math.max(...all.map((m) => daysOf(m.rules))), coins: [...new Set(all.flatMap((m) => m.rules.coins))].map((c) => `KRW-${c}`),
     fee_pct: cost.feePct, slip_pct: cost.slipPct, cost: Math.round(roundTripCostPct(cost) * 1000) / 1000, problems, strategies,
+    survivor_bias: '지금 업비트에 있는 코인으로만 시험함 (그동안 상장 폐지된 코인이 빠져 실제보다 좋게 나옴)',
   });
   return { n: todo.length, message: `전략 ${todo.length}개 시험 끝${problems.length ? ` · 자료 문제 ${problems.length}가지` : ''}` };
 }

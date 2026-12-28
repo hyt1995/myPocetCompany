@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 import { simulate } from '../backtest.mjs';
 import { addFeatures, asOf, rollingZ, trimToFeatures } from '../features.mjs';
+import { BT_VERSION } from '../paper.mjs';
 import { addNews, classifyTitle, parseFeed } from '../news.mjs';
 import { PRESETS, missingMembers } from '../presets.mjs';
 import { INDICATORS, daysOf, hasBacktest } from '../rules.mjs';
@@ -120,7 +121,7 @@ test('시장가 매수: 끝난 봉만, 있는 건 다시 안 받음', async () =
 test('자료마다 그걸 쓰는 직원의 기간만 받는다', () => {
   const now = T0 + 2000 * D;
   const n = needsList(missingMembers([], 0).filter((m) => hasBacktest(m.rules)), (m) => now - daysOf(m.rules) * D).find((x) => x.timeframe === '4h' && x.symbol === 'BTC');
-  assert.equal(n.since, now - 1095 * D); assert.equal(n.uses.derivs, now - 365 * D); assert.equal(n.uses.flow, now - 1095 * D);
+  assert.equal(n.since, now - 2200 * D); assert.equal(n.uses.derivs, now - 365 * D); assert.equal(n.uses.flow, now - 2200 * D);
 });
 
 test('뉴스 제목 분류', () => {
@@ -184,7 +185,14 @@ test('실행 전체: 과거 시험 → 모의, 전략을 고치면 그 전략만
   assert.equal((await runBacktests({ ...o, now })).n, 2);
   const first = bt();
   assert.ok(first.strategies.a.n > 0);
-  assert.equal((await runPaper({ ...o, now })).running, 2);
+  // 통과한 전략만 모의에서 산다
+  const setV = (id, verdict) => { const b = bt(); b.strategies[id].verdict.verdict = verdict; writeFileSync(join(dataDir, 'backtest', 'coin_summary.json'), JSON.stringify(b)); };
+  assert.equal(first.strategies.a.bt_v, BT_VERSION); assert.match(first.strategies.a.verdict.why, /그냥 보유/); assert.match(first.survivor_bias, /상장 폐지/);
+  setV('a', '통과'); setV('b', '탈락');
+  assert.equal((await runPaper({ ...o, now })).running, 1);
+  const paper = JSON.parse(readFileSync(join(dataDir, 'coinpaper', 'summary.json'), 'utf8'));
+  assert.deepEqual(paper.status, { a: 'running', b: 'blocked' }); assert.match(paper.note, /새로 안 사는 직원 1명/);
+  setV('a', first.strategies.a.verdict.verdict);
   save([mk('a', 'BTC', 2), mk('b', 'ETH', 4, 2)]);
   asked.length = 0;
   assert.equal((await runBacktests({ ...o, now: now + 60e3, stale: true })).n, 1);
@@ -193,4 +201,8 @@ test('실행 전체: 과거 시험 → 모의, 전략을 고치면 그 전략만
   assert.equal(bt().strategies.b.version, 2);
   assert.equal(bt().full_at, first.full_at, '일부만 한 것은 전체 시험으로 안 친다');
   assert.equal((await runBacktests({ ...o, now, stale: true })).n, 0);
+  // 한 코인 시세만 못 받은 날: 그 전략의 예전 결과를 지우지 않는다 (통과한 전략이 잘못 멈추지 않게)
+  const keep = bt().strategies.a;
+  await runBacktests({ ...o, now: now + 120e3, getUpbitJson: async (u) => { if (u.includes('KRW-BTC')) throw new Error('업비트 HTTP 500'); return getUpbitJson(u); } });
+  assert.deepEqual(bt().strategies.a, keep);
 });

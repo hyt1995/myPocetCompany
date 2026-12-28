@@ -15,7 +15,7 @@ export const LIMITS = {
   stopLossPct: [0.5, 50], takeProfitPct: [0.5, 1000], trailingStopPct: [0.5, 50], maxHoldHours: [1, 8760],
 };
 // 과거 시험 기간(일): 봉이 길수록 거래가 드물어 길게. 큰손·개미 자료를 쓰면 1년 (파일을 하루씩 받아서).
-export const BACKTEST_DAYS = { '5m': 45, '15m': 120, '1h': 365, '4h': 1095, '1d': 1825 };
+export const BACKTEST_DAYS = { '5m': 45, '15m': 120, '1h': 365, '4h': 2200, '1d': 2200 }; // 4시간봉·일봉은 2021 강세장·2022 하락장까지
 
 const int = (label, min, max, dflt) => ({ label, int: true, min, max, default: dflt });
 const num = (label, min, max, dflt) => ({ label, min, max, default: dflt });
@@ -27,6 +27,8 @@ export const INDICATORS = {
   sma: { label: '이동평균', params: { period: int('기간(봉)', 2, 300, 20) }, unit: 'price', range: [0, 1e12], help: '최근 N봉 평균 가격' },
   ema: { label: '지수이동평균', params: { period: int('기간(봉)', 2, 300, 20) }, unit: 'price', range: [0, 1e12], help: '최근 값에 더 무게를 둔 평균 가격' },
   price_change_pct: { label: '가격 변화(%)', params: { lookbackBars: int('몇 봉 전보다', 1, 300, 1) }, unit: 'price_change_pct', range: [-100, 10000], help: 'N봉 전 종가보다 몇 % 변했나' },
+  donchian_high: { label: '최근 최고 종가', params: { period: int('기간(봉)', 2, 365, 20) }, unit: 'price', range: [0, 1e12], help: '이번 봉까지 N봉 중 가장 높은 종가. 가격이 이것 이상 = 신고가' },
+  donchian_mid: { label: '최근 종가 가운데', params: { period: int('기간(봉)', 2, 365, 20) }, unit: 'price', range: [0, 1e12], help: '이번 봉까지 N봉 종가의 최고와 최저 가운데. 신고가 추세 전략이 파는 선' },
   rsi: { label: 'RSI', params: { period: int('기간(봉)', 2, 100, 14) }, unit: 'rsi', range: [0, 100], help: '0~100. 30 아래면 많이 떨어짐, 70 위면 많이 오름' },
   volume_change_pct: { label: '업비트 거래량 변화(%)', params: { lookbackBars: int('앞 몇 봉 평균보다', 1, 300, 20) }, unit: 'volume_change_pct', range: [-100, 100000], help: '200 이면 평균의 3배' },
   bollinger_pct_b: { label: '볼린저 위치', params: { period: int('기간(봉)', 2, 300, 20), stdDev: num('폭', 0.5, 4, 2) }, unit: 'bollinger_pct_b', range: [-2, 3], help: '0 = 아래선, 0.5 = 가운데, 1 = 위선' },

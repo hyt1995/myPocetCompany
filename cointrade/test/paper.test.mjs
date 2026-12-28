@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runBacktest, simulate } from '../backtest.mjs';
-import { PAPER_MIN_DAYS, WARMUP_BARS, paperMember, paperVerdict, staleMembers, syncRoster } from '../paper.mjs';
+import { BT_VERSION, PAPER_MIN_DAYS, gateOf, WARMUP_BARS, paperMember, paperVerdict, staleMembers, syncRoster } from '../paper.mjs';
 import { missingMembers } from '../presets.mjs';
 import { rulesKeyOf } from '../rules.mjs';
 
@@ -24,7 +24,7 @@ function fake(n, seed = 1, t0 = T0) {
 }
 
 const rsi = missingMembers([], 0).find((p) => p.id === 'coin_rsi_rebound');
-const bt = (m, verdict) => ({ kind: 'coin', strategies: { [m.id]: { rules_key: rulesKeyOf(m.rules), verdict: { verdict } } } });
+const bt = (m, verdict) => ({ kind: 'coin', strategies: { [m.id]: { rules_key: rulesKeyOf(m.rules), bt_v: BT_VERSION, verdict: { verdict } } } });
 
 test('simulate = runBacktest (기본), startAt 앞에서는 안 사고, 끝에 들고 있는 것을 돌려준다', () => {
   const c = fake(900, 3);
@@ -54,6 +54,42 @@ test('명부: 켜져 있으면 바로 시작하고 판정까지 시작 시각 �
   assert.equal(off.status[rsi.id], 'off');
   assert.equal(start(syncRoster(off.state, [{ ...rsi, activatedAt: t1 + 2 * D }], t1 + 2 * D)), t1 + 2 * D);
   assert.equal(syncRoster({ members: { [rsi.id]: { ...a.state.members[rsi.id], ended: 1 } } }, [rsi], t1 + D).status[rsi.id], 'ended');
+});
+
+test('관문: 과거 시험 통과한 것만 산다. 뉴스·급증은 바로, 예전 기준 결과는 다시 시험', () => {
+  assert.equal(gateOf(null, rsi), 'wait'); assert.equal(gateOf(bt(rsi, '통과'), rsi), 'ok');
+  for (const v of ['탈락', '보류']) assert.equal(gateOf(bt(rsi, v), rsi), 'fail');
+  const old = bt(rsi, '통과'); delete old.strategies[rsi.id].bt_v;
+  assert.equal(gateOf(old, rsi), 'wait');
+  for (const id of ['coin_news_fast_5m', 'coin_surge_now_5m']) {
+    const m = missingMembers([], 0).find((p) => p.id === id);
+    assert.equal(gateOf(null, m), 'ok'); assert.equal(gateOf(bt(m, '보류'), m), 'ok');
+    const row = bt(m, '탈락'); delete row.strategies[id].bt_v;
+    assert.equal(gateOf(row, m), 'fail', '급증 과거 시험 줄이 생기면 탈락일 때 멈춘다');
+  }
+});
+
+test('명부: 통과 전에는 시작 안 하고, 도중에 탈락하면 새로 안 사는 구간을 남긴다', () => {
+  let g = 'wait'; const gate = () => g; const id = rsi.id;
+  const a = syncRoster({}, [rsi], T0, gate);
+  assert.deepEqual([a.status[id], a.state.members[id]], ['waiting', undefined]);
+  g = 'ok'; const b = syncRoster(a.state, [rsi], T0 + H, gate);
+  assert.deepEqual([b.status[id], b.state.members[id].startAt], ['running', T0 + H]);
+  g = 'fail'; const c = syncRoster(b.state, [rsi], T0 + 2 * H, gate); const c2 = syncRoster(c.state, [rsi], T0 + 3 * H, gate);
+  assert.equal(c2.status[id], 'blocked'); assert.deepEqual(c2.state.members[id].noBuy, [{ from: T0 + 2 * H, to: null }]);
+  c2.state.members[id].settled = true;
+  g = 'ok'; const d = syncRoster(c2.state, [rsi], T0 + 5 * H, gate);
+  assert.equal(d.status[id], 'running'); assert.deepEqual(d.state.members[id].noBuy, [{ from: T0 + 2 * H, to: T0 + 5 * H }]); assert.equal(d.state.members[id].settled, undefined);
+});
+
+test('안 사는 구간: 새로 안 사지만 들고 있던 것은 규칙대로 판다', () => {
+  const c = fake(900, 3); const all = simulate(rsi.rules, c).trades;
+  const held = all.find((t) => t.exitAt - t.entryAt > 3 * H);
+  const from = held.entryAt + H; const to = from + 200 * H;
+  const r = simulate(rsi.rules, c, { noBuy: [{ from, to }] }).trades;
+  assert.deepEqual(r.find((t) => t.entryAt === held.entryAt), held);
+  assert.equal(r.filter((t) => t.entryAt >= from && t.entryAt < to).length, 0);
+  assert.ok(r.some((t) => t.entryAt >= to));
 });
 
 test('모의 판정: 거래 20번 또는 시작 뒤 2주, 통과는 평균·앞·뒤 절반 모두 플러스 + 20번', () => {

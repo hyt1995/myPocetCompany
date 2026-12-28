@@ -66,6 +66,16 @@ export function rsi(closes, period) {
   });
 }
 
+// 이번 봉까지 period 봉 종가의 최고·최저
+export function highLow(closes, period) {
+  return closes.map((_, i) => {
+    if (i < period - 1) return null;
+    let hi = -Infinity; let lo = Infinity;
+    for (let j = i - period + 1; j <= i; j += 1) { hi = Math.max(hi, closes[j]); lo = Math.min(lo, closes[j]); }
+    return { hi, lo };
+  });
+}
+
 export function priceChangePct(closes, lookback) {
   return closes.map((c, i) => (i >= lookback && closes[i - lookback] ? (c / closes[i - lookback] - 1) * 100 : null));
 }
@@ -118,6 +128,8 @@ export function series(candles, spec) {
     case 'price_change_pct': return priceChangePct(closes, p.lookbackBars);
     case 'sma': return sma(closes, p.period);
     case 'ema': return ema(closes, p.period);
+    case 'donchian_high': return highLow(closes, p.period).map((x) => x && x.hi);
+    case 'donchian_mid': return highLow(closes, p.period).map((x) => x && (x.hi + x.lo) / 2);
     case 'rsi': return rsi(closes, p.period);
     case 'volume_change_pct': return volumeChangePct(candles.map((c) => c.volume), p.lookbackBars);
     case 'bollinger_pct_b': return bollingerPctB(closes, p.period, p.stdDev);

@@ -1,7 +1,7 @@
 // 코인 규칙표 과거 시험 테스트 (외부 연결 없음)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backtestStrategy, netPct, roundTripCostPct, runBacktest, summarizeTrades, verdictOf, avgHoldHours, baselineRules } from '../backtest.mjs';
+import { backtestStrategy, holdCompare, luckOf, netPct, regimesOf, roundTripCostPct, runBacktest, summarizeTrades, verdictOf, avgHoldHours, baselineRules } from '../backtest.mjs';
 import { checkCondition } from '../indicators.mjs';
 import { PRESETS } from '../presets.mjs';
 import { INDICATORS } from '../rules.mjs';
@@ -137,4 +137,40 @@ test('일봉 후보: 사고파는 날이 규칙 그대로 (28일 전보다 비�
   const cross = c.findIndex((x, i) => i >= 29 && c[i - 1].close <= c[i - 29].close && x.close > c[i - 28].close);
   assert.equal(t[0].entryAt, c[cross + 1].time);
   assert.equal(t[0].entry, c[cross + 1].open);
+});
+
+test('그냥 보유 비교: 마지막 돈의 배수와 낙폭, 들고 있는 것 포함', () => {
+  const D = 24 * H; const px = [100, 200, 50, 100, 150];
+  const c = px.map((p, i) => ({ time: T0 + i * D, open: p, high: p, low: p, close: p, volume: 1 }));
+  const free = { feePct: 0, slipPct: 0 };
+  const trades = [{ entryAt: c[0].time, exitAt: c[1].time, entry: 100, exit: 200, net: 100 }];
+  const open = { entryAt: c[3].time, entry: 100, last: 150, net: 50 };
+  assert.deepEqual(holdCompare([{ candles: c, trades, open }], free), { rule_x: 3, hold_x: 1.5, rule_dd: 0, hold_dd: -75, beat_n: 1, coins: 1 });
+  assert.equal(holdCompare([], free), null);
+});
+
+test('판정: 아무 때나 산 것·그냥 보유를 못 이기면 탈락하고 이유를 적는다', () => {
+  const s = { n: 120, net_mean: 1, first_half: 1, second_half: 1 };
+  assert.equal(verdictOf({ ...s, base_mean: 0.5, hold: { rule_x: 3, hold_x: 2 } }).verdict, '통과');
+  assert.match(verdictOf({ ...s, base_mean: 1.5 }).why, /아무 때나/);
+  const v = verdictOf({ ...s, base_mean: 0, hold: { rule_x: 2, hold_x: 5 } });
+  assert.equal(v.verdict, '탈락'); assert.match(v.why, /그냥 보유\(5배\)/);
+});
+
+test('구간별·운 보정: 산 해로 나누고, 같은 주 거래는 한 덩어리, 많이 시험할수록 기준이 높다', () => {
+  const tr = (ms, net) => ({ entryAt: ms, net });
+  assert.deepEqual(regimesOf([tr(Date.UTC(2021, 5), 2), tr(Date.UTC(2022, 5), -1), tr(Date.UTC(2024, 5), 3)]), { bull21: { n: 1, mean: 2 }, bear22: { n: 1, mean: -1 }, after23: { n: 1, mean: 3 } });
+  const W = 7 * 24 * H; const xs = Array.from({ length: 40 }, (_, i) => tr(T0 + i * W, i % 2 ? 3 : -1));
+  const a = luckOf(xs, 1); assert.ok(Math.abs(a.need - 1.64) < 0.02); assert.ok(Math.abs(luckOf(xs, 50).need - 3.09) < 0.02);
+  const five = luckOf(xs.flatMap((t) => [t, t, t, t, t]), 1);
+  assert.equal(five.t, a.t, '같은 주에 같은 거래를 5번 했다고 증거가 5배가 되지 않는다');
+  assert.equal(luckOf(xs.slice(0, 3)).ok, false);
+});
+
+test('신고가 추세: 이번 봉까지 N봉 최고 종가면 사고, 가운데 아래면 판다', () => {
+  const p = PRESETS.find((x) => x.id === 'coin_donchian20_1d');
+  const px = (i) => (i < 30 ? 100 : i < 50 ? 100 + (i - 29) * 2 : 140 - (i - 49) * 3);
+  const c = Array.from({ length: 70 }, (_, i) => ({ time: T0 + i * 24 * H, open: px(i), high: px(i), low: px(i), close: px(i), volume: 1 }));
+  const t = runBacktest(p.rules, c.map((k, i) => (i < 20 ? { ...k, close: 101 - i * 0.01, open: 101 } : k)));
+  assert.equal(t.length, 1); assert.equal(t[0].reason, '청산 조건'); assert.ok(t[0].net > 10);
 });
