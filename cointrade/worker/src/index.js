@@ -2,7 +2,7 @@
 //
 //   전략      Firestore mpc_coin_members 를 리스너로 → data/members.json. 기본 직원이 없으면 만들어 넣는다.
 //             바뀌면 바로: 그 전략만 과거 시험 → 통과하면 모의매매 시작 (과거 자료가 없는 뉴스·급증은 바로 시작)
-//   매일 05:20 전체 과거 시험 · 15분마다 모의매매 계산 · 매시간 :08 오른 코인 분석 · 5분마다 급증 코인 찾기 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
+//   매일 05:20 전체 과거 시험 · 05:50 급증 전략 과거 시험(5분봉 받기는 계산 줄 밖에서, 계산만 줄 안에서) · 15분마다 모의매매 계산 · 매시간 :08 오른 코인 분석 · 5분마다 급증 코인 찾기 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
 //   실제 주문  사장님 버튼 → 서명된 명령 → upbit/ (기본 꺼짐)
 // AI 를 쓰지 않는다.
 
@@ -21,9 +21,11 @@ import { moneyPath } from './money-data.js';
 import { moversPath } from './movers-cli.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
-import { FULL_BACKTEST_AT, MOVERS_MINUTE, NEWS_EVERY_MS, PAPER_MINUTES, SURGE_EVERY_MS, fullDue, msUntilKst, msUntilMinute, msUntilStep } from './schedule.js';
+import { FULL_BACKTEST_AT, MOVERS_MINUTE, NEWS_EVERY_MS, PAPER_MINUTES, SURGE_BT_AT, SURGE_EVERY_MS, fullDue, msUntilKst, msUntilMinute, msUntilStep, surgeFetchDue, waitUntil } from './schedule.js';
 import { createMembers, initDb, mergeDoc, onMembers, putDoc, upgradeMember } from './store.js';
+import { surgeBtPaths } from './surge-backtest-cli.js';
 import { surgePath } from './surge-cli.js';
+import { surgeCalcDue } from '../../surgebt.mjs';
 import { startOrders } from './upbit/index.js';
 
 const problems = configProblems();
@@ -78,8 +80,29 @@ async function backtest(why) { // 했으면 true
   else return false;
   return true;
 }
+// 급증 전략 과거 시험: 받아 둔 5분봉으로 계산만 (줄 안에서). 5분봉을 받는 중이면 끝난 뒤에 한다
+let surgeFetching = false;
+async function surgeCalc(why) {
+  const meta = readJson(surgeBtPaths(DATA_DIR).meta, null);
+  const failAt = runs.surgebt?.ok === false ? runs.surgebt.at : 0;
+  if (failAt && Date.now() - failAt < 6 * 3600e3 && (meta?.at || 0) <= failAt) return false; // 실패했으면 새 봉이 오거나 6시간 뒤
+  if (surgeFetching || !surgeCalcDue(readJson(F.backtest, null), meta, loadMembers(DATA_DIR))) return false;
+  await run('surgebt', 'surge-backtest-cli.js', ['--calc'], 20, why);
+  return true;
+}
+// 5분봉 받기 (처음 한 번 30분쯤): 계산 줄 밖에서 → 끝나면 계산을 줄에 넣는다
+async function surgeBacktest(why) {
+  if (surgeFetching) return;
+  const meta = readJson(surgeBtPaths(DATA_DIR).meta, null);
+  const failAt = runs.surgebt_fetch?.ok === false ? runs.surgebt_fetch.at : 0;
+  if (surgeFetchDue({ at: meta?.at || 0, complete: meta?.complete, lastFailAt: failAt, now: Date.now() })) {
+    surgeFetching = true;
+    try { await run('surgebt_fetch', 'surge-backtest-cli.js', ['--fetch'], 120, why); } finally { surgeFetching = false; }
+  }
+  enqueue(why, () => surgeCalc(why));
+}
 // 모의매매를 먼저 한 번 (들고 있는 것·뉴스·급증), 과거 시험을 했으면 통과한 것을 시작하려고 한 번 더
-const both = (why) => enqueue(why, async () => { await paper(why); await publish(); if (await backtest(why)) await paper(why); });
+const both = (why) => enqueue(why, async () => { await paper(why); await publish(); if (await backtest(why)) await paper(why); await surgeCalc(why); });
 let paperQueued = false; // 과거 시험이 오래 걸려도 계산이 쌓이지 않게
 const paperOnly = (why) => {
   if (paperQueued) return;
@@ -87,7 +110,8 @@ const paperOnly = (why) => {
   enqueue(why, () => { paperQueued = false; return paper(why); });
 };
 
-const every = (ms, fn) => { const arm = () => setTimeout(() => { fn(); arm(); }, ms() + 5000); arm(); };
+// 1분씩 벽시계 확인 (노트북이 잠들었다 깨도 지난 예약이 1분 안에 돈다, schedule.js waitUntil)
+const every = (ms, fn) => { const arm = () => waitUntil(Date.now() + ms() + 5000, () => { fn(); arm(); }); arm(); };
 
 let seeding = false;
 let timer = null;
@@ -126,6 +150,8 @@ writeJson(F.runs, runs);
 onMembers((list) => membersChanged(list).catch((e) => log(`전략 받기 오류: ${e.message}`)), (e) => log(`전략 구독 오류: ${e.message}`));
 if (readJson(F.members, null)) both('켤 때');
 every(() => msUntilKst(FULL_BACKTEST_AT, Date.now()), () => both('매일 05:20'));
+every(() => msUntilKst(SURGE_BT_AT, Date.now()), () => surgeBacktest('매일 05:50'));
+setTimeout(() => surgeBacktest('켤 때'), 3 * 60e3); // 켤 때 시세·뉴스를 먼저 받은 뒤
 for (const m of PAPER_MINUTES) every(() => msUntilMinute(m, Date.now()), () => (m === PAPER_MINUTES[0] ? both('매시간') : paperOnly('15분마다')));
 
 // 오늘 오른 코인: 시세 파일을 같이 안 쓰므로 계산 줄과 따로 돈다

@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_COST, SURGE_COST } from '../../backtest.mjs';
 import { PAPER_MIN_TRADES, WARMUP_BARS, btOf, gateOf, paperMember, paperSummary, syncRoster } from '../../paper.mjs';
-import { TIMEFRAME_MS, hasBacktest, usesSurge } from '../../rules.mjs';
+import { TIMEFRAME_MS, hasBacktest, surgeBacktestable, usesSurge } from '../../rules.mjs';
 import { surgeCoins } from '../../surge.mjs';
 import { kst } from './backtest-cli.js';
 import { getJson, upbitSource } from './candles.js';
@@ -49,7 +49,7 @@ export async function runPaper({ now = Date.now(), dataDir = DATA_DIR, cost = DE
   for (const m of running) {
     const s = state.members[m.id];
     const b = btOf(bt, m);
-    const r = paperMember({ ...m.rules, coins: coins[m.id].map((c) => c.symbol) }, series[m.rules.timeframe] || {}, { startAt: s.startAt, now, cost: usesSurge(m.rules) ? SURGE_COST : cost, holdHours: b?.hold_h ?? null, blocks: newsLog.blocks || [], noBuy: s.noBuy || [], btOk: !hasBacktest(m.rules) || b?.verdict?.verdict === '통과' });
+    const r = paperMember({ ...m.rules, coins: coins[m.id].map((c) => c.symbol) }, series[m.rules.timeframe] || {}, { startAt: s.startAt, now, cost: usesSurge(m.rules) ? SURGE_COST : cost, holdHours: b?.hold_h ?? null, blocks: newsLog.blocks || [], noBuy: s.noBuy || [], btOk: !(hasBacktest(m.rules) || surgeBacktestable(m.rules)) || b?.verdict?.verdict === '통과' });
     s.last = r;
     if (stopped(m) && !r.open.length && !r.missing.length) s.settled = true; // 다 팔았으니 더 계산할 것이 없다
     // 진 직원은 끈다 (성적은 남김). 자료를 못 받은 코인이 있고 거래가 적으면 다음에 다시 본다

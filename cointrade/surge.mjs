@@ -6,10 +6,10 @@ const MIN = 60e3; const H = 3600e3; const DAY = 24 * H;
 export const SURGE_X = 5; // 앞 하루 평균의 몇 배
 export const SURGE_VALUE_KRW = 2e8; // 10분에 2억 원 이상 거래 (우리가 사고팔 만큼은 거래되는 것)
 export const SURGE_UP_PCT = 1; // 그동안 값도 1% 넘게 오름 (떨어지며 거래가 터진 것은 뺌)
-const COOL_MS = 6 * H; // 계속 급증 중이면 새 신호로 치지 않는다
+export const COOL_MS = 6 * H; // 계속 급증 중이면 새 신호로 치지 않는다
 const BASE_AGE = [4 * MIN, 17 * MIN]; // 비교할 앞 시세의 나이. 노트북이 꺼졌다 켜지면 새로 모은다
 const KEEP_MS = 60 * DAY;
-const SKIP = ['USDT', 'USDC', 'RLUSD', 'USD1', 'USDS', 'USDE'];
+export const SKIP = ['USDT', 'USDC', 'RLUSD', 'USD1', 'USDS', 'USDE'];
 const r1 = (x) => Math.round(x * 10) / 10;
 
 export function scanSurge(log, tickers, now) {

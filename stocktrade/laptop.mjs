@@ -5,6 +5,7 @@
 export { COLLECTIONS as STOCK_COLLECTIONS, WORKER_ONLINE_MS, describeRules, validateRules } from './protocol.mjs';
 export { MIN_REPLAY_DAYS, missedReport, replayFidelity, replayRules } from './replay.mjs';
 export { KEEP_DAYS, REVIEW_DIR, keepFrom, readReview, reviewDir, reviewMembers } from './review.mjs';
+export { reactionReport } from './react.mjs'; // 수혜주 반응표 (2026-12-27, 디지스트 0-D)
 
 import { WORKER_ONLINE_MS } from './protocol.mjs';
 

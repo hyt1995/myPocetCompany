@@ -8,19 +8,21 @@ import { TIMEFRAME_MS } from '../../rules.mjs';
 const UPBIT_PATH = { '1m': 'minutes/1', '5m': 'minutes/5', '15m': 'minutes/15', '1h': 'minutes/60', '4h': 'minutes/240', '1d': 'days' };
 
 // 업비트 응답(최신이 앞) → 시간순 봉
-export function upbitRowsToCandles(rows) {
+//   withValue: 거래대금(원)도 (급증 과거 시험). 다른 저장 파일은 커지지 않게 기본은 뺀다
+export function upbitRowsToCandles(rows, withValue = false) {
   return (rows || [])
     .map((r) => ({
       time: Date.parse(`${r.candle_date_time_utc}Z`),
       open: Number(r.opening_price), high: Number(r.high_price), low: Number(r.low_price), close: Number(r.trade_price),
       volume: Number(r.candle_acc_trade_volume),
+      ...(withValue ? { value: Number(r.candle_acc_trade_price) || 0 } : {}),
     }))
     .filter((c) => Number.isFinite(c.time) && c.open > 0 && c.close > 0)
     .sort((a, b) => a.time - b.time);
 }
 
 // 기간만큼 거꾸로 200개씩 받는다. getJson(url) 은 주입 (테스트는 가짜).
-export async function fetchUpbitCandles(market, timeframe, { since, until = Date.now(), getJson, have = [], sleepMs = 120 }) {
+export async function fetchUpbitCandles(market, timeframe, { since, until = Date.now(), getJson, have = [], sleepMs = 120, withValue = false }) {
   const path = UPBIT_PATH[timeframe];
   if (!path) throw new Error(`업비트에 없는 봉: ${timeframe}`);
   const byTime = new Map(have.map((c) => [c.time, c]));
@@ -36,7 +38,7 @@ export async function fetchUpbitCandles(market, timeframe, { since, until = Date
     let cursor = to;
     for (let guard = 0; guard < 2000; guard += 1) {
       const url = `https://api.upbit.com/v1/candles/${path}?market=${encodeURIComponent(market)}&count=200&to=${encodeURIComponent(new Date(cursor).toISOString().slice(0, 19) + 'Z')}`;
-      const part = upbitRowsToCandles(await getJson(url));
+      const part = upbitRowsToCandles(await getJson(url), withValue);
       if (!part.length) break;
       for (const c of part) byTime.set(c.time, c);
       const oldest = part[0].time;

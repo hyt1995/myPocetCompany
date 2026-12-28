@@ -134,3 +134,43 @@ export function volSignal({ bars, nowMs, openMin = 9 * 60, surgeX = 3 }) {
   }
   return { status: 'waiting', trigger: null, reason: last.c < last.o ? `${hhmm(last.startMin)} 봉 거래량 ${round2(vx)}배지만 내린 봉` : `거래량 ${round2(vx)}배 < ${surgeX}배` };
 }
+
+// VWAP 자리 확인 (2026-12-28 아침 예약 세션). 디지스트 7일 반복 손실 1·2위 = '많이 오른 뒤 추격 매수'(18번)·'사자마자 손절'(12번).
+// VWAP = 그날 개장부터 끝난 1분봉들의 (고가+저가+종가)/3 × 거래량 합 ÷ 거래량 합 (그날 산 사람들의 평균 값).
+// 신호 = 가장 최근 완성 5분봉 종가가 VWAP 위이고(그날 산 사람 대부분이 이익 = 약하지 않음), VWAP 보다 maxAbovePct % 이하로만 위(멀리 달아난 값을 쫓지 않음).
+// 근거: Zarattini·Aziz (2023, SSRN 4631351) 'VWAP: The Holy Grail for Day Trading Systems' — 값이 VWAP 위일 때만 사는 추세 규칙이 미국 지수 ETF 에서 비용 뒤 플러스.
+//   한국 소형주에서도 되는지는 모름 → 원본 직원과 사는 조건·팔기는 같고 이 확인만 더한 쌍둥이로 모의 비교.
+// 상태(그 순간 자리가 맞나)라서 orb 처럼 '하루 1번 첫 신호'가 아니다. 완성 5분봉 2개(10분)부터 판단. 엔진이 신호 나이(ORB_MAX_SIGNAL_AGE_MIN)를 본다.
+// 반환: { status, vwap, trigger: { barStartMin, endMin, price, vwap, pctAbove } | null, reason }
+export const VWAP_MIN_BARS = 2;
+export function vwapSignal({ bars, nowMs, openMin = 9 * 60, maxAbovePct = 2 }) {
+  const nowMin = kst(nowMs).minutes;
+  if (nowMin < openMin) return { status: 'pre-open', vwap: null, trigger: null, reason: `개장(${hhmm(openMin)}) 전` };
+  const slots = fiveMinuteSlots(bars, { nowMs, openMin });
+  const done = slots.filter((b) => b.complete);
+  if (!done.length) return { status: 'no-data', vwap: null, trigger: null, reason: '오늘 완성된 5분봉 없음' };
+  if (done.length < VWAP_MIN_BARS) return { status: 'forming', vwap: null, trigger: null, reason: `5분봉 ${done.length}개 — ${VWAP_MIN_BARS}개부터 판단` };
+  const last = done[done.length - 1];
+  // VWAP 은 마지막 완성 5분봉이 끝난 시각까지의 1분봉으로 (판단 순간과 같은 정보만)
+  const date = kst(nowMs).date;
+  const d0 = (Date.parse(`${date}T00:00:00Z`) - KST_MS) / 1000;
+  const fromS = d0 + openMin * 60;
+  const toS = d0 + last.endMin * 60;
+  const seen = new Set();
+  let pv = 0;
+  let vol = 0;
+  for (const b of bars || []) {
+    if (!b || !(b.t >= fromS && b.t + 60 <= toS) || seen.has(b.t)) continue;
+    seen.add(b.t);
+    if (!(b.v > 0)) continue;
+    pv += ((b.h + b.l + b.c) / 3) * b.v;
+    vol += b.v;
+  }
+  if (!(vol > 0)) return { status: 'no-data', vwap: null, trigger: null, reason: '오늘 거래량 0 (VWAP 계산 불가)' };
+  const vwap = pv / vol;
+  const above = round2((last.c / vwap - 1) * 100);
+  const vw = Math.round(vwap);
+  if (last.c <= vwap) return { status: 'waiting', vwap: vw, trigger: null, reason: `${hhmm(last.startMin)} 봉 종가가 VWAP 아래 (${above}%)` };
+  if (above > maxAbovePct) return { status: 'waiting', vwap: vw, trigger: null, reason: `VWAP 보다 ${above}% 위 (${maxAbovePct}% 넘게 달아남, 추격 안 함)` };
+  return { status: 'triggered', vwap: vw, trigger: { barStartMin: last.startMin, endMin: last.endMin, price: last.c, vwap: vw, pctAbove: above }, reason: `${hhmm(last.startMin)} 봉 종가가 VWAP 위 +${above}%` };
+}

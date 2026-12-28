@@ -3,14 +3,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { analysisDue, freshRequest, msUntilKst, msUntilMinuteOfHour, runAtMs } from '../agent/src/plan.js';
-import { MIN_REPLAY_DAYS, describeRules, missedReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
+import { MIN_REPLAY_DAYS, describeRules, missedReport, reactionReport, replayFidelity, replayRules, reviewMembers, validateRules } from '../core/laptop.mjs';
 import { planDaily } from '../daily.mjs';
-import { btData, coinBtData, coinBtRunData, coinPaperData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, todayTrades } from '../digest.mjs';
+import { btData, coinBtData, coinBtRunData, coinPaperData, digestData, digestMarkdown, q2Data, scrubSecrets, serveDigest, surgeBtData, todayTrades } from '../digest.mjs';
 import { CARD_OPEN_DAYS, RUN_AT_MIN } from '../protocol.mjs';
 
 const KST = 9 * 3600_000;
 const at = (d, hhmm) => Date.parse(`${d}T${hhmm}:00Z`) - KST;
 const DAY = 86400_000;
+const round2 = (x) => Math.round(x * 100) / 100;
 const tools = { replay: replayRules, validate: validateRules, describe: describeRules, fidelity: replayFidelity, missed: missedReport, minDays: MIN_REPLAY_DAYS };
 
 const RULES = {
@@ -142,6 +143,29 @@ test('디지스트 0-3: 자동 실행 상태(성공·실패)를 보이고, 결�
   assert.match(none, /켜면 바로·매일 05:20 자동으로 돌려요/);
   const okRun = digestMarkdown(digestData({ coinBtRun: { at: at('2026-12-26', '05:20'), ok: true, ms: 152_400, trigger: 'daily', message: '저장' }, now: at('2026-12-26', '05:50') }));
   assert.match(okRun, /마지막 2026-12-26 05:20 성공 \(152초\)/);
+});
+
+test('디지스트 0-3-급증: 급증 전략 과거 시험 줄(재구성 표시)·신호 반응·받기/계산 상태, 결과 없으면 안내', () => {
+  const none = digestMarkdown(digestData({ coinBt: { kind: 'coin', made_at: 'x', strategies: {} }, now: at('2026-12-27', '18:40') }));
+  assert.match(none, /### 0-3-급증\. 거래대금 급증 신호 뒤 값/);
+  assert.match(none, /노트북 관리 \[업데이트\] 뒤 3분부터 5분봉을 받기 시작/);
+  const st = (mean, median, up, n) => ({ n, mean, median, up_pct: up });
+  const doc = { kind: 'coin', made_at: '2026-12-28 05:20', cost: 0.2, strategies: {
+    coin_surge_now_5m: { kind: 'surge', name: '급증 코인 바로 사기 (비교용)', timeframe: '5m', days: 30, n: 140, win_pct: 38, net_mean: -0.61, first_half: -0.5, second_half: -0.7, base_mean: -0.42, recent_mean: -0.61, max_dd: -90, verdict: { verdict: '탈락', why: '평균 -0.61%, 앞 -0.5% · 뒤 -0.7%' } },
+  }, surge: { made_at: '2026-12-28 05:58', days: 30, coins_used: 231, coins_total: 233, complete: true, signals: 186, per_day: 6.2, cost: 0.401,
+    reaction: { n: 186, coins: 120, r30: st(-0.3, -0.6, 40, 186), r60: st(-0.8, -1.1, 35, 186), r180: st(-1.2, -1.6, 33, 186), r360: st(-1.9, -2.2, 31, 180), hi60: st(3.1, 2, 100, 186), lo60: st(-3.4, -2.9, 0, 186), slip: st(1.2, 0.8, 70, 186),
+      hit3_n: 150, hit3_up_pct: 41.3, first_r60: st(-0.5, -0.9, 37, 90), second_r60: st(-1.1, -1.3, 33, 96), by_day: [{ label: '그때 오늘 10% 미만', n: 80, r60: st(-0.2, -0.5, 42, 80), r360: st(-0.9, -1, 38, 78) }] },
+    recent: [{ coin: 'MOVE', at: at('2026-12-26', '21:35'), x: 31.2, up: 4.1, day: 18.3, r60: -2.2, r360: -6.1, hit3: 'down' }] } };
+  const d = digestData({ coinBt: doc, coinSurgeRun: { at: at('2026-12-28', '05:58'), ok: true, ms: 95_000, message: '급증 과거 시험: 30일 코인 231개 · 신호 186번' }, coinSurgeFetchRun: { at: at('2026-12-28', '05:50'), ok: false, ms: 1000, message: '급증 과거 시험 실패: 업비트 HTTP 500' }, now: at('2026-12-28', '06:00') });
+  assert.equal(d.coinBt.surge.signals, 186);
+  const md = digestMarkdown(d);
+  assert.match(md, /\| 급증 코인 바로 사기 \(비교용\) \(급증 재구성\) \| 5m \| 30 \| 140 \|/);
+  assert.match(md, /코인 231\/233개 · \*\*신호 186번 \(하루 6.2번\)\*\* · 왕복 비용 0.401%/);
+  assert.match(md, /\*\*1시간 평균 -0.8% · 중앙값 -1.1% · 오른 비율 35% \(186\)\*\*/);
+  assert.match(md, /\+3% 가 −3% 보다 먼저 닿은 비율 41.3% \(닿은 150번\)/);
+  assert.match(md, /5분봉 받기\(매일 05:50·켤 때, 처음은 30분쯤\): 마지막 2026-12-28 05:50 \*\*실패\*\* — 급증 과거 시험 실패: 업비트 HTTP 500/);
+  assert.match(md, /\| 2026-12-26 21:35 \| MOVE \| 31.2배 \| \+4.1% \| \+18.3% \| -2.2% \| -6.1% \| −3% \|/);
+  assert.equal(surgeBtData(null), null);
 });
 
 test('디지스트: 주소를 열 때마다 저장된 문서 1개만 읽는다 (DB 읽기 1번씩)', async () => {
@@ -282,6 +306,67 @@ test('planDaily 기록에 판정 성적표·뉴스 지연별 성적이 들어간
   assert.ok(!JSON.stringify(r.record).includes('null,"to"'));
 });
 
+test('수혜주: 오늘 AI 테마 vs 테마 사전 거래를 나눠 보고 디지스트 0-C 에 (2026-12-26 저녁)', async () => {
+  const { themeBoard, roundTrip } = await import('../analyze.mjs');
+  const th = (fill0, fromBook) => ({ ...fill0, entryContext: { ...fill0.entryContext, source: 'theme_followers', theme: { name: '원전', leader: { symbol: '400000', name: '대장', changePct: 6 }, ...(fromBook ? { fromBook: true, daysAgo: 2 } : {}) } } });
+  const trips = [
+    th(fill({ member: 'stk-follow-a', day: '2026-12-28', pnlPct: 2 }), false),
+    th(fill({ member: 'stk-follow-a-book', day: '2026-12-28', pnlPct: 3 }), false),
+    th(fill({ member: 'stk-follow-a-book', day: '2026-12-29', pnlPct: -1 }), true),
+    th(fill({ member: 'stk-follow-a-book', day: '2026-12-30', pnlPct: -2 }), true),
+    fill({ member: 'stk-control', day: '2026-12-28', pnlPct: 5 }),
+  ].map(roundTrip);
+  assert.equal(trips[2].themeFromBook, true);
+  assert.equal(trips[1].themeFromBook, false);
+  assert.equal(trips[4].themeFromBook, null);
+  const tf = (id, name, extra = {}) => ({ id, name, active: true, rules: { universe: { source: 'theme_followers', max: 6, ...extra } } });
+  const members = [tf('stk-follow-a', '수혜주 A (대장 +5%)'), tf('stk-follow-a-book', '수혜주 A (테마 사전 10일)', { themeBookDays: 10 }), { id: 'stk-control', name: '대조군', active: true, rules: { universe: { source: 'market_candidates' } } }];
+  const b = themeBoard(trips, members);
+  assert.deepEqual(b.rows.map((r) => [r.memberId, r.book, r.all.n]), [['stk-follow-a', false, 1], ['stk-follow-a-book', true, 3]]);
+  const book = b.rows[1];
+  assert.deepEqual([book.today.n, book.today.avgPct, book.fromBook.n, book.fromBook.avgPct], [1, 3, 2, -1.5]);
+  assert.equal(b.rows[0].today, null);
+  const run = { day: '2026-12-30', at: at('2026-12-30', '15:40'), trigger: 'laptop', tradesWeek: 5, members: [], blockers: [], scoreDays: 14, scoreboard: [], newsDelay: { trades: 0, all: [], byMember: [] }, themeBoard: b };
+  const md = digestMarkdown(digestData({ run, now: at('2026-12-30', '18:40') }));
+  assert.match(md, /## 0-C\. 수혜주 — 오늘 AI 테마 vs 테마 사전/);
+  assert.match(md, /\| 수혜주 A \(테마 사전 10일\) \| 3 \| 33\.33% \| 0% \|[^\n]*\| 1번 \+3% \| 2번 -1\.5% \|/);
+  assert.match(md, /\| 수혜주 A \(대장 \+5%\) \| 1 \|[^\n]*\| - \| - \|/);
+  const old = digestMarkdown(digestData({ run: { ...run, themeBoard: undefined }, now: run.at }));
+  assert.match(old, /0-C[^\n]*\n- 아직 없음: 다음 장 운영일 15:40/);
+});
+
+test('수혜주 반응표: 하루 기록 react 칸 → planDaily 기록 reaction → 디지스트 0-D (2026-12-27)', () => {
+  const now = at('2026-12-29', '15:40');
+  const members = reviewMembers([{ id: 'stk-follow-a', name: '수혜주 A (대장 +5%)', active: true, rules: RULES, rulesVersion: 1 }], [{ id: 'stk-follow-a', returnPct: 0, equity: 10_000_000 }]);
+  const px = (i0, list) => [...Array(i0).fill(null), ...list];
+  const day = {
+    day: '2026-12-29', t0: 545, step: 5, n: 75, tk: [5, 6, 7, 8, 9, 10, 11], mood: [], age: [], brief: [], cand: [], watch: [], avoid: [], syms: {}, members: {}, setups: {}, risk: {},
+    react: { v: 1, lp: 5, th: { 원전: { n: '원전', o: 1, d: 0, i: 5, lc: 6.5, L: { s: '400000', n: '대장주', b: 10000, px: px(5, [10650, 10700, 10800, 10900]) },
+      f: { 400001: { n: '수혜1', b: 10000, px: px(5, [10100, 10200, 10300, 10450, 10600]) }, 400002: { n: '수혜2', b: 10000, px: px(5, [10000, 9900, 9700]) } } } } },
+  };
+  const r = planDaily({ review: { members, trades: [], days: [day] }, settings: { stock: {} }, existing: [], now, trigger: 'laptop', tools: { ...tools, reaction: reactionReport } });
+  const x = r.record.reaction;
+  assert.deepEqual([x.days, x.themeDays, x.samples, x.sim.n], [1, 1, 2, 2]);
+  assert.deepEqual([x.sim.winRate, x.sim.avgNet], [50, round2((4 - 0.43 - 2.5 - 0.43) / 2)]);
+  assert.doesNotThrow(() => JSON.stringify(r.record));
+  const run = { ...r.record, scoreboard: [], newsDelay: { trades: 0, all: [], byMember: [] } };
+  const md = digestMarkdown(digestData({ run, now: at('2026-12-29', '18:40') }));
+  assert.match(md, /## 0-D\. 대장 \+5% 닿은 뒤 수혜주 반응/);
+  assert.match(md, /기록 1일 \(2026-12-29~2026-12-29\) · 대장이 닿은 테마 1번 · 수혜주 표본 2개/);
+  assert.match(md, /\| 15분 뒤 \| \+3\.47% \| \+3\.47% \| 100% \| 1 \| \+2\.35% \|/);
+  assert.match(md, /\*\*수혜주 A 식으로 샀다면\*\*[^\n]*2번 · 승률 50%/);
+  assert.match(md, /\| 12-29 \| 09:30 \| 원전 \| 대장주 \+6\.5% \| 수혜\d \|/);
+  // 예전 기록(반응표 없음)·계산 실패·표본 없음
+  const old = digestMarkdown(digestData({ run: { ...run, reaction: undefined }, now: run.at }));
+  assert.match(old, /0-D[^\n]*\n- 아직 없음: 노트북 mpc-stock·mpc-improve 업데이트 뒤/);
+  const bad = planDaily({ review: { members, trades: [], days: [day] }, settings: { stock: {} }, existing: [], now, trigger: 'laptop', tools: { ...tools, reaction: () => { throw new Error('형식 이상'); } } });
+  assert.equal(bad.record.reaction.error, '형식 이상');
+  assert.match(digestMarkdown(digestData({ run: { ...run, reaction: bad.record.reaction }, now: run.at })), /0-D[^\n]*\n- 계산 실패: 형식 이상/);
+  const none = digestMarkdown(digestData({ run: { ...run, reaction: reactionReport([]) }, now: run.at }));
+  assert.match(none, /0-D[^\n]*\n- 아직 표본 없음 \(기록 0일/);
+  assert.equal(planDaily({ review: { members, trades: [], days: [day] }, settings: { stock: {} }, existing: [], now, trigger: 'laptop', tools }).record.reaction, null, '예전 노트북 도구(reaction 없음)');
+});
+
 test('매시간 :03 까지 남은 시간 (지금이 :03 이면 다음 시간)', () => {
   const H = 3600_000;
   const base = Date.UTC(2026, 11, 26, 3, 0, 0);
@@ -342,4 +427,127 @@ test('노트북 코드 버전: .git 파일에서 커밋 앞 7자리 (브랜치·
   const md = digestMarkdown(d);
   assert.match(md, /노트북 코드 \(켤 때 git 커밋\): mpc-improve 4335d93 · mpc-stock 0184799 · mpc-market 기록 없음\(12\/26 이전 코드\)/);
   assert.match(digestMarkdown(digestData({ now: 1 })), /mpc-improve 기록 없음/); // 예전 저장 자료여도 깨지지 않음
+});
+
+test('쌍둥이 vs 원본: 쌍둥이가 생긴 뒤 산 거래만 둘 다 세고 차이를 디지스트 0-E 에 (2026-12-28)', async () => {
+  const { twinBoard, roundTrip } = await import('../analyze.mjs');
+  const born = at('2026-12-28', '09:00');
+  const trips = [
+    fill({ member: 'stk-ctl', day: '2026-12-24', pnlPct: 4 }), // 쌍둥이가 생기기 전 → 안 셈
+    fill({ member: 'stk-ctl', day: '2026-12-28', time: '10:00', pnlPct: -2.5 }),
+    fill({ member: 'stk-ctl', day: '2026-12-29', time: '10:00', pnlPct: 1 }),
+    fill({ member: 'stk-control-vwap', day: '2026-12-28', time: '10:05', pnlPct: 1 }),
+    fill({ member: 'stk-control-vwap', day: '2026-12-29', time: '10:05', pnlPct: 2 }),
+  ].map(roundTrip);
+  const base = { universe: { source: 'market_candidates', max: 3 }, filters: { stockMoodMin: null }, entry: {}, exit: { stopLossPct: 2.5 } };
+  const members = [
+    { id: 'stk-ctl', name: '대조군: 분위기 무시', active: true, rules: base, twinOf: null, createdAt: null },
+    { id: 'stk-control-vwap', name: '대조군 (VWAP 자리 확인)', active: true, rules: { ...base, entry: { setup: 'vwap', vwapMaxPct: 2 } }, twinOf: 'stk-ctl', createdAt: born },
+    { id: 'stk-control-wide', name: '대조군 (넓은 손절)', active: true, rules: { ...base, exit: { stopLossPct: 5 } }, twinOf: 'stk-ctl', createdAt: born },
+    { id: 'stk-orphan', name: '원본 없는 쌍둥이', active: true, rules: base, twinOf: 'stk-gone', createdAt: born },
+  ];
+  const b = twinBoard(trips, members);
+  assert.deepEqual(b.rows.map((r) => [r.memberId, r.kind, r.twin.n, r.source.n]), [['stk-control-vwap', 'vwap', 2, 2], ['stk-control-wide', 'wide', 0, 2]]);
+  const v = b.rows[0];
+  assert.deepEqual([v.twin.avgPct, v.source.avgPct, v.diffPct], [1.5, -0.75, 2.25]);
+  assert.equal(b.rows[1].diffPct, null, '쌍둥이 거래가 없으면 차이 없음');
+  const run = { day: '2026-12-29', at: at('2026-12-29', '15:40'), trigger: 'laptop', tradesWeek: 4, members: [], blockers: [], scoreDays: 14, scoreboard: [], newsDelay: { trades: 0, all: [], byMember: [] }, twinBoard: b };
+  const md = digestMarkdown(digestData({ run, now: at('2026-12-29', '18:40') }));
+  assert.match(md, /## 0-E\. 쌍둥이 vs 원본/);
+  assert.match(md, /\| 대조군 \(VWAP 자리 확인\) \| VWAP 자리 확인 \| 2 \| \+1\.5% \| \+1% \/ \+2% \| 2 \| -0\.75% \| -2\.5% \/ \+1% \| \+2\.25% \|/);
+  assert.match(md, /\| 대조군 \(넓은 손절\) \| 넓은 손절 -5%\/\+8% \| 0 \| - \|/);
+  const old = digestMarkdown(digestData({ run: { ...run, twinBoard: undefined }, now: run.at }));
+  assert.match(old, /0-E[^\n]*\n- 아직 없음: 노트북 mpc-improve 업데이트 뒤/);
+});
+
+// ---------------------------------------------------------------- 노트북 잠듦 (2026-12-28 저녁)
+import { expectedMarketDay, marketOverlapDays, noteAwake, waitUntil } from '../agent/src/plan.js';
+import { laptopData, laptopLines, laptopWarning } from '../digest.mjs';
+
+// 가짜 시계: set 은 '켜져 있던 시간' 기준으로 기다리고, sleep(ms) 은 벽시계만 앞으로 (절전처럼)
+function fakeClock(start) {
+  let wall = start;
+  let q = [];
+  return {
+    now: () => wall,
+    set: (fn, ms) => { const h = { fn, left: ms }; q.push(h); return h; },
+    clear: (h) => { q = q.filter((x) => x !== h); },
+    sleep: (ms) => { wall += ms; },
+    awake: (ms) => { // 켜진 채 ms 흐름
+      let rest = ms;
+      while (q.length) {
+        const h = q.reduce((a, b) => (a.left <= b.left ? a : b));
+        if (h.left > rest) break;
+        rest -= h.left; wall += h.left;
+        for (const x of q) x.left -= h.left;
+        q = q.filter((x) => x !== h);
+        h.fn();
+      }
+      for (const x of q) x.left -= rest;
+      wall += rest;
+    },
+  };
+}
+
+test('waitUntil: 노트북이 잠들어 예약 시각이 지나면 깨어난 뒤 1분 안에 한 번 돈다 (긴 setTimeout 은 잠든 만큼 늦음)', () => {
+  const c = fakeClock(at('2026-12-28', '07:11'));
+  let firedAt = null;
+  waitUntil(at('2026-12-28', '15:40'), () => { firedAt = c.now(); }, c);
+  c.awake(30 * 60_000); // 07:41 까지 켜짐
+  c.sleep(11 * 3600_000); // 18:41 까지 잠듦
+  c.awake(2 * 60_000);
+  assert.ok(firedAt && firedAt <= at('2026-12-28', '18:42'), `15:40 예약이 18:42 전에 돌아야 함: ${firedAt && new Date(firedAt).toISOString()}`);
+  // 잠들지 않으면 제때
+  const d = fakeClock(at('2026-12-28', '07:11'));
+  let t2 = null;
+  waitUntil(at('2026-12-28', '15:40'), () => { t2 = d.now(); }, d);
+  d.awake(9 * 3600_000);
+  assert.equal(t2, at('2026-12-28', '15:40'));
+  // 취소
+  const e = fakeClock(0);
+  let n2 = 0;
+  const h = waitUntil(5 * 60_000, () => { n2 += 1; }, e);
+  h.cancel();
+  e.awake(10 * 60_000);
+  assert.equal(n2, 0);
+});
+
+test('noteAwake: 3분 넘게 시계가 건너뛰면 잠든 때로 기록, 3일 지난 기록은 버림, 처음엔 기록 없음', () => {
+  const t0 = at('2026-12-28', '07:11');
+  let r = noteAwake({}, t0, 'off');
+  assert.equal(r.gap, null);
+  r = noteAwake(r.state, t0 + 60_000);
+  assert.equal(r.gap, null);
+  r = noteAwake(r.state, at('2026-12-28', '18:41'));
+  assert.deepEqual(r.gap, { from: t0 + 60_000, to: at('2026-12-28', '18:41'), kind: 'sleep' });
+  r = noteAwake(r.state, at('2026-12-31', '19:00'), 'off');
+  assert.equal(r.state.gaps.length, 1, '3일 넘은 기록은 버리고 새 기록만');
+  assert.equal(r.state.gaps[0].kind, 'off');
+});
+
+test('marketOverlapDays·expectedMarketDay: 평일 09:00~15:30 겹침, 주말 제외', () => {
+  assert.deepEqual(marketOverlapDays({ from: at('2026-12-28', '07:12'), to: at('2026-12-28', '18:41') }), ['2026-12-28']);
+  assert.deepEqual(marketOverlapDays({ from: at('2026-12-27', '00:33'), to: at('2026-12-28', '07:10') }), [], '일요일 밤~월 장 전은 안 겹침');
+  assert.deepEqual(marketOverlapDays({ from: at('2026-12-24', '16:00'), to: at('2026-12-28', '09:01') }), ['2026-12-25', '2026-12-28'], '공휴일은 모름 (평일로 셈)');
+  assert.deepEqual(marketOverlapDays({ from: at('2026-12-28', '15:31'), to: at('2026-12-29', '08:59') }), []);
+  assert.equal(expectedMarketDay(at('2026-12-28', '18:48')), '2026-12-28');
+  assert.equal(expectedMarketDay(at('2026-12-28', '09:10')), '2026-12-25', '09:30 전이면 그 전 평일 (12/25 는 공휴일이지만 모름)');
+  assert.equal(expectedMarketDay(at('2026-12-27', '12:00')), '2026-12-25');
+});
+
+test('디지스트: 마지막 평일 장 기록이 없으면 맨 위 경고 + 4장에 잠든 때', () => {
+  const now = at('2026-12-28', '18:45');
+  const gap = { from: at('2026-12-28', '07:12'), to: at('2026-12-28', '18:41'), kind: 'sleep', market: ['2026-12-28'] };
+  const l = laptopData({ gaps: [gap, { from: 1, to: 2 }], latestReviewDay: '2026-12-24', expectedDay: '2026-12-28' }, now);
+  assert.equal(l.missing, true);
+  assert.equal(l.gaps.length, 1, '3일 넘은 기록 버림');
+  assert.match(laptopWarning(l), /마지막 평일 장 2026-12-28 의 장중 기록이 노트북에 없어요.*12-28 07:12~18:41 잠듦/);
+  assert.match(laptopLines(l).join('\n'), /07:12 ~ 2026-12-28 18:41 \(잠듦 11시간 29분\) · 평일 장 시간 겹침 2026-12-28/);
+  const ok = laptopData({ gaps: [], latestReviewDay: '2026-12-28', expectedDay: '2026-12-28' }, now);
+  assert.equal(laptopWarning(ok), null);
+  assert.match(laptopLines(ok)[0], /없음/);
+  const md = digestMarkdown(digestData({ laptop: { gaps: [gap], latestReviewDay: '2026-12-24', expectedDay: '2026-12-28' }, now }));
+  assert.match(md, /⚠ 마지막 평일 장 2026-12-28/);
+  assert.match(md, /## 4\. 노트북 프로그램[\s\S]*잠듦 11시간 29분/);
+  assert.doesNotMatch(digestMarkdown(digestData({ now })), /잠들었거나/, '예전 노트북(기록 없음)은 줄 없음');
 });

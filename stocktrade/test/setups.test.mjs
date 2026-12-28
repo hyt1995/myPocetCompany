@@ -85,7 +85,7 @@ test('규칙표: 예전 규칙표는 그대로 통과, orb 칸 검사', () => {
   assert.match(bad({ orMinutes: 12 }), /5의 배수/);
   assert.match(bad({ windowStart: '09:10' }), /09:15 이후/);
   assert.match(bad({ orMinutes: 30, windowStart: '09:20' }), /09:30 이후/);
-  assert.match(bad({ setup: 'vwap' }), /none \/ orb/);
+  assert.match(bad({ setup: 'macd' }), /none \/ orb/);
   assert.match(bad({ setup: 'none' }), /orb 일 때만/);
   assert.equal(setupOf({ entry: { setup: 'orb', minVolumeX: 1.5 } }).key, 'orb15v1.5');
   assert.ok(describeRules(orb).some((l) => l.includes('시가 범위 돌파') && l.includes(`${ORB_MAX_SIGNAL_AGE_MIN}분`)));

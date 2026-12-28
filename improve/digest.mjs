@@ -9,15 +9,17 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinPaper = null, coinPaperRun = null, coinCode = null, code = null, now = Date.now() }) {
+export function digestData({ laptop = null, run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinSurgeRun = null, coinSurgeFetchRun = null, coinPaper = null, coinPaperRun = null, coinCode = null, code = null, now = Date.now() }) {
   return {
     at: now,
     code: { improve: code || null, coin: coinCode || null, stock: worker?.code || null, market: collector?.code || null },
     run,
+    laptop: laptopData(laptop, now),
     q2: q2Data(q2),
     bt: btData(bt),
     coinBt: coinBtData(coinBt),
     coinBtRun: coinBtRunData(coinBtRun),
+    coinSurgeRun: coinBtRunData(coinSurgeRun), coinSurgeFetchRun: coinBtRunData(coinSurgeFetchRun),
     coinPaper: coinPaperData(coinPaper),
     coinPaperRun: coinBtRunData(coinPaperRun),
     devApproved: cards.filter((c) => c.kind === 'dev' && c.status === 'approved'),
@@ -33,6 +35,33 @@ export function digestData({ run = null, cards = [], worker = null, collector = 
     },
     researchGaps: brief ? { at: brief.at || null, gaps: brief.researchGaps || [] } : null,
   };
+}
+
+// 노트북이 잠들었거나 꺼져 있던 때 (mpc-improve 가 1분마다 벽시계로 잼, 지난 3일) + 마지막 평일 장 기록이 있나 (2026-12-28 저녁)
+export function laptopData(x, now = Date.now()) {
+  if (!x) return null;
+  const gaps = (x.gaps || [])
+    .filter((g) => g && g.to > g.from && g.to >= now - 3 * 86400_000)
+    .map((g) => ({ from: g.from, to: g.to, kind: g.kind === 'off' ? 'off' : 'sleep', min: Math.round((g.to - g.from) / 60_000), market: (g.market || []).slice(0, 5) }))
+    .slice(-10);
+  const missing = Boolean(x.expectedDay && (!x.latestReviewDay || x.latestReviewDay < x.expectedDay));
+  return { gaps, latestReviewDay: x.latestReviewDay || null, expectedDay: x.expectedDay || null, missing };
+}
+
+const dur = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간 ${min % 60}분` : `${min}분`);
+
+// 맨 위 경고 1줄 (마지막 평일 장 기록이 노트북에 없을 때) + 4장 줄들
+export function laptopWarning(l) {
+  if (!l?.missing) return null;
+  const hit = l.gaps.filter((g) => g.market.includes(l.expectedDay));
+  const why = hit.length ? `노트북이 그때 ${hit.map((g) => `${kstTime(g.from).slice(5)}~${kstTime(g.to).slice(11)} ${g.kind === 'off' ? '꺼짐' : '잠듦'}`).join(', ')}` : '노트북이 장중에 꺼져/잠들어 있었거나 mpc-stock 이 멈춤';
+  return `**⚠ 마지막 평일 장 ${l.expectedDay} 의 장중 기록이 노트북에 없어요** (마지막 기록 ${l.latestReviewDay || '없음'}) — ${why}. 그날 모의매매·15:40 분석이 빠짐 (공휴일이면 무시)`;
+}
+
+export function laptopLines(l) {
+  if (!l) return [];
+  if (!l.gaps.length) return ['- 노트북이 잠들었거나 꺼져 있던 때 (지난 3일, mpc-improve 가 1분마다 잰 것): 없음'];
+  return ['- 노트북이 잠들었거나 꺼져 있던 때 (지난 3일, mpc-improve 가 1분마다 잰 것):', ...l.gaps.map((g) => `  - ${kstTime(g.from)} ~ ${kstTime(g.to)} (${g.kind === 'off' ? '꺼짐·재시작' : '잠듦'} ${dur(g.min)})${g.market.length ? ` · 평일 장 시간 겹침 ${g.market.join(', ')}` : ''}`)];
 }
 
 // 비밀값이 오류 문구 등에 섞여 들어가지 않게 가린다 (노트북 .env 값 + 흔한 모양)
@@ -80,8 +109,47 @@ export function coinBtData(doc) {
   return {
     madeAt: base.madeAt, source: String(doc.source || ''), periodDays: typeof doc.period_days === 'number' ? doc.period_days : null,
     coins: Array.isArray(doc.coins) ? doc.coins.map(String).slice(0, 20) : [], cost: base.cost,
-    rows: base.rows.map((r) => ({ ...r, timeframe: tf(r.id), group: String(doc.strategies[r.id]?.group || ''), recent: num(doc.strategies[r.id]?.recent_mean), base: num(doc.strategies[r.id]?.base_mean) })),
+    rows: base.rows.map((r) => ({ ...r, timeframe: tf(r.id), group: String(doc.strategies[r.id]?.group || ''), recent: num(doc.strategies[r.id]?.recent_mean), base: num(doc.strategies[r.id]?.base_mean), surge: doc.strategies[r.id]?.kind === 'surge' })),
+    surge: surgeBtData(doc.surge),
   };
+}
+
+// 급증 전략 과거 시험의 신호 반응 (coin_summary.json 의 surge 칸, cointrade/surgebt.mjs) → 숫자만
+export function surgeBtData(s) {
+  if (!s || typeof s !== 'object') return null;
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  const st = (x) => (x && typeof x === 'object' ? { n: num(x.n) ?? 0, mean: num(x.mean), median: num(x.median), up: num(x.up_pct) } : null);
+  const r = s.reaction && typeof s.reaction === 'object' ? s.reaction : {};
+  return {
+    madeAt: String(s.made_at || ''), days: num(s.days), coinsUsed: num(s.coins_used), coinsTotal: num(s.coins_total), complete: !!s.complete,
+    signals: num(s.signals) ?? 0, perDay: num(s.per_day), cost: num(s.cost),
+    r30: st(r.r30), r60: st(r.r60), r180: st(r.r180), r360: st(r.r360), hi60: st(r.hi60), lo60: st(r.lo60), slip: st(r.slip),
+    hit3N: num(r.hit3_n) ?? 0, hit3Up: num(r.hit3_up_pct), first60: st(r.first_r60), second60: st(r.second_r60),
+    byDay: (Array.isArray(r.by_day) ? r.by_day : []).slice(0, 5).map((b) => ({ label: String(b?.label || ''), n: num(b?.n) ?? 0, r60: st(b?.r60), r360: st(b?.r360) })),
+    recent: (Array.isArray(s.recent) ? s.recent : []).slice(0, 12).map((x) => ({ coin: String(x?.coin || ''), at: num(x?.at), x: num(x?.x), up: num(x?.up), day: num(x?.day), r60: num(x?.r60), r360: num(x?.r360), hit3: x?.hit3 === 'up' || x?.hit3 === 'down' ? x.hit3 : null })),
+  };
+}
+
+// 0-3 아래: 급증 신호 뒤 값이 어떻게 됐나 (급증 전략 5개의 근거)
+export function surgeBtMarkdown(L, s, run, fetchRun) {
+  L.push('', '### 0-3-급증. 거래대금 급증 신호 뒤 값 (업비트 원화 코인 전체 5분봉에서 노트북과 같은 기준으로 다시 찾음, 비용 뺀 값)');
+  const line = (r, what) => r && L.push(`- ${what}: 마지막 ${kstTime(r.at)} ${r.ok ? `성공 (${r.sec ?? '-'}초) ${r.message}` : `**실패** — ${r.message || '이유 기록 없음'}`}`);
+  line(fetchRun, '5분봉 받기(매일 05:50·켤 때, 처음은 30분쯤)');
+  line(run, '계산');
+  if (!s) { L.push('- 아직 없음: 이 기능이 머지되고 노트북 관리 [업데이트] 뒤 3분부터 5분봉을 받기 시작해요 (처음 한 번 약 1만 번 요청). 다 받으면 위 표에 급증 전략 5개 줄과 이 칸이 생겨요.'); return; }
+  const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
+  const st = (x) => (x ? `평균 ${p(x.mean)} · 중앙값 ${p(x.median)} · 오른 비율 ${x.up ?? '-'}% (${x.n})` : '-');
+  L.push(`- 계산 ${s.madeAt} · 최근 ${s.days ?? '-'}일 · 코인 ${s.coinsUsed ?? '-'}/${s.coinsTotal ?? '-'}개${s.complete ? '' : ' (아직 다 못 받음)'} · **신호 ${s.signals}번 (하루 ${s.perDay ?? '-'}번)** · 왕복 비용 ${s.cost ?? '-'}%`);
+  L.push('- 산 때 = 모의와 같음 (신호 뒤 처음 끝나는 5분봉 → 다음 봉 시가). 그때까지 이미 더 오른 폭(신호 때 값 대비): ' + st(s.slip));
+  L.push(`- 산 뒤 팔았다면: 30분 ${st(s.r30)} / **1시간 ${st(s.r60)}** / 3시간 ${st(s.r180)} / 6시간 ${st(s.r360)}`);
+  L.push(`- 1시간 안 최고 ${st(s.hi60)} · 최저 ${st(s.lo60)} (비용 전) · 6시간 안에 +3% 가 −3% 보다 먼저 닿은 비율 ${s.hit3Up ?? '-'}% (닿은 ${s.hit3N}번)`);
+  L.push(`- 1시간 뒤, 기간 앞 절반 ${st(s.first60)} · 뒤 절반 ${st(s.second60)}`);
+  for (const b of s.byDay) L.push(`  - ${b.label}: ${b.n}번 · 1시간 ${st(b.r60)} · 6시간 ${st(b.r360)}`);
+  if (s.recent.length) {
+    L.push('', '| 최근 신호 | 코인 | 거래대금 배수 | 10분 상승 | 그때 오늘 | 1시간 뒤 | 6시간 뒤 | ±3% 먼저 |', '| --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const x of s.recent) L.push(`| ${kstTime(x.at)} | ${x.coin} | ${x.x ?? '-'}배 | ${p(x.up)} | ${p(x.day)} | ${p(x.r60)} | ${p(x.r360)} | ${x.hit3 === 'up' ? '+3%' : x.hit3 === 'down' ? '−3%' : '-'} |`);
+  }
+  L.push('- 읽는 법: 1시간·6시간 평균이 0 이하면 \'급증을 보고 사는 것\' 자체가 비용을 못 넘는 것 → 급증 전략은 비교용(바로 사기)보다 나은지만 본다. 위 표의 급증 전략 줄은 30일이라 거래 100번 전이면 \'보류\'.');
 }
 
 // 코인 과거 시험 자동 실행 상태 (cointrade/worker/data/runs.json) → 시각·성공·한 줄만
@@ -188,6 +256,88 @@ export function newsDelayMarkdown(L, run) {
   L.push('');
 }
 
+// 0-C. 수혜주 — 오늘 AI 테마 vs 테마 사전 (2026-12-26 저녁~)
+export function themeBoardMarkdown(L, run) {
+  L.push('## 0-C. 수혜주 — 오늘 AI 테마 vs 테마 사전 (모의, 비용 뺀 값)');
+  const tb = run?.themeBoard;
+  if (!tb) {
+    L.push('- 아직 없음: 다음 장 운영일 15:40 분석(노트북 mpc-improve 업데이트 뒤)부터 보여요.', '');
+    return;
+  }
+  if (!tb.rows?.length) {
+    L.push('- 켜진 수혜주 직원이 없어요.', '');
+    return;
+  }
+  L.push('- 같은 사는 조건·팔기에서 \'어느 테마를 보나\'만 다름: 수혜주 A = 오늘 AI 분석 테마 앞 6종목, 테마 사전 = 지난 10일 분석 테마 중 대장이 오른 것부터. 사전 직원은 테마 출처별로 나눠 봄');
+  L.push('', '| 직원 | 거래 | 승률 | 거래당 평균 | 앞 절반 | 뒤 절반 | 손익 합 | 오늘 테마 (거래·평균) | 테마 사전 (거래·평균) |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  const part = (s) => (s ? (s.n ? `${s.n}번 ${pp(s.avgPct)}` : '0번') : '-');
+  for (const r of tb.rows) {
+    const a = r.all || {};
+    L.push(`| ${r.name} | ${a.n ?? 0} | ${a.winRate == null ? '-' : `${a.winRate}%`} | ${pp(a.avgPct)} | ${pp(a.firstPct)} | ${pp(a.secondPct)} | ${a.n ? won(a.pnl) : '-'} | ${part(r.today)} | ${part(r.fromBook)} |`);
+  }
+  L.push('');
+}
+
+// 0-E. 쌍둥이 vs 원본 — 쌍둥이가 생긴 뒤 같은 기간 (2026-12-28~). 쌍둥이는 원본과 한 가지만 달라서 그 한 가지가 돈을 버는지 보인다
+const TWIN_KIND = { nomood: '분위기 조건 뺌', wide: '넓은 손절 -5%/+8%', vwap: 'VWAP 자리 확인', other: '기타' };
+export function twinBoardMarkdown(L, run) {
+  L.push('## 0-E. 쌍둥이 vs 원본 (쌍둥이가 생긴 뒤 같은 기간, 모의, 비용 뺀 값)');
+  const tb = run?.twinBoard;
+  if (!tb) {
+    L.push('- 아직 없음: 노트북 mpc-improve 업데이트 뒤 다음 장 운영일 15:40 분석부터 보여요.', '');
+    return;
+  }
+  if (!tb.rows?.length) {
+    L.push('- 켜진 쌍둥이 직원이 없어요.', '');
+    return;
+  }
+  L.push('- 차이 = 쌍둥이 거래당 평균 − 원본 거래당 평균. 플러스면 바꾼 한 가지가 나은 쪽. 판정은 쌍둥이 거래 20번 또는 2주 (그 전엔 참고)');
+  L.push('', '| 쌍둥이 | 바꾼 것 | 쌍둥이 거래 | 쌍둥이 평균 | 쌍둥이 앞/뒤 | 원본 거래 | 원본 평균 | 원본 앞/뒤 | 차이 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const r of tb.rows) {
+    const t = r.twin || {};
+    const o = r.source || {};
+    L.push(`| ${r.name} | ${TWIN_KIND[r.kind] || r.kind} | ${t.n ?? 0} | ${pp(t.avgPct)} | ${pp(t.firstPct)} / ${pp(t.secondPct)} | ${o.n ?? 0} | ${pp(o.avgPct)} | ${pp(o.firstPct)} / ${pp(o.secondPct)} | ${pp(r.diffPct)} |`);
+  }
+  L.push('');
+}
+
+// 0-D. 대장 +5% → 수혜주 반응 (지시서 #10 3-5, 2026-12-27~). 사지 않아도 기록한 표본 — 직원 거래보다 훨씬 많아 가설을 빨리 본다
+export function reactionMarkdown(L, run) {
+  const r = run?.reaction;
+  L.push(`## 0-D. 대장 +${r?.leaderPct ?? 5}% 닿은 뒤 수혜주 반응 (사지 않아도 기록, 오늘 AI 테마 + 테마 사전 10일)`);
+  if (!r) {
+    L.push('- 아직 없음: 노트북 mpc-stock·mpc-improve 업데이트 뒤 다음 장 운영일 15:40 분석부터 보여요.', '');
+    return;
+  }
+  if (r.error) {
+    L.push(`- 계산 실패: ${r.error}`, '');
+    return;
+  }
+  if (!r.samples) {
+    L.push(`- 아직 표본 없음 (기록 ${r.days}일, 대장이 +${r.leaderPct}% 에 닿은 테마 ${r.themeDays}번). 대장이 오른 테마가 없었거나 기록 시작 전이에요.`, '');
+    return;
+  }
+  const R = r.rules || {};
+  L.push(`- 기록 ${r.days}일 (${r.firstDay}~${r.lastDay}) · 대장이 닿은 테마 ${r.themeDays}번 · 수혜주 표본 ${r.samples}개 (닿은 판단의 가격 기준, 5분 간격)`);
+  L.push('', '| 닿은 뒤 | 수혜주 평균 | 수혜주 중앙값 | 수혜주 오른 비율 | 표본 | 대장 평균 |', '| --- | --- | --- | --- | --- | --- |');
+  for (const h of [...(r.horizons || []), r.close].filter(Boolean)) {
+    const f = h.follower || {};
+    L.push(`| ${h.label} | ${pp(f.avg)} | ${pp(f.med)} | ${f.upRate == null ? '-' : `${f.upRate}%`} | ${f.n ?? 0} | ${pp(h.leader?.avg)} |`);
+  }
+  L.push('', `- 닿은 뒤 장중 최고 평균 ${pp(r.maxUp?.avg)} · 최저 평균 ${pp(r.maxDown?.avg)} · +${R.takeProfitPct ?? 4}% 이상 간 수혜주 ${r.reachTake == null ? '-' : `${r.reachTake}%`}`);
+  const s = r.sim || {};
+  const part = (x) => (x?.n ? `${x.n}번 ${pp(x.avgNet)}` : '0번');
+  L.push(`- **수혜주 A 식으로 샀다면** (그때 수혜주 ${R.minChangePct}~+${R.maxChangePct}%, ${R.windowStart}~${R.windowEnd}, +${R.takeProfitPct}% / −${R.stopLossPct}% / ${R.closeAt}, 비용 ${r.costPct}% 뺌): ` +
+    (s.n ? `${s.n}번 · 승률 ${s.winRate}% · 거래당 평균 ${pp(s.avgNet)} · 앞 절반 ${pp(s.firstNet)} · 뒤 절반 ${pp(s.secondNet)} · 오늘 AI 테마 ${part(r.simToday)} · 테마 사전 ${part(r.simBook)}` : '조건에 맞는 표본 없음'));
+  if (r.noBase) L.push(`- 전일 종가를 몰라 '샀다면'에서 뺀 표본 ${r.noBase}개`);
+  L.push('- 한계: 5분 간격 가격 → 손절·익절은 닿으면 그 값에서 판 것으로 봄. 직원 실제 거래(0-A·0-C)와 다를 수 있음 (보유 칸·현금·위험 점검 무시)');
+  if (r.recent?.length) {
+    L.push('', '| 날 | 닿은 시각 | 테마 | 대장(그때) | 수혜주 | 그때 | 30분 뒤 | 장 끝 | A 식 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const x of r.recent) L.push(`| ${x.day.slice(5)} | ${x.at} | ${x.theme}${x.today ? '' : ' (사전)'} | ${x.leader} ${pp(x.lc)} | ${x.name} | ${pp(x.chg0)} | ${pp(x.h30)} | ${pp(x.close)} | ${x.sim == null ? '-' : pp(x.sim)} |`);
+  }
+  L.push('');
+}
+
 // 노트북 프로그램별 켤 때의 코드 버전 (git 커밋 앞 7자리). 기록이 없으면 2026-12-26 이전 코드 → [업데이트] 가 안 들어간 것.
 export function codeLine(code) {
   const c = code || {};
@@ -199,6 +349,8 @@ export function digestMarkdown(d) {
   const L = [];
   L.push(`# 투자운영 디지스트`, '', `요약 만든 시각: ${kstTime(d.at)} (한국 시간) · 개선 분석: ${d.run ? `${d.run.day} ${kstTime(d.run.at)}` : '아직 없음'}`, '');
   L.push(codeLine(d.code), '');
+  const lw = laptopWarning(d.laptop);
+  if (lw) L.push(lw, '');
   const tt = todayTrades(d.run);
   L.push(`## 0. 오늘 직원별 거래 (모의${tt[0]?.day ? `, ${tt[0].day}` : ''})`);
   if (!tt.length) L.push('- 아직 하루 기록이 없어요.');
@@ -206,6 +358,9 @@ export function digestMarkdown(d) {
   L.push('');
   scoreboardMarkdown(L, d.run);
   newsDelayMarkdown(L, d.run);
+  themeBoardMarkdown(L, d.run);
+  reactionMarkdown(L, d.run);
+  twinBoardMarkdown(L, d.run);
 
   const q = d.q2;
   L.push('## 0-1. 대장주 급등 → 같은 테마 덜 오른 종목 (stocklab Q2-2 C 묶음, 과거 분봉)');
@@ -242,8 +397,9 @@ export function digestMarkdown(d) {
     L.push(`- 시험 ${cb.madeAt} · ${cb.source || '업비트'} 최대 ${cb.periodDays ?? '-'}일 · 코인 ${cb.coins.length}개 · 왕복 비용 ${cb.cost ?? '-'}% · 판정: 거래 100번 이상 + 평균·앞·뒤 절반 모두 플러스 + '아무 때나'·'그냥 보유'보다 나음 → 통과한 것만 코인 모의 직원(0-4)이 삼 · 생존 편향: 상장 폐지된 코인이 빠져 실제보다 좋게 나옴`);
     L.push("- '아무 때나 샀다면' = 조건 없이 사고 손절·익절·평균 보유시간은 같게 한 대조군. 통과여도 이보다 낮으면 사는 조건이 값을 못 한 것. '최근 1년'이 마이너스면 요즘 장에는 안 맞는 것");
     L.push('', '| 규칙표 | 봉 | 시험한 날 | 거래 | 승률 | 비용 뺀 평균 | 아무 때나 샀다면 | 최근 1년 | 앞 절반 | 뒤 절반 | 최대 낙폭 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
-    for (const r of cb.rows) L.push(`| ${r.name} | ${r.timeframe || '-'} | ${r.days} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.base)} | ${p(r.recent)} | ${p(r.first)} | ${p(r.second)} | ${r.dd == null ? '-' : `${r.dd}%p`} | **${r.verdict || '-'}** ${r.why} |`);
+    for (const r of cb.rows) L.push(`| ${r.name}${r.surge ? ' (급증 재구성)' : ''} | ${r.timeframe || '-'} | ${r.days} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.base)} | ${p(r.recent)} | ${p(r.first)} | ${p(r.second)} | ${r.dd == null ? '-' : `${r.dd}%p`} | **${r.verdict || '-'}** ${r.why} |`);
   }
+  surgeBtMarkdown(L, cb?.surge || null, d.coinSurgeRun, d.coinSurgeFetchRun);
   L.push('');
 
   coinPaperMarkdown(L, d.coinPaper, d.coinPaperRun);
@@ -318,6 +474,7 @@ export function digestMarkdown(d) {
       L.push(`  - ${k} 뉴스 본문 읽기 ${b.date}: ${b.ok}/${b.tried} 성공${fails.length ? ` · 실패 많은 언론사: ${fails.map((h) => `${h.host} ${h.fail}/${h.tried}(${Object.keys(h.reasons || {}).join('·')})`).join(', ')}` : ''}`);
     }
   } else L.push('- mpc-market: 상태 문서 없음');
+  L.push(...laptopLines(d.laptop));
   L.push('');
 
   L.push('## 5. AI 분석이 부족하다고 한 점 (research_gaps, 최신 분석)');
