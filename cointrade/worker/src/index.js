@@ -21,7 +21,7 @@ import { moneyPath } from './money-data.js';
 import { moversPath } from './movers-cli.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
-import { FULL_BACKTEST_AT, MOVERS_MINUTE, NEWS_EVERY_MS, PAPER_MINUTES, SURGE_BT_AT, SURGE_EVERY_MS, fullDue, msUntilKst, msUntilMinute, msUntilStep, surgeFetchDue } from './schedule.js';
+import { FULL_BACKTEST_AT, MOVERS_MINUTE, NEWS_EVERY_MS, PAPER_MINUTES, SURGE_BT_AT, SURGE_EVERY_MS, fullDue, msUntilKst, msUntilMinute, msUntilStep, surgeFetchDue, waitUntil } from './schedule.js';
 import { createMembers, initDb, mergeDoc, onMembers, putDoc, upgradeMember } from './store.js';
 import { surgeBtPaths } from './surge-backtest-cli.js';
 import { surgePath } from './surge-cli.js';
@@ -110,7 +110,8 @@ const paperOnly = (why) => {
   enqueue(why, () => { paperQueued = false; return paper(why); });
 };
 
-const every = (ms, fn) => { const arm = () => setTimeout(() => { fn(); arm(); }, ms() + 5000); arm(); };
+// 1분씩 벽시계 확인 (노트북이 잠들었다 깨도 지난 예약이 1분 안에 돈다, schedule.js waitUntil)
+const every = (ms, fn) => { const arm = () => waitUntil(Date.now() + ms() + 5000, () => { fn(); arm(); }); arm(); };
 
 let seeding = false;
 let timer = null;

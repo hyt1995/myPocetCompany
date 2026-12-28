@@ -17,6 +17,7 @@ import { FlashNews } from './flash.js';
 import { FLASH_KEYWORDS, inFlashHours } from '../../newsflash.mjs';
 import { collectStock } from './stocks.js';
 import { initDb, onRefreshRequest, onSettings, saveLatest, saveSnapshot, saveStatus } from './store.js';
+import { waitUntil } from './wallclock.js';
 
 const once = process.argv.includes('--once');
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -140,12 +141,13 @@ async function flashTick() {
 }
 
 function schedule(kind) {
-  clearTimeout(timers[kind]);
+  timers[kind]?.cancel();
   const next = kind === 'stock' ? nextStockRun(Date.now(), settings.stock.intradayEveryMin) : { at: nextRunAt(kind), mode: 'full' };
-  timers[kind] = setTimeout(async () => {
+  // 긴 setTimeout 대신 1분씩 벽시계 확인 (노트북이 잠들었다 깨도 지난 예약이 1분 안에 돈다, wallclock.js)
+  timers[kind] = waitUntil(Math.max(Date.now() + 1000, next.at), async () => {
     await run(kind, 'schedule', next.mode);
     schedule(kind);
-  }, Math.max(1000, next.at - Date.now()));
+  });
   saveStatus({ nextRuns: { [kind]: next.at } }).catch(() => {});
 }
 

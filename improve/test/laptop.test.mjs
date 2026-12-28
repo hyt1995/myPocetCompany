@@ -459,3 +459,95 @@ test('쌍둥이 vs 원본: 쌍둥이가 생긴 뒤 산 거래만 둘 다 세고 
   const old = digestMarkdown(digestData({ run: { ...run, twinBoard: undefined }, now: run.at }));
   assert.match(old, /0-E[^\n]*\n- 아직 없음: 노트북 mpc-improve 업데이트 뒤/);
 });
+
+// ---------------------------------------------------------------- 노트북 잠듦 (2026-12-28 저녁)
+import { expectedMarketDay, marketOverlapDays, noteAwake, waitUntil } from '../agent/src/plan.js';
+import { laptopData, laptopLines, laptopWarning } from '../digest.mjs';
+
+// 가짜 시계: set 은 '켜져 있던 시간' 기준으로 기다리고, sleep(ms) 은 벽시계만 앞으로 (절전처럼)
+function fakeClock(start) {
+  let wall = start;
+  let q = [];
+  return {
+    now: () => wall,
+    set: (fn, ms) => { const h = { fn, left: ms }; q.push(h); return h; },
+    clear: (h) => { q = q.filter((x) => x !== h); },
+    sleep: (ms) => { wall += ms; },
+    awake: (ms) => { // 켜진 채 ms 흐름
+      let rest = ms;
+      while (q.length) {
+        const h = q.reduce((a, b) => (a.left <= b.left ? a : b));
+        if (h.left > rest) break;
+        rest -= h.left; wall += h.left;
+        for (const x of q) x.left -= h.left;
+        q = q.filter((x) => x !== h);
+        h.fn();
+      }
+      for (const x of q) x.left -= rest;
+      wall += rest;
+    },
+  };
+}
+
+test('waitUntil: 노트북이 잠들어 예약 시각이 지나면 깨어난 뒤 1분 안에 한 번 돈다 (긴 setTimeout 은 잠든 만큼 늦음)', () => {
+  const c = fakeClock(at('2026-12-28', '07:11'));
+  let firedAt = null;
+  waitUntil(at('2026-12-28', '15:40'), () => { firedAt = c.now(); }, c);
+  c.awake(30 * 60_000); // 07:41 까지 켜짐
+  c.sleep(11 * 3600_000); // 18:41 까지 잠듦
+  c.awake(2 * 60_000);
+  assert.ok(firedAt && firedAt <= at('2026-12-28', '18:42'), `15:40 예약이 18:42 전에 돌아야 함: ${firedAt && new Date(firedAt).toISOString()}`);
+  // 잠들지 않으면 제때
+  const d = fakeClock(at('2026-12-28', '07:11'));
+  let t2 = null;
+  waitUntil(at('2026-12-28', '15:40'), () => { t2 = d.now(); }, d);
+  d.awake(9 * 3600_000);
+  assert.equal(t2, at('2026-12-28', '15:40'));
+  // 취소
+  const e = fakeClock(0);
+  let n2 = 0;
+  const h = waitUntil(5 * 60_000, () => { n2 += 1; }, e);
+  h.cancel();
+  e.awake(10 * 60_000);
+  assert.equal(n2, 0);
+});
+
+test('noteAwake: 3분 넘게 시계가 건너뛰면 잠든 때로 기록, 3일 지난 기록은 버림, 처음엔 기록 없음', () => {
+  const t0 = at('2026-12-28', '07:11');
+  let r = noteAwake({}, t0, 'off');
+  assert.equal(r.gap, null);
+  r = noteAwake(r.state, t0 + 60_000);
+  assert.equal(r.gap, null);
+  r = noteAwake(r.state, at('2026-12-28', '18:41'));
+  assert.deepEqual(r.gap, { from: t0 + 60_000, to: at('2026-12-28', '18:41'), kind: 'sleep' });
+  r = noteAwake(r.state, at('2026-12-31', '19:00'), 'off');
+  assert.equal(r.state.gaps.length, 1, '3일 넘은 기록은 버리고 새 기록만');
+  assert.equal(r.state.gaps[0].kind, 'off');
+});
+
+test('marketOverlapDays·expectedMarketDay: 평일 09:00~15:30 겹침, 주말 제외', () => {
+  assert.deepEqual(marketOverlapDays({ from: at('2026-12-28', '07:12'), to: at('2026-12-28', '18:41') }), ['2026-12-28']);
+  assert.deepEqual(marketOverlapDays({ from: at('2026-12-27', '00:33'), to: at('2026-12-28', '07:10') }), [], '일요일 밤~월 장 전은 안 겹침');
+  assert.deepEqual(marketOverlapDays({ from: at('2026-12-24', '16:00'), to: at('2026-12-28', '09:01') }), ['2026-12-25', '2026-12-28'], '공휴일은 모름 (평일로 셈)');
+  assert.deepEqual(marketOverlapDays({ from: at('2026-12-28', '15:31'), to: at('2026-12-29', '08:59') }), []);
+  assert.equal(expectedMarketDay(at('2026-12-28', '18:48')), '2026-12-28');
+  assert.equal(expectedMarketDay(at('2026-12-28', '09:10')), '2026-12-25', '09:30 전이면 그 전 평일 (12/25 는 공휴일이지만 모름)');
+  assert.equal(expectedMarketDay(at('2026-12-27', '12:00')), '2026-12-25');
+});
+
+test('디지스트: 마지막 평일 장 기록이 없으면 맨 위 경고 + 4장에 잠든 때', () => {
+  const now = at('2026-12-28', '18:45');
+  const gap = { from: at('2026-12-28', '07:12'), to: at('2026-12-28', '18:41'), kind: 'sleep', market: ['2026-12-28'] };
+  const l = laptopData({ gaps: [gap, { from: 1, to: 2 }], latestReviewDay: '2026-12-24', expectedDay: '2026-12-28' }, now);
+  assert.equal(l.missing, true);
+  assert.equal(l.gaps.length, 1, '3일 넘은 기록 버림');
+  assert.match(laptopWarning(l), /마지막 평일 장 2026-12-28 의 장중 기록이 노트북에 없어요.*12-28 07:12~18:41 잠듦/);
+  assert.match(laptopLines(l).join('\n'), /07:12 ~ 2026-12-28 18:41 \(잠듦 11시간 29분\) · 평일 장 시간 겹침 2026-12-28/);
+  const ok = laptopData({ gaps: [], latestReviewDay: '2026-12-28', expectedDay: '2026-12-28' }, now);
+  assert.equal(laptopWarning(ok), null);
+  assert.match(laptopLines(ok)[0], /없음/);
+  const md = digestMarkdown(digestData({ laptop: { gaps: [gap], latestReviewDay: '2026-12-24', expectedDay: '2026-12-28' }, now }));
+  assert.match(md, /⚠ 마지막 평일 장 2026-12-28/);
+  assert.match(md, /## 4\. 노트북 프로그램[\s\S]*잠듦 11시간 29분/);
+  assert.doesNotMatch(digestMarkdown(digestData({ now })), /잠들었거나/, '예전 노트북(기록 없음)은 줄 없음');
+});

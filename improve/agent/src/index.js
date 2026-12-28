@@ -30,7 +30,7 @@ import { planDaily } from '../../daily.mjs';
 import { digestData, digestMarkdown, scrubSecrets } from '../../digest.mjs';
 import { DIGEST_REFRESH_MIN, RUN_AT_MIN, STRATEGY_LOOKBACK_DAYS, kstDate } from '../../protocol.mjs';
 import { checkConfig, config, secretValues } from './config.js';
-import { analysisDue, freshRequest, msUntilKst } from './plan.js';
+import { analysisDue, expectedMarketDay, freshRequest, marketOverlapDays, msUntilKst, noteAwake, waitUntil } from './plan.js';
 import {
   addCard,
   expireCard,
@@ -101,7 +101,9 @@ async function writeDigest({ run, cards, why }) {
   const st = await loadStatuses();
   const now = Date.now();
   const coinRuns = readJsonFile(join(config.coinDataDir, 'runs.json'), '코인 프로그램 상태');
-  const data = digestData({ run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), bt: readJsonFile(config.strategiesSummary, '과거 시험 요약'), coinBt: readJsonFile(join(config.coinDataDir, 'backtest', 'coin_summary.json'), '코인 과거 시험 요약'), coinBtRun: coinRuns?.backtest || null, coinSurgeRun: coinRuns?.surgebt || null, coinSurgeFetchRun: coinRuns?.surgebt_fetch || null, coinPaper: readJsonFile(join(config.coinDataDir, 'coinpaper', 'summary.json'), '코인 모의 직원 결과'), coinPaperRun: coinRuns?.paper || null, coinCode: coinRuns?.code || null, code: config.code, now });
+  const latestReviewDay = readReview(config.reviewDir, keepFrom(kstDate(now), 7)).days[0]?.day || null; // 노트북 파일만 읽음
+  const laptop = { gaps: (loadState().gaps || []).map((g) => ({ ...g, market: marketOverlapDays(g) })), latestReviewDay, expectedDay: expectedMarketDay(now) };
+  const data = digestData({ laptop, run, cards, worker: workerStatusOf(st.worker, now), collector: collectorStatusOf(st.collector, now), brief: st.brief, q2: readQ2Summary(), bt: readJsonFile(config.strategiesSummary, '과거 시험 요약'), coinBt: readJsonFile(join(config.coinDataDir, 'backtest', 'coin_summary.json'), '코인 과거 시험 요약'), coinBtRun: coinRuns?.backtest || null, coinSurgeRun: coinRuns?.surgebt || null, coinSurgeFetchRun: coinRuns?.surgebt_fetch || null, coinPaper: readJsonFile(join(config.coinDataDir, 'coinpaper', 'summary.json'), '코인 모의 직원 결과'), coinPaperRun: coinRuns?.paper || null, coinCode: coinRuns?.code || null, code: config.code, now });
   const secrets = secretValues();
   const markdown = scrubSecrets(digestMarkdown(data), secrets);
   await saveDigest({ at: now, why, markdown, data: JSON.parse(scrubSecrets(JSON.stringify(data), secrets)) });
@@ -167,13 +169,37 @@ async function catchUp(why) {
   else log(`분석할 새 장 운영일 기록 없음 (최근 기록 ${latestDay || '-'}, 마지막 분석 ${lock?.day || '-'})`);
 }
 
+// 한국 시간 HH:MM 마다. 긴 setTimeout 하나 대신 waitUntil (1분씩 벽시계 확인) → 노트북이 잠들었다 깨도 지난 예약이 깨어난 뒤 1분 안에 돈다.
 function every(minute, name, fn) {
   const arm = () =>
-    setTimeout(() => {
+    waitUntil(Date.now() + msUntilKst(minute) + 5_000, () => {
       enqueue(name, fn);
       arm();
-    }, msUntilKst(minute) + 5_000);
+    });
   arm();
+}
+
+// 잠든 시간 재기 (노트북 파일만, Firestore 없음). 30분 넘게 잠들었다 깨면 디지스트를 한 번 새로 (한 시간에 최대 1번).
+const WAKE_REFRESH_MS = 30 * 60_000;
+let lastWakeRefresh = 0;
+function watchAwake() {
+  const tick = (kind) => {
+    try {
+      const { state, gap } = noteAwake(loadState(), Date.now(), kind);
+      saveState(state);
+      if (!gap) return;
+      const mins = Math.round((gap.to - gap.from) / 60_000);
+      log(`${kind === 'off' ? '꺼져 있던' : '잠들어 있던'} 시간 ${mins}분 (마지막 깨어 있던 때 ${new Date(gap.from).toISOString()})`);
+      if (kind === 'sleep' && gap.to - gap.from >= WAKE_REFRESH_MS && Date.now() - lastWakeRefresh > 3600_000) {
+        lastWakeRefresh = Date.now();
+        enqueue('깨어남 디지스트', () => refreshDigest('노트북 깨어남'));
+      }
+    } catch (err) {
+      noteError('잠든 시간 기록', err);
+    }
+  };
+  tick('off');
+  setInterval(() => tick('sleep'), 60_000);
 }
 
 async function main() {
@@ -204,6 +230,7 @@ async function main() {
     (err) => noteError('요청 리스너', err),
   );
 
+  watchAwake();
   every(RUN_AT_MIN, '15:40 분석', () => catchUp('laptop'));
   for (const m of DIGEST_REFRESH_MIN) every(m, '디지스트 새로', () => refreshDigest('개발 세션 전'));
   await enqueue('켤 때 따라잡기', () => catchUp('catchup'));

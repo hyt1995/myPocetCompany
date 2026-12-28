@@ -9,11 +9,12 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinSurgeRun = null, coinSurgeFetchRun = null, coinPaper = null, coinPaperRun = null, coinCode = null, code = null, now = Date.now() }) {
+export function digestData({ laptop = null, run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinSurgeRun = null, coinSurgeFetchRun = null, coinPaper = null, coinPaperRun = null, coinCode = null, code = null, now = Date.now() }) {
   return {
     at: now,
     code: { improve: code || null, coin: coinCode || null, stock: worker?.code || null, market: collector?.code || null },
     run,
+    laptop: laptopData(laptop, now),
     q2: q2Data(q2),
     bt: btData(bt),
     coinBt: coinBtData(coinBt),
@@ -34,6 +35,33 @@ export function digestData({ run = null, cards = [], worker = null, collector = 
     },
     researchGaps: brief ? { at: brief.at || null, gaps: brief.researchGaps || [] } : null,
   };
+}
+
+// 노트북이 잠들었거나 꺼져 있던 때 (mpc-improve 가 1분마다 벽시계로 잼, 지난 3일) + 마지막 평일 장 기록이 있나 (2026-12-28 저녁)
+export function laptopData(x, now = Date.now()) {
+  if (!x) return null;
+  const gaps = (x.gaps || [])
+    .filter((g) => g && g.to > g.from && g.to >= now - 3 * 86400_000)
+    .map((g) => ({ from: g.from, to: g.to, kind: g.kind === 'off' ? 'off' : 'sleep', min: Math.round((g.to - g.from) / 60_000), market: (g.market || []).slice(0, 5) }))
+    .slice(-10);
+  const missing = Boolean(x.expectedDay && (!x.latestReviewDay || x.latestReviewDay < x.expectedDay));
+  return { gaps, latestReviewDay: x.latestReviewDay || null, expectedDay: x.expectedDay || null, missing };
+}
+
+const dur = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간 ${min % 60}분` : `${min}분`);
+
+// 맨 위 경고 1줄 (마지막 평일 장 기록이 노트북에 없을 때) + 4장 줄들
+export function laptopWarning(l) {
+  if (!l?.missing) return null;
+  const hit = l.gaps.filter((g) => g.market.includes(l.expectedDay));
+  const why = hit.length ? `노트북이 그때 ${hit.map((g) => `${kstTime(g.from).slice(5)}~${kstTime(g.to).slice(11)} ${g.kind === 'off' ? '꺼짐' : '잠듦'}`).join(', ')}` : '노트북이 장중에 꺼져/잠들어 있었거나 mpc-stock 이 멈춤';
+  return `**⚠ 마지막 평일 장 ${l.expectedDay} 의 장중 기록이 노트북에 없어요** (마지막 기록 ${l.latestReviewDay || '없음'}) — ${why}. 그날 모의매매·15:40 분석이 빠짐 (공휴일이면 무시)`;
+}
+
+export function laptopLines(l) {
+  if (!l) return [];
+  if (!l.gaps.length) return ['- 노트북이 잠들었거나 꺼져 있던 때 (지난 3일, mpc-improve 가 1분마다 잰 것): 없음'];
+  return ['- 노트북이 잠들었거나 꺼져 있던 때 (지난 3일, mpc-improve 가 1분마다 잰 것):', ...l.gaps.map((g) => `  - ${kstTime(g.from)} ~ ${kstTime(g.to)} (${g.kind === 'off' ? '꺼짐·재시작' : '잠듦'} ${dur(g.min)})${g.market.length ? ` · 평일 장 시간 겹침 ${g.market.join(', ')}` : ''}`)];
 }
 
 // 비밀값이 오류 문구 등에 섞여 들어가지 않게 가린다 (노트북 .env 값 + 흔한 모양)
@@ -321,6 +349,8 @@ export function digestMarkdown(d) {
   const L = [];
   L.push(`# 투자운영 디지스트`, '', `요약 만든 시각: ${kstTime(d.at)} (한국 시간) · 개선 분석: ${d.run ? `${d.run.day} ${kstTime(d.run.at)}` : '아직 없음'}`, '');
   L.push(codeLine(d.code), '');
+  const lw = laptopWarning(d.laptop);
+  if (lw) L.push(lw, '');
   const tt = todayTrades(d.run);
   L.push(`## 0. 오늘 직원별 거래 (모의${tt[0]?.day ? `, ${tt[0].day}` : ''})`);
   if (!tt.length) L.push('- 아직 하루 기록이 없어요.');
@@ -444,6 +474,7 @@ export function digestMarkdown(d) {
       L.push(`  - ${k} 뉴스 본문 읽기 ${b.date}: ${b.ok}/${b.tried} 성공${fails.length ? ` · 실패 많은 언론사: ${fails.map((h) => `${h.host} ${h.fail}/${h.tried}(${Object.keys(h.reasons || {}).join('·')})`).join(', ')}` : ''}`);
     }
   } else L.push('- mpc-market: 상태 문서 없음');
+  L.push(...laptopLines(d.laptop));
   L.push('');
 
   L.push('## 5. AI 분석이 부족하다고 한 점 (research_gaps, 최신 분석)');
