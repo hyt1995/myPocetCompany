@@ -1,0 +1,14 @@
+{
+  "id": "reversal_week_liquid",
+  "name": "유동성 큰 종목 1주 낙폭 반등",
+  "kind": "short",
+  "source": "Quantpedia 'Short Term Reversal Effect in Stocks' (주간, 큰 종목만); 한국: KAIST 석사논문 2024 (시가총액 상위·회전율 낮추면 비용 뒤 수익), 한국 시장은 단기 반전이 모멘텀보다 강하다는 연구 다수",
+  "universe": { "min_value": 20000000000, "min_price": 5000 },
+  "entry": { "all": [
+    { "type": "ret", "n": 5, "min": -25, "max": -8 },
+    { "type": "above_ma", "n": 120 }
+  ] },
+  "rank": { "by": "ret", "order": "asc" },
+  "exit": { "tp": 6, "sl": 6, "max_days": 5 },
+  "portfolio": { "max_positions": 10, "max_new_per_day": 3 }
+}

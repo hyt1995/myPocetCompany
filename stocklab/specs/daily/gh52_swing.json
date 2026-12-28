@@ -1,0 +1,14 @@
+{
+  "id": "gh52_swing",
+  "name": "52주 신고가 근접 스윙",
+  "kind": "swing",
+  "source": "George & Hwang (2004) J. Finance 52-week high momentum; 한국: 한국자료분석학회지 23(4) 2021 '52주 고가와 주가 모멘텀 투자전략' (GH 전략이 JT 모멘텀보다 유용)",
+  "universe": { "min_value": 3000000000, "min_price": 2000 },
+  "entry": { "all": [
+    { "type": "near_high", "n": 250, "gte": 0.95 },
+    { "type": "above_ma", "n": 20 }
+  ] },
+  "rank": { "by": "near_high", "order": "desc" },
+  "exit": { "tp": 15, "sl": 8, "max_days": 20 },
+  "portfolio": { "max_positions": 10, "max_new_per_day": 3 }
+}

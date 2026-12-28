@@ -14,6 +14,7 @@
 보기:
   report          보고서 다시 만들기 (stocklab/data/report/summary.md) + 직원 규칙 과거 시험
   backtest        직원 규칙 과거 시험만 (stocklab/data/report/strategies.md)
+  dailybt [파일]  하루봉 과거 시험 (규칙표 JSON, 없으면 stocklab/specs/daily/*.json 전부 → data/report/dailybt.md)
   status          저장된 데이터 양
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import backtest, collect, config, report
+from . import backtest, collect, config, dailybt_run, report
 from .db import connect
 
 
@@ -111,6 +112,10 @@ def cmd_report(args, conn):
     backtest.build(conn, config.DATA_DIR / "report")
 
 
+def cmd_dailybt(args, conn):
+    dailybt_run.build(conn, config.DATA_DIR / "report", args.specs)
+
+
 def cmd_backtest(args, conn):
     backtest.build(conn, config.DATA_DIR / "report")
 
@@ -146,6 +151,8 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd")
     for name in ["init", "stocks", "backfill", "daily", "minutes", "news", "events", "report", "backtest", "relabel", "status"]:
         sub.add_parser(name, parents=[common])
+    db_ = sub.add_parser("dailybt", parents=[common])
+    db_.add_argument("specs", nargs="*", help="규칙표 JSON 파일 (없으면 stocklab/specs/daily/*.json 전부)")
     b = sub.add_parser("bigkinds", parents=[common])
     b.add_argument("files", nargs="+")
     args = p.parse_args(argv)

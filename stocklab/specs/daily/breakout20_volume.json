@@ -1,0 +1,15 @@
+{
+  "id": "breakout20_volume",
+  "name": "20일 신고가 돌파 + 거래대금 + 추세",
+  "kind": "swing",
+  "source": "고전 돌파(Donchian 20일, 터틀) + 한국자료분석학회지 24(6) 2022 (유가증권시장은 거래량·가격 모멘텀 유의, 코스닥은 아님) → 거래대금 큰 종목만",
+  "universe": { "min_value": 5000000000, "min_price": 2000 },
+  "entry": { "all": [
+    { "type": "breakout", "n": 20 },
+    { "type": "ma_order", "fast": 20, "slow": 60 },
+    { "type": "volume_x", "n": 20, "gte": 1.5 }
+  ] },
+  "rank": { "by": "volume_x", "order": "desc" },
+  "exit": { "sl": 7, "below_ma": 20, "max_days": 30 },
+  "portfolio": { "max_positions": 10, "max_new_per_day": 3 }
+}

@@ -140,3 +140,20 @@ python3 -m stocklab minutes --all-members   # 수혜주 분봉까지 받기 → 
 - 미래를 미리 보지 않게: 대장 = **전 거래일** 거래대금 1위, 5분마다 그 시각 전에 끝난 분봉으로 판단, 산 값 = 다음 분봉 시가.
 - 결과: `data/report/strategies.md` · `strategies_trades.csv` · `strategies_summary.json` (노트북 mpc-improve 가 읽어 디지스트 "0-2" 에 넣음).
 - 판정: 거래 100번 이상 + 비용 뺀 평균·앞 절반·뒤 절반 모두 플러스 (지시서 3-4). 수급·뉴스 속보·AI 분석 조건은 과거 자료가 없어 빠짐.
+
+## 하루봉 과거 시험 (2026-12-28, `dailybt.py` · `dailybt_run.py` · `specs/daily/*.json`)
+
+```bash
+python3 -m stocklab dailybt                          # specs/daily/*.json 전부
+python3 -m stocklab dailybt stocklab/specs/daily/gh52_swing.json   # 규칙표 하나
+cat stocklab/data/report/dailybt.md
+```
+
+- 규칙표(JSON) 하나 → stocklab DB 일봉 전 종목으로 결과. 조건: near_high · breakout · above_ma · ma_order · ret · near_ma · volume_x · rsi (모르는 칸이 있으면 실패).
+  팔기: tp · sl · max_days · below_ma. 순위: rank.by (near_high·ret·volume_x·value) + order. 동시 보유·하루 새로 사기 상한.
+- 미래 안 봄: 신호는 그날 종가까지, 산 값 = 다음 날 시가. 한 봉에서 목표·손절 같이 닿으면 손절 먼저. 시험 끝까지 안 끝난 거래는 안 셈.
+- 판정 (코인 과거 시험과 같은 기준): 거래 100번+ · 비용 0.43% 뺀 평균·앞·뒤 절반 > 0 · **대조군**(같은 종목·같은 팔기, 아무 날이나)보다 나음 · **그냥 보유보다 돈이 더 불어남** ·
+  **운 보정**(지금까지 시험한 서로 다른 규칙표 수 N 으로 t 기준을 높임, `data/report/dailybt_tests.json`).
+  참고 칸: **하락장 구간**(종목 전체 같은 비중 지수 < 120일선인 날 산 거래) · **그냥 들고 있었으면**(같은 기간 전 종목 같은 비중 보유) · 보유일.
+- ⚠ 상장 폐지 종목은 DB 에 없음 → 보고서에 '빠짐' 표시 (결과가 좋게 나올 수 있음).
+- 결과: `data/report/dailybt.md` · `dailybt_summary.json` · `dailybt_trades.csv`. 종목 300개·5년 기준 규칙표 하나에 약 20초.

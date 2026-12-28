@@ -1,0 +1,96 @@
+"""하루봉 과거 시험 실행 (python3 -m stocklab dailybt [규칙표.json ...]).
+
+- 데이터: stocklab DB 의 일봉 (daily 표, 지금 들어 있는 종목 전부). 상장 폐지 종목은 없음 → 보고서에 '빠짐' 표시.
+- 운 보정: 지금까지 시험한 서로 다른 규칙표 수를 data/report/dailybt_tests.json 에 쌓아 기준을 높인다 (같은 규칙표를 다시 돌리면 안 늘어남).
+- 결과: data/report/dailybt.md (사람용) · dailybt_summary.json (숫자만) · dailybt_trades.csv.
+"""
+from __future__ import annotations
+
+import csv
+import datetime
+import hashlib
+import json
+import sqlite3
+from pathlib import Path
+
+from . import dailybt as bt
+from .collect import log
+
+SPEC_DIR = Path(__file__).resolve().parent / "specs" / "daily"
+
+
+def load_series(conn: sqlite3.Connection, min_days: int = 260) -> dict:
+    out = {}
+    for r in conn.execute("SELECT code, date, open, high, low, close, value FROM daily ORDER BY code, date"):
+        if not r["open"] or not r["close"]:
+            continue
+        out.setdefault(r["code"], []).append({"date": r["date"], "open": r["open"], "high": r["high"], "low": r["low"], "close": r["close"], "value": r["value"] or 0})
+    return {c: b for c, b in out.items() if len(b) >= min_days}
+
+
+def spec_key(spec: dict) -> str:
+    body = {k: v for k, v in spec.items() if k not in ("name", "source", "kind")}
+    return hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
+
+
+def count_tests(out_dir: Path, specs: list) -> int:
+    f = out_dir / "dailybt_tests.json"
+    seen = {}
+    if f.exists():
+        try:
+            seen = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            seen = {}
+    for s in specs:
+        seen.setdefault(spec_key(s), {"id": s["id"], "first": datetime.date.today().isoformat()})
+    f.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
+    return len(seen)
+
+
+def load_specs(paths: list) -> list:
+    files = [Path(p) for p in paths] if paths else sorted(SPEC_DIR.glob("*.json"))
+    return [bt.check_spec(json.loads(f.read_text(encoding="utf-8"))) for f in files]
+
+
+def build(conn: sqlite3.Connection, out_dir: Path, paths: list = None) -> dict:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    specs = load_specs(paths or [])
+    series = load_series(conn)
+    if not series:
+        log("하루봉 과거 시험: 일봉이 없어요 (python3 -m stocklab backfill 먼저)")
+        return {}
+    n_tests = count_tests(out_dir, specs)
+    names = {r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM stocks")}
+    results, rows = {}, []
+    for spec in specs:
+        res = bt.run(spec, series)
+        s = bt.summarize(res, series, n_tests=n_tests, survivorship_free=False)
+        results[spec["id"]] = {"name": spec["name"], "kind": spec.get("kind"), "source": spec.get("source"), **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in s.items()}}
+        for t in res["trades"]:
+            rows.append({"spec": spec["id"], "name": names.get(t["code"], t["code"]), **{k: (round(v, 2) if isinstance(v, float) else v) for k, v in t.items()}})
+        log("하루봉 과거 시험 %s: 거래 %d번 → %s" % (spec["id"], s["n"], s["verdict"]["verdict"]))
+    with (out_dir / "dailybt_trades.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else ["spec"])
+        w.writeheader()
+        w.writerows(rows)
+    days = sorted({b["date"] for bars in series.values() for b in bars})
+    doc = {"made_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "stocks": len(series), "from": days[0], "to": days[-1],
+           "cost": bt.COST, "n_tests": n_tests, "survivorship_free": False, "results": results}
+    (out_dir / "dailybt_summary.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    p = lambda x: "-" if x is None else "%+.2f%%" % x  # noqa: E731
+    L = ["# 주식 하루봉 과거 시험", "",
+         "- %s · 종목 %d개 · %s~%s · 비용 %.2f%% · 지금까지 시험한 규칙표 %d개 (운 보정 t 기준 %.2f)" % (doc["made_at"], doc["stocks"], doc["from"], doc["to"], bt.COST, n_tests, bt.t_needed(n_tests)),
+         "- ⚠ 상장 폐지 종목 빠짐 (stocklab 은 지금 있는 종목만) → 결과가 실제보다 좋게 나올 수 있어요.",
+         "- 신호는 그날 종가까지, 산 값은 다음 날 시가. 판정 (코인팀과 같은 기준): 거래 100번+ · 평균·앞·뒤 절반 > 0 · 대조군보다 나음 · 그냥 보유보다 돈이 더 불어남 · 운 보정 t.",
+         "- 돈 배수 = 동시 보유 칸마다 같은 돈, 거래 순서대로 불림 (칸이 늘 차 있다고 본 근사 → 실제보다 클 수 있음).", "",
+         "| 규칙표 | 거래 | 승률 | 비용 뺀 평균 | 앞 | 뒤 | 대조군 | 하락장 (거래·평균) | 보유일 | 돈 배수 vs 그냥 보유 | t / 기준 | 판정 |",
+         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for sid, r in results.items():
+        L.append("| %s | %d | %s | %s | %s | %s | %s | %d · %s | %s | %s | %s / %.2f | **%s** — %s |" % (
+            r["name"], r["n"], "-" if r["win_pct"] is None else "%.0f%%" % r["win_pct"], p(r["net_mean"]), p(r["first_half"]), p(r["second_half"]),
+            p(r["control_mean"]), r["bear_n"], p(r["bear_mean"]), "-" if r["hold_days"] is None else "%.1f일" % r["hold_days"],
+            "-" if r.get("money_x") is None else "%.2f배 vs %s" % (r["money_x"], "-" if r.get("hold_x") is None else "%.2f배" % r["hold_x"]),
+            "-" if r["t"] is None else "%.2f" % r["t"], r["t_needed"], r["verdict"]["verdict"], r["verdict"]["why"]))
+    L += ["", "## 출처"] + ["- **%s**: %s" % (r["name"], r.get("source") or "-") for r in results.values()]
+    (out_dir / "dailybt.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+    return doc
