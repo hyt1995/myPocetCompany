@@ -12,6 +12,7 @@
 
 import { DEFAULT_COST, baselineRules, roundTripCostPct, simulate, summarizeTrades } from './backtest.mjs';
 import { hasBacktest, rulesKeyOf } from './rules.mjs';
+import { watchStats } from './watch.mjs';
 
 export const PAPER_MIN_TRADES = 20; // 모의 판정: 거래 20번 또는
 export const PAPER_MIN_DAYS = 14; //    시작 뒤 2주 중 먼저 (주식 직원과 같은 기준)
@@ -71,6 +72,21 @@ export function syncRoster(state, members, now = Date.now(), gate = () => 'ok') 
   return { state: { members: out }, status, started };
 }
 
+// 내보낼 직원 (재직 상한·과거 시험 탈락, 2026-12-29). 들고 있는 것이 없을 때만 (있으면 규칙대로 다 판 뒤).
+//   ① 과거 시험 '탈락'으로 새로 안 사는 직원 (보류는 아님) ② manual = presets.mjs RETIRE (팀장이 고른 직원)
+//   켜져 있는 직원만. 노트북이 Firestore 에 한 번만 끈다 (사장님이 다시 켜면 그대로 둔다).
+export function retireList({ members, status, state, btSummary, manual = [] }) {
+  const empty = (id) => !(state?.members?.[id]?.last?.open?.length);
+  const out = [];
+  for (const m of members) {
+    if (!m.active || !empty(m.id)) continue;
+    const pick = manual.find((r) => r.id === m.id);
+    if (pick) out.push({ id: m.id, name: m.name, why: pick.why });
+    else if (status[m.id] === 'blocked' && btVerdictOf(btSummary, m) === '탈락') out.push({ id: m.id, name: m.name, why: `과거 시험 탈락: ${String(btOf(btSummary, m)?.verdict?.why || '').slice(0, 200)}` });
+  }
+  return out;
+}
+
 // 모의 판정 (improve/analyze.mjs verdictOf 와 같은 말). 기간은 시작 시각부터 센다.
 //   withOpen: 보유 중인 것을 지금 종가에 판 셈 친 요약. 거래 20번이 안 됐는데 2주가 지나 판정할 때는 이것으로 본다 —
 //     추세 규칙은 진 거래를 먼저 팔고 이긴 거래는 들고 있어서, 판 거래만 보면 나쁘게 나온다.
@@ -92,18 +108,21 @@ export function paperVerdict(s, { startAt, now, withOpen = s, baseMean = null, b
 }
 
 // 직원 1명 계산. series: { BTC: 완성 봉[] } (시작 시각 앞 WARMUP_BARS 봉 포함)
-export function paperMember(rules, series, { startAt, now = Date.now(), cost = DEFAULT_COST, holdHours = null, btOk = true, blocks = [], noBuy = [] }) {
+//   exits: 노트북 1분 확인 기록 (watch.mjs, 이 직원의 지금 규칙표 것만). 그 보유분은 봉 저가·고가 대신 그 값으로 판다. 대조군에는 안 씀.
+export function paperMember(rules, series, { startAt, now = Date.now(), cost = DEFAULT_COST, holdHours = null, btOk = true, blocks = [], noBuy = [], exits = [] }) {
   const trades = [];
   const open = [];
+  const pending = [];
   const missing = [];
   const base = baselineRules(rules, holdHours); // 대조군 (보유시간은 과거 시험의 평균)
   const baseTrades = [];
   for (const sym of rules.coins) {
     const candles = series[sym];
     if (!candles?.length) { missing.push(`KRW-${sym}`); continue; }
-    const r = simulate(rules, candles, { cost, symbol: sym, startAt, blocks, noBuy });
+    const r = simulate(rules, candles, { cost, symbol: sym, startAt, blocks, noBuy, exits: exits.filter((e) => e.symbol === sym) });
     trades.push(...r.trades);
     if (r.open) open.push(r.open);
+    if (r.pending) pending.push(r.pending);
     if (base) {
       const b = simulate(base, candles, { cost, symbol: sym, startAt, blocks, noBuy });
       baseTrades.push(...b.trades, ...(b.open ? [b.open] : []));
@@ -125,13 +144,14 @@ export function paperMember(rules, series, { startAt, now = Date.now(), cost = D
     verdict: paperVerdict(s, { startAt, now, withOpen, baseMean, btOk }),
     missing,
     open: open.map((o) => ({ coin: `KRW-${o.symbol}`, entryAt: o.entryAt, entry: o.entry, last: o.last, net: r2(o.net) })),
+    watch: { ...watchStats(trades, exits), open: open.map(({ symbol, entryAt, entry, high, lastAt }) => ({ symbol, entryAt, entry, high, lastAt })), pending },
     recent: [...trades].sort((a, b) => b.exitAt - a.exitAt).slice(0, 8)
       .map((t) => ({ coin: `KRW-${t.symbol}`, entryAt: t.entryAt, exitAt: t.exitAt, entry: t.entry, exit: t.exit, net: r2(t.net), reason: t.reason })),
   };
 }
 
 // 결과 파일 (data/coinpaper/summary.json → 디지스트 "0-4", 사이트 /coins)
-export function paperSummary({ members, state, status, btSummary, madeAt, cost = DEFAULT_COST, note = '', problems = [] }) {
+export function paperSummary({ members, state, status, btSummary, madeAt, cost = DEFAULT_COST, note = '', problems = [], retire = [] }) {
   const one = (m) => {
     const r = state.members[m.id]?.last || null;
     return {
@@ -152,5 +172,6 @@ export function paperSummary({ members, state, status, btSummary, madeAt, cost =
     note, problems,
     members: members.filter((m) => state.members[m.id]).map(one), // 한 번이라도 시작한 직원
     status, // 모든 직원의 상태
+    retire, // 내보낼 직원 (mpc-coin 이 끔)
   };
 }

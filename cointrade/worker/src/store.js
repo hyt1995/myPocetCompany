@@ -42,6 +42,15 @@ export const upgradeMember = ({ id, name, why, rules, reason }) => runTransactio
   return true;
 });
 
+// 직원 내보내기 (팀장, paper.mjs retireList). 이미 한 번 내보냈거나(사장님이 다시 켬) 꺼져 있으면 그대로
+export const retireMember = ({ id, why }) => runTransaction(db, async (tx) => {
+  const ref = doc(db, COLLECTIONS.members, id);
+  const snap = await tx.get(ref);
+  if (!snap.exists() || !snap.data().active || snap.data().retiredAt) return false;
+  tx.update(ref, clean({ active: false, retiredAt: Date.now(), retiredWhy: String(why).slice(0, 300) }));
+  return true;
+});
+
 export const onPendingCommands = (handler, onError) =>
   onSnapshot(query(collection(db, COLLECTIONS.commands), where('status', '==', 'pending')), (snap) => snap.docChanges().forEach((c) => c.type === 'added' && handler(c.doc.id)), onError);
 

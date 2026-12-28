@@ -30,6 +30,7 @@ export const INDICATORS = {
   price_change_pct: { label: '가격 변화(%)', params: { lookbackBars: int('몇 봉 전보다', 1, 300, 1) }, unit: 'price_change_pct', range: [-100, 10000], help: 'N봉 전 종가보다 몇 % 변했나' },
   donchian_high: { label: '최근 최고 종가', params: { period: int('기간(봉)', 2, 365, 20) }, unit: 'price', range: [0, 1e12], help: '이번 봉까지 N봉 중 가장 높은 종가. 가격이 이것 이상 = 신고가' },
   donchian_mid: { label: '최근 종가 가운데', params: { period: int('기간(봉)', 2, 365, 20) }, unit: 'price', range: [0, 1e12], help: '이번 봉까지 N봉 종가의 최고와 최저 가운데. 신고가 추세 전략이 파는 선' },
+  donchian_low: { label: '최근 최저 종가', params: { period: int('기간(봉)', 2, 365, 10) }, unit: 'price', range: [0, 1e12], help: '이번 봉까지 N봉 중 가장 낮은 종가. 가격이 이것 이하 = 신저가 (떨어진 뒤 되돌림을 노리는 전략)' },
   rsi: { label: 'RSI', params: { period: int('기간(봉)', 2, 100, 14) }, unit: 'rsi', range: [0, 100], help: '0~100. 30 아래면 많이 떨어짐, 70 위면 많이 오름' },
   volume_change_pct: { label: '업비트 거래량 변화(%)', params: { lookbackBars: int('앞 몇 봉 평균보다', 1, 300, 20) }, unit: 'volume_change_pct', range: [-100, 100000], help: '200 이면 평균의 3배' },
   bollinger_pct_b: { label: '볼린저 위치', params: { period: int('기간(봉)', 2, 300, 20), stdDev: num('폭', 0.5, 4, 2) }, unit: 'bollinger_pct_b', range: [-2, 3], help: '0 = 아래선, 0.5 = 가운데, 1 = 위선' },

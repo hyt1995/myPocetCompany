@@ -134,3 +134,17 @@ test('직원 계산에 대조군·보유분 포함 평균 (보유시간을 모�
   assert.equal(typeof paperMember(rsi.rules, series, { ...o, holdHours: 10 }).base_mean, 'number');
   assert.equal(paperMember(rsi.rules, series, o).base_mean, null);
 });
+
+test('내보낼 직원: 과거 시험 탈락(보류 아님)·팀장 목록, 들고 있는 것이 없고 켜져 있을 때만', async () => {
+  const { retireList } = await import('../paper.mjs');
+  const { RETIRE, PRESETS } = await import('../presets.mjs');
+  const all = missingMembers([], 0);
+  const [a, b, c, d] = all;
+  const summary = { kind: 'coin', strategies: Object.fromEntries([[a, '탈락'], [b, '탈락'], [c, '보류']].map(([m, v]) => [m.id, { rules_key: rulesKeyOf(m.rules), bt_v: BT_VERSION, verdict: { verdict: v, why: '평균 -1%' } }])) };
+  const status = { [a.id]: 'blocked', [b.id]: 'blocked', [c.id]: 'blocked', [d.id]: 'running' };
+  const state = { members: { [b.id]: { last: { open: [{ coin: 'KRW-BTC' }] } } } };
+  const out = retireList({ members: [a, b, c, d, { ...a, id: 'x', active: false }], status, state, btSummary: summary, manual: [{ id: d.id, why: '상한' }] });
+  assert.deepEqual(out.map((r) => r.id), [a.id, d.id], 'b 는 들고 있어서 나중에, c 는 보류');
+  assert.match(out[0].why, /과거 시험 탈락: 평균 -1%/);
+  for (const r of RETIRE) assert.ok(PRESETS.some((p) => p.id === r.id), `없는 직원: ${r.id}`);
+});
