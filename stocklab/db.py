@@ -76,6 +76,20 @@ CREATE TABLE IF NOT EXISTS events (
   first_cross TEXT,               -- 분봉에서 처음 +기준% 넘은 분 (YYYYMMDDHHMM), 분봉 없으면 NULL
   PRIMARY KEY (theme, date)
 );
+-- 하루봉 과거 시험용 전 종목 (토스증권 일봉, 테마 종목 표와 따로 — KIS 수집·이벤트는 이 표를 안 본다)
+CREATE TABLE IF NOT EXISTS market_stocks (
+  code TEXT PRIMARY KEY,
+  name TEXT, market TEXT,
+  full_since TEXT                 -- 이 날짜부터 끝까지 다 받았음 (상장이 늦은 종목도 다시 처음부터 받지 않게)
+);
+CREATE TABLE IF NOT EXISTS market_daily (
+  code TEXT NOT NULL,
+  date TEXT NOT NULL,             -- YYYYMMDD
+  open REAL, high REAL, low REAL, close REAL,
+  volume REAL,
+  value REAL,                     -- 거래대금(원). 토스가 안 주면 종가×거래량 근사
+  PRIMARY KEY (code, date)
+);
 CREATE TABLE IF NOT EXISTS runs (
   task TEXT PRIMARY KEY,
   at TEXT, note TEXT

@@ -143,6 +143,18 @@ python3 -m stocklab minutes --all-members   # 수혜주 분봉까지 받기 → 
 
 ## 하루봉 과거 시험 (2026-12-28, `dailybt.py` · `dailybt_run.py` · `specs/daily/*.json`)
 
+**처음 한 번 — 전 종목 일봉 받기 (토스증권, 한국투자증권 키 필요 없음):**
+
+```bash
+touch stocklab/.env && chmod 600 stocklab/.env
+grep '^TOSS_CLIENT_' marketwatch/collector/.env >> stocklab/.env   # 시장 현황판과 같은 토스 키 (화면에 안 보임)
+python3 -m stocklab marketdaily        # 코스피·코스닥 보통주 전부 5년 일봉 → market_daily 표. 30분~1시간, 끊기면 다시 하면 이어서
+```
+
+- 장 끝난 뒤 돌린다 (장중엔 mpc-stock 과 토스 토큰을 다퉈 서로 401 이 날 수 있음).
+- 두 번째부터는 종목당 최근 1쪽만 받아 몇 분이면 끝. 테마 종목 표(`daily`)·KIS 수집·이벤트는 안 건드림.
+- `market_daily` 가 있으면 `dailybt` 는 그것(시장 전체)으로, 없으면 테마 종목 `daily` 로 시험. 전 종목 5년이면 규칙표 하나에 노트북에서 몇 분, 메모리 약 1.2GB.
+
 ```bash
 python3 -m stocklab dailybt                          # specs/daily/*.json 전부
 python3 -m stocklab dailybt stocklab/specs/daily/gh52_swing.json   # 규칙표 하나

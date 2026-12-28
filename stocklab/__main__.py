@@ -7,6 +7,7 @@
   stocks          themes.json 의 종목 이름 → 종목코드 (DART)
   backfill        5년치 일봉·공시 → 이벤트 → 최근 1년 이벤트 날 분봉 (오래 걸려요, 중간에 끊겨도 다시 실행하면 이어서)
   bigkinds FILE.. 빅카인즈에서 내려받은 과거 뉴스 엑셀 가져오기
+  marketdaily     코스피·코스닥 보통주 전부 5년 일봉 (토스증권 키, 하루봉 과거 시험용. 30분~1시간, 끊기면 다시 하면 이어서)
 
 매일 (장 마감 후, crontab 으로 자동):
   daily           최근 일봉·공시·분봉·네이버 뉴스 → 이벤트 다시 계산 → 보고서
@@ -112,6 +113,11 @@ def cmd_report(args, conn):
     backtest.build(conn, config.DATA_DIR / "report")
 
 
+def cmd_marketdaily(args, conn):
+    from .sources.toss import Client
+    collect.collect_market_daily(conn, Client(), args.years, limit=args.limit)
+
+
 def cmd_dailybt(args, conn):
     dailybt_run.build(conn, config.DATA_DIR / "report", args.specs)
 
@@ -125,7 +131,7 @@ def cmd_relabel(args, conn):
 
 
 def cmd_status(args, conn):
-    for table in ["stocks", "themes", "daily", "minute", "disclosures", "news", "events"]:
+    for table in ["stocks", "themes", "daily", "minute", "disclosures", "news", "events", "market_stocks", "market_daily"]:
         n = conn.execute(f"SELECT COUNT(*) c FROM {table}").fetchone()["c"]
         print(f"  {table:12s} {n:>10,}")
     for r in conn.execute("SELECT task, at FROM runs ORDER BY task"):
@@ -151,6 +157,8 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd")
     for name in ["init", "stocks", "backfill", "daily", "minutes", "news", "events", "report", "backtest", "relabel", "status"]:
         sub.add_parser(name, parents=[common])
+    md = sub.add_parser("marketdaily", parents=[common])
+    md.add_argument("--limit", type=int, default=0, help="앞에서 N종목만 (시험용, 기본 전부)")
     db_ = sub.add_parser("dailybt", parents=[common])
     db_.add_argument("specs", nargs="*", help="규칙표 JSON 파일 (없으면 stocklab/specs/daily/*.json 전부)")
     b = sub.add_parser("bigkinds", parents=[common])

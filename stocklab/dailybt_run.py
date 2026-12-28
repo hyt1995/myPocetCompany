@@ -19,12 +19,34 @@ from .collect import log
 SPEC_DIR = Path(__file__).resolve().parent / "specs" / "daily"
 
 
-def load_series(conn: sqlite3.Connection, min_days: int = 260) -> dict:
-    out = {}
-    for r in conn.execute("SELECT code, date, open, high, low, close, value FROM daily ORDER BY code, date"):
+class Bar:
+    """일봉 하나. 전 종목 5년이면 수백만 개라 dict 대신 slots (메모리 약 절반). b["close"]·b.get("value") 그대로 된다."""
+    __slots__ = ("date", "open", "high", "low", "close", "value")
+
+    def __init__(self, date, o, h, l, c, v):
+        self.date, self.open, self.high, self.low, self.close, self.value = date, o, h, l, c, v
+
+    def __getitem__(self, k):
+        return getattr(self, k)
+
+    def get(self, k, default=None):
+        return getattr(self, k, default)
+
+
+def data_source(conn: sqlite3.Connection) -> str:
+    """전 종목 표(market_daily, 토스)가 있으면 그것, 없으면 테마 종목 표(daily, 한국투자증권)."""
+    return "market_daily" if conn.execute("SELECT 1 FROM market_daily LIMIT 1").fetchone() else "daily"
+
+
+def load_series(conn: sqlite3.Connection, min_days: int = 260, table: str = None) -> dict:
+    table = table or data_source(conn)
+    assert table in ("daily", "market_daily")
+    out, dates = {}, {}
+    for r in conn.execute("SELECT code, date, open, high, low, close, value FROM %s ORDER BY code, date" % table):
         if not r["open"] or not r["close"]:
             continue
-        out.setdefault(r["code"], []).append({"date": r["date"], "open": r["open"], "high": r["high"], "low": r["low"], "close": r["close"], "value": r["value"] or 0})
+        d = dates.setdefault(r["date"], r["date"])
+        out.setdefault(r["code"], []).append(Bar(d, r["open"], r["high"] or r["open"], r["low"] or r["open"], r["close"], r["value"] or 0))
     return {c: b for c, b in out.items() if len(b) >= min_days}
 
 
@@ -55,12 +77,15 @@ def load_specs(paths: list) -> list:
 def build(conn: sqlite3.Connection, out_dir: Path, paths: list = None) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     specs = load_specs(paths or [])
-    series = load_series(conn)
+    table = data_source(conn)
+    series = load_series(conn, table=table)
     if not series:
-        log("하루봉 과거 시험: 일봉이 없어요 (python3 -m stocklab backfill 먼저)")
+        log("하루봉 과거 시험: 일봉이 없어요. 전 종목 일봉을 먼저 받으세요: python3 -m stocklab marketdaily (토스증권 키, 처음 한 번 30분~1시간)")
         return {}
+    log("하루봉 과거 시험: %s 종목 %d개 (%s)" % ("전 종목(토스)" if table == "market_daily" else "테마 종목", len(series), table))
     n_tests = count_tests(out_dir, specs)
     names = {r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM stocks")}
+    names.update({r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM market_stocks")})
     results, rows = {}, []
     for spec in specs:
         res = bt.run(spec, series)
@@ -75,12 +100,13 @@ def build(conn: sqlite3.Connection, out_dir: Path, paths: list = None) -> dict:
         w.writerows(rows)
     days = sorted({b["date"] for bars in series.values() for b in bars})
     doc = {"made_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "stocks": len(series), "from": days[0], "to": days[-1],
-           "cost": bt.COST, "n_tests": n_tests, "survivorship_free": False, "results": results}
+           "source": table, "cost": bt.COST, "n_tests": n_tests, "survivorship_free": False, "results": results}
     (out_dir / "dailybt_summary.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
     p = lambda x: "-" if x is None else "%+.2f%%" % x  # noqa: E731
     L = ["# 주식 하루봉 과거 시험", "",
          "- %s · 종목 %d개 · %s~%s · 비용 %.2f%% · 지금까지 시험한 규칙표 %d개 (운 보정 t 기준 %.2f)" % (doc["made_at"], doc["stocks"], doc["from"], doc["to"], bt.COST, n_tests, bt.t_needed(n_tests)),
-         "- ⚠ 상장 폐지 종목 빠짐 (stocklab 은 지금 있는 종목만) → 결과가 실제보다 좋게 나올 수 있어요.",
+         "- 자료: %s" % ("코스피·코스닥 보통주 전부 (토스증권 수정주가 일봉, 거래대금은 토스가 안 주면 종가×거래량 근사)" if table == "market_daily" else "stocklab 테마 종목만 (한국투자증권 일봉) — 시장 전체가 아니에요"),
+         "- ⚠ 상장 폐지 종목 빠짐 (지금 있는 종목만) → 결과가 실제보다 좋게 나올 수 있어요.",
          "- 신호는 그날 종가까지, 산 값은 다음 날 시가. 판정 (코인팀과 같은 기준): 거래 100번+ · 평균·앞·뒤 절반 > 0 · 대조군보다 나음 · 그냥 보유보다 돈이 더 불어남 · 운 보정 t.",
          "- 돈 배수 = 동시 보유 칸마다 같은 돈, 거래 순서대로 불림 (칸이 늘 차 있다고 본 근사 → 실제보다 클 수 있음).", "",
          "| 규칙표 | 거래 | 승률 | 비용 뺀 평균 | 앞 | 뒤 | 대조군 | 하락장 (거래·평균) | 보유일 | 돈 배수 vs 그냥 보유 | t / 기준 | 판정 |",

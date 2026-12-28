@@ -277,3 +277,50 @@ def build_events(conn: sqlite3.Connection, threshold: float, gap: int) -> None:
             )
         log(f"[{theme}] 이벤트 {len(found)}개 (대장주 +{threshold}% 이상, 첫 급등만)")
     conn.commit()
+
+
+# ---------------------------------------------------------------- 전 종목 일봉 (토스증권, 하루봉 과거 시험용)
+
+def collect_market_daily(conn: sqlite3.Connection, client, years: float, markets=("KOSPI", "KOSDAQ"), limit: int = 0) -> dict:
+    """코스피·코스닥 보통주 전부의 일봉을 market_daily 에 받는다. 끊겨도 다시 하면 이어서 (받은 종목은 최근 것만)."""
+    start_all = days_ago(int(365 * years))
+    stocks = []
+    for m in markets:
+        got = client.list_stocks(m)
+        log(f"전 종목 목록 {m}: {len(got)}개")
+        stocks.extend(got)
+    for s in stocks:
+        conn.execute("INSERT INTO market_stocks(code, name, market) VALUES(?,?,?) "
+                     "ON CONFLICT(code) DO UPDATE SET name=excluded.name, market=excluded.market", (s["code"], s["name"], s["market"]))
+    conn.commit()
+    if limit:
+        stocks = stocks[:limit]
+    saved, failed = 0, 0
+    for i, s in enumerate(stocks, 1):
+        row = conn.execute("SELECT MAX(d.date) hi, s.full_since fs FROM market_stocks s LEFT JOIN market_daily d ON d.code = s.code "
+                           "WHERE s.code=?", (s["code"],)).fetchone()
+        full = row["hi"] is None or not row["fs"] or row["fs"] > start_all
+        if full:
+            since = start_all  # 처음이거나 더 긴 기간을 원하면 처음부터 (겹치는 날은 덮어씀)
+        else:
+            since = (datetime.strptime(row["hi"], "%Y%m%d") - timedelta(days=7)).strftime("%Y%m%d")
+        try:
+            rows = client.daily(s["code"], since)
+        except Exception as e:  # 한 종목 실패는 건너뛰고 다음에 다시
+            failed += 1
+            log(f"일봉 실패 {s['name']}({s['code']}): {e}")
+            if getattr(e, "status", None) in (401, 403):
+                raise
+            continue
+        conn.executemany(
+            "INSERT OR REPLACE INTO market_daily(code, date, open, high, low, close, volume, value) VALUES(?,?,?,?,?,?,?,?)",
+            [(s["code"], r["date"], r["open"], r["high"], r["low"], r["close"], r["volume"], r["value"]) for r in rows])
+        if full:
+            conn.execute("UPDATE market_stocks SET full_since=? WHERE code=?", (start_all, s["code"]))
+        conn.commit()
+        saved += len(rows)
+        if i % 50 == 0 or i == len(stocks):
+            log(f"전 종목 일봉 {i}/{len(stocks)} — 이번에 {saved:,}개 저장, 실패 {failed}")
+    mark_run(conn, "marketdaily", config.now_kst().isoformat(), f"{len(stocks)}종목 {saved}개 실패 {failed}")
+    conn.commit()
+    return {"stocks": len(stocks), "saved": saved, "failed": failed}
