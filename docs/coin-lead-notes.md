@@ -23,7 +23,7 @@ a 통과 못 한 규칙 새로 안 사기 · b 과거 시험 보강 (생존 편�
 - 손실의 반복 원인: 관문 전 탈락 직원(1시간봉·큰손)의 −4~−5% 손절 = '전략'. 관문(a)으로 막혀 있음.
 
 ## 시험 대기 아이디어 (우선순위 순)
-1. **`coin_rsi2_dip_bull_1d` 업비트 결과 보기** (12/30 넣음, 노트북 업데이트 뒤 자동 시험). 통과하면 RETIRE 의 ifPassed 로 `coin_flow_bull_1d`(t 1.81)가 자동으로 나감.
+1. (12/30 결과) `coin_rsi2_dip_bull_1d` 업비트 **탈락** (976번 −0.42%) — 노트북이 시험 뒤 새로 안 사고 자동으로 끔. RETIRE ifPassed 는 발동 안 함 → 15명 그대로. 다음 근무에서 디지스트 0-4 에서 꺼졌는지만 확인.
 2. 신고가 추세 여러 기간 섞기 (20·40·60일 중 2개 이상): 규칙표에 '몇 개 이상' 조건 필요 (기능). 논문(Zarattini) 핵심.
 3. 움직임이 큰 코인은 적게 사기 (변동성으로 금액 조절, Zarattini). 모의 금액 고정 → 기능 필요. 2와 같이 만들면 논문 그대로에 가까워짐.
 4. ATR 따라가는 손절 + 4시간봉 모멘텀 (arXiv 2602.11708). 필요: ATR 지표·ATR 손절.
@@ -34,7 +34,18 @@ a 통과 못 한 규칙 새로 안 사기 · b 과거 시험 보강 (생존 편�
 ## 일하는 방식 (다음 돌아보기: 2027-01-04)
 - 검색어: "cryptocurrency momentum long-only transaction costs", "Quantpedia Bitcoin trend", "Donchian crypto net of fees", "cryptocurrency mean reversion daily long-only out-of-sample", "Bitcoin RSI(2) Connors 200-day filter backtest fees" (12/30), "Quantpedia crypto bear market cash filter" (12/30).
 - 거르기: 숫자 규칙 / 몇 년 이상 / 비용 포함 / 광고 아님 / 업비트 캔들로 시험 가능. 고전 규칙은 출처가 약해도 규칙만 가져와 직접 시험 (광고 숫자는 장부에 '안 믿음'으로).
-- 미리 시험: 세션에서 업비트 접속이 막힌다. `git clone --depth 1 https://github.com/prefire-resource/market-data` (바이낸스 현물 6개 코인 `spot/{SYM}USDT/{1h,4h,1d}`, 2017~) → 스크래치에 하네스(파일 읽기 → `addFeatures(c, tf, { btc: BTC 일봉 })` → `backtestStrategy`) 후 거래를 산 시각으로 앞(2023-12-20 전)·뒤 기간으로 나눔. 진짜 판정은 노트북 업비트.
+- **업비트 직접 시험 (12/30 부터, 사장님이 api.upbit.com 허용):** 스크래치에 아래 스크립트 → `node run.mjs <빈 폴더> <직원 id들>` → `<폴더>/backtest/coin_summary.json`. 노트북과 같은 함수라 결과가 같다 (20일 신고가 추세 679번 +8.06% 일치). 업비트 캔들 16개 코인·2200일, 일봉 2개 1~2분.
+  ```
+  import { writeFileSync, mkdirSync } from 'node:fs';
+  import { missingMembers } from '<repo>/cointrade/presets.mjs';
+  import { runBacktests } from '<repo>/cointrade/worker/src/backtest-cli.js';
+  const dir = process.argv[2]; const ids = process.argv.slice(3); mkdirSync(dir, { recursive: true });
+  writeFileSync(`${dir}/members.json`, JSON.stringify(missingMembers([], 0).filter((m) => ids.includes(m.id))));
+  console.log((await runBacktests({ dataDir: dir, log: () => {} })).message);
+  ```
+  새 규칙은 presets.mjs 에 넣기 **전에** 이렇게 업비트로 먼저 돌려 보고, 앞 기간(2023-12-20 전 산 거래)에서 고르고 뒤 기간으로 확인한 뒤 통과한 것만 넣는다.
+- (예전) 바이낸스 미리 시험: 업비트에 없는 자료(자본 유입·선물)가 필요할 때만.
+- (참고, 12/29까지) `git clone --depth 1 https://github.com/prefire-resource/market-data` (바이낸스 현물 6개 코인 `spot/{SYM}USDT/{1h,4h,1d}`, 2017~) → 스크래치에 하네스(파일 읽기 → `addFeatures(c, tf, { btc: BTC 일봉 })` → `backtestStrategy`) 후 거래를 산 시각으로 앞(2023-12-20 전)·뒤 기간으로 나눔. 진짜 판정은 노트북 업비트.
 - 고르는 순서: 앞 기간에서 '거래 100번 근처 + 앞·뒤 절반 플러스' 중 고르고 뒤 기간은 확인만. 전체가 더 좋아 보여도 안 바꾼다. 바꾼 조합 수는 `presets.mjs` `RULES_TRIED`.
 - **새 직원과 상한:** 재직 15명이면 새 전략을 넣을 때 `RETIRE` 에 `ifPassed: 새 id` 로 t 꼴찌를 같이 적는다 (새 직원이 업비트를 통과해 켜질 때만 나감, 12/30 기능).
 - 겹침 재기: 새 후보와 기존 직원의 '보유 코인·날' 겹침 비율을 본다 (12/30 RSI(2) vs 신고가 추세 43%). 같은 베팅을 또 뽑지 않으려고.
@@ -43,7 +54,7 @@ a 통과 못 한 규칙 새로 안 사기 · b 과거 시험 보강 (생존 편�
 
 ## 인원 (상한 15명)
 - 재직 15명: 일봉 8 (20일 신고가 추세·20일 신고가인 날만 보유 상승장만·볼린저 상단·4주 모멘텀·4주 모멘텀 상승장만·20일선·자본 유입 돌파 일봉·자본 유입 돌파 상승장만 일봉) + MACD 4시간봉 + 뉴스 6.
-- 대기: RSI(2) 되돌림 (업비트 통과하면 들어오고 자본 유입 돌파 · 상승장만 일봉이 나감).
+- RSI(2) 되돌림은 업비트 탈락 → 들어오지 않음 (노트북이 만들고 시험한 뒤 자동으로 끔).
 - 꺼진 직원: 과거 시험 탈락 다수 (다 판 뒤 자동), 12/29 RETIRE 3명. 아직 들고 있어 팔기만 하는 탈락 직원 4명 (RSI 반등·큰손 2·개미 겁).
 
 ## 지켜볼 것
@@ -52,6 +63,6 @@ a 통과 못 한 규칙 새로 안 사기 · b 과거 시험 보강 (생존 편�
 - 노트북 잠듦: 지난 3일 없음.
 
 ## 다음에 할 일 3가지
-1. 디지스트 0-3 에서 `coin_rsi2_dip_bull_1d` 업비트 결과 → 장부 6장·인원 (통과 시 `coin_flow_bull_1d` 꺼졌는지, 0-4 메모 '재직 15명' 확인).
+1. 새 규칙은 세션에서 업비트로 먼저 시험 (넣기 전에). 디지스트 0-4 메모 '재직(켜짐) 15명'·RSI(2) 꺼짐 확인.
 2. 대기 2·3번 기능 설계: '몇 개 이상' 조건 (entry.logic 에 `atLeast` 숫자) — 여러 기간 신고가 섞기를 규칙표로. 작게 만들고 미리 시험.
 3. 2027-01-04 일하는 방식 돌아보기 (7일): 3번 근무 동안 찾은 것 중 업비트 통과 비율, 미리 보기와 업비트 결과 차이를 정리해 미리 보기 기준을 고친다.
