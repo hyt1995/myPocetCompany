@@ -18,6 +18,7 @@ import { newDayRecord, recordTick, trackedSymbols } from '../../replay.mjs';
 import { reactLeaders, reactNeed, recordReact } from '../../react.mjs';
 import { KEEP_DAYS, appendFill, backfillReview, isBackfilled, keepFrom, loadDayFile, pruneReview, saveDayFile } from '../../review.mjs';
 import { verify } from '../../signing.mjs';
+import { marketWatch, reconnectOutcome, resubscribeDelayMs } from '../../listenwatch.mjs';
 import { checkConfig, config } from './config.js';
 import {
   addTrade,
@@ -31,6 +32,7 @@ import {
   onMembers,
   onPendingCommands,
   removePosition,
+  resetNetwork,
   saveAccount,
   saveLedger,
   savePosition,
@@ -55,6 +57,9 @@ let dayRec = null; // 오늘 장중 기록 (노트북 파일 data/review/days/{�
 const reviewDir = resolve(config.dataDir, 'review');
 const themeBookPath = resolve(config.dataDir, 'themebook.json');
 const recentErrors = [];
+// 리스너 감시 (../../listenwatch.mjs): 오류 나면 다시 붙이고, 장중 현황판이 오래되면 연결을 다시 한다
+const listen = { unsub: {}, failures: {}, retry: {}, reconnects: 0, lastReconnectAt: 0, lastOutcome: null };
+let commandsBusy = 0; // 명령 처리 중엔 연결을 끊지 않는다 (실제 주문 확인 중 끊기지 않게)
 
 function noteError(where, err) {
   const e = { at: Date.now(), where, message: String(err?.message || err).slice(0, 300) };
@@ -177,6 +182,7 @@ async function runTick(why = 'timer', onlyIds = null) {
     const s = await sessionToday(nowMs);
     if (!s.open) return;
     if (t.minutes < 9 * 60 + 5 || t.minutes > 15 * 60 + 15) return;
+    if (why !== 'news') await watchMarket(nowMs, s);
 
     const list = [...members.values()].filter((m) => m.rulesOk && (!onlyIds || onlyIds.includes(m.id)));
     if (dayRec?.day !== t.date) dayRec = await openDay(t.date);
@@ -661,6 +667,15 @@ async function resetPaper(c) {
 }
 
 async function handleCommand(id) {
+  commandsBusy += 1;
+  try {
+    await handleCommandInner(id);
+  } finally {
+    commandsBusy -= 1;
+  }
+}
+
+async function handleCommandInner(id) {
   let c;
   try {
     c = await claimCommand(id);
@@ -684,6 +699,86 @@ async function handleCommand(id) {
     await finishCommand(id, { status: 'failed', error: String(err.message).slice(0, 400) }).catch(() => {});
   }
 }
+
+// ---------------------------------------------------------------- 리스너 (직원·시장 현황판·명령)
+// 12/29: 리스너가 오류로 끝나면 다시 붙이는 코드가 없었고, 오류 없이 조용히 멈출 수도 있다 → 하루 거래 0.
+// 오류 → 1·2·4…15분 뒤 다시 붙임. 장중 현황판이 25분 넘게 오래되면 Firestore 연결을 다시 (20분에 한 번까지).
+
+function onMembersList(list) {
+  members.clear();
+  for (const m of list) {
+    const v = validateRules(m.rules);
+    if (!v.ok) log(`[${m.name}] 규칙표 검사 실패 → 실행 안 함: ${v.problems.join(' ')}`);
+    members.set(m.id, { ...m, rules: v.rules, rulesOk: v.ok, paperCash: Number(m.paperCash) || 10_000_000 });
+  }
+  log(`직원 ${list.length}명 (자동 모의매매 켜짐 ${list.filter((m) => m.active).length}명)`);
+}
+
+function onMarketDoc(k, d) {
+  const prevAt = market[k]?.at;
+  market[k] = d;
+  listen.failures.market = 0;
+  if (k === 'brief' && d) addBriefToBook(d);
+  // 새 뉴스 속보 신호 → 뉴스 직원만 바로 판단 (5분 판단과 겹치면 runTick 이 알아서 건너뜀)
+  if (k === 'news' && d?.at && d.at !== prevAt) {
+    const ids = [...members.values()].filter((m) => m.rulesOk && m.active && m.rules.universe.source === 'news_flash').map((m) => m.id);
+    if (ids.length) runTick('news', ids).catch((e) => noteError('뉴스 즉시 판단', e));
+  }
+}
+
+const LISTENERS = {
+  members: { label: '직원 리스너', start: (onErr) => onMembers(onMembersList, onErr) },
+  market: { label: '시장 현황판 리스너', start: (onErr) => onMarket(onMarketDoc, onErr) },
+  // 명령은 claimCommand 트랜잭션(pending → running)이라 다시 붙여서 같은 명령이 또 와도 두 번 실행되지 않는다
+  commands: { label: '명령 리스너', start: (onErr) => onPendingCommands((id) => handleCommand(id), onErr) },
+};
+
+function subscribe(name) {
+  const L = LISTENERS[name];
+  clearTimeout(listen.retry[name]);
+  try {
+    listen.unsub[name]?.();
+  } catch {
+    /* 이미 끝난 리스너 */
+  }
+  let failed = false;
+  listen.unsub[name] = L.start((err) => {
+    if (failed) return; // 시장 현황판은 문서 3개라 오류가 여러 번 올 수 있음 → 한 번만 다시 붙임
+    failed = true;
+    listen.failures[name] = (listen.failures[name] || 0) + 1;
+    const wait = resubscribeDelayMs(listen.failures[name]);
+    noteError(L.label, `${err?.message || err} → ${Math.round(wait / 60000)}분 뒤 다시 붙임`);
+    listen.retry[name] = setTimeout(() => subscribe(name), wait);
+  });
+}
+
+async function watchMarket(nowMs, s) {
+  const w = marketWatch({ stockAt: market.stock?.at, nowMs, open: s.open, lastReconnectAt: listen.lastReconnectAt });
+  if (!w.reconnect || commandsBusy) return;
+  const beforeAt = market.stock?.at || null;
+  listen.lastReconnectAt = nowMs;
+  listen.reconnects += 1;
+  log(`[리스너] 현황판 자료가 ${w.ageMin ?? '?'}분 전 것 → Firestore 연결 다시`);
+  try {
+    await resetNetwork();
+  } catch (err) {
+    noteError('연결 다시', err);
+  }
+  for (const name of Object.keys(LISTENERS)) subscribe(name);
+  for (let i = 0; i < 40 && (market.stock?.at || null) === beforeAt; i += 1) await new Promise((r) => setTimeout(r, 250)); // 최대 10초 기다림
+  const out = reconnectOutcome({ beforeAt, afterAt: market.stock?.at || null, nowMs: Date.now() });
+  listen.lastOutcome = { at: Date.now(), ...out };
+  noteError('시장 현황판 리스너', out.message); // 상태 문서 errors → 디지스트 4장
+}
+
+const listenStatus = () => ({
+  stockAt: market.stock?.at || null,
+  briefAt: market.brief?.at || null,
+  newsAt: market.news?.at || null,
+  reconnects: listen.reconnects,
+  lastReconnectAt: listen.lastReconnectAt || null,
+  lastOutcome: listen.lastOutcome,
+});
 
 // ---------------------------------------------------------------- 시작
 
@@ -719,35 +814,12 @@ async function main() {
   await backfillOnce().catch((err) => noteError('예전 원자료 옮기기', err));
   await initThemeBook().catch((err) => noteError('테마 사전', err));
 
-  onMembers(
-    (list) => {
-      members.clear();
-      for (const m of list) {
-        const v = validateRules(m.rules);
-        if (!v.ok) log(`[${m.name}] 규칙표 검사 실패 → 실행 안 함: ${v.problems.join(' ')}`);
-        members.set(m.id, { ...m, rules: v.rules, rulesOk: v.ok, paperCash: Number(m.paperCash) || 10_000_000 });
-      }
-      log(`직원 ${list.length}명 (자동 모의매매 켜짐 ${list.filter((m) => m.active).length}명)`);
-    },
-    (err) => noteError('직원 리스너', err),
-  );
-  onMarket(
-    (k, d) => {
-      const prevAt = market[k]?.at;
-      market[k] = d;
-      if (k === 'brief' && d) addBriefToBook(d);
-      // 새 뉴스 속보 신호 → 뉴스 직원만 바로 판단 (5분 판단과 겹치면 runTick 이 알아서 건너뜀)
-      if (k === 'news' && d?.at && d.at !== prevAt) {
-        const ids = [...members.values()].filter((m) => m.rulesOk && m.active && m.rules.universe.source === 'news_flash').map((m) => m.id);
-        if (ids.length) runTick('news', ids).catch((e) => noteError('뉴스 즉시 판단', e));
-      }
-    },
-    (err) => noteError('시장 현황판 리스너', err),
-  );
-  onPendingCommands((id) => handleCommand(id), (err) => noteError('명령 리스너', err));
+  subscribe('members');
+  subscribe('market');
+  subscribe('commands');
 
   await saveStatus({ startedAt: Date.now(), live: liveStatus(), errors: [] });
-  setInterval(() => saveStatus({ live: liveStatus(), lastTick, session, errors: recentErrors }).catch((e) => log('신호 실패:', e.message)), config.heartbeatMs);
+  setInterval(() => saveStatus({ live: liveStatus(), lastTick, session, errors: recentErrors, listen: listenStatus() }).catch((e) => log('신호 실패:', e.message)), config.heartbeatMs);
   scheduleTicks();
   scheduleExitChecks();
   log(`주식 매매 프로그램 시작. 실제 주문 ${config.live.enabled ? '켜짐' : '꺼짐'}.`);

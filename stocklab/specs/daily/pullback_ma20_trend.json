@@ -1,0 +1,16 @@
+{
+  "id": "pullback_ma20_trend",
+  "name": "상승 추세 20일선 눌림목",
+  "kind": "swing",
+  "source": "고전 눌림목 (추세 중 이동평균 되돌림). 팀장 노트 시험 대기 3번. 한국 근거: 유가증권시장 가격 모멘텀 유의(한국자료분석학회지 24(6) 2022) + 단기 반전이 강함(KAIST 2024) → '긴 추세 + 짧은 되돌림'. 보고된 비용 뒤 성과 없음 → 우리 0.43%로 직접 시험",
+  "universe": { "min_value": 5000000000, "min_price": 3000 },
+  "entry": { "all": [
+    { "type": "ma_order", "fast": 20, "slow": 60 },
+    { "type": "near_high", "n": 120, "gte": 0.85 },
+    { "type": "near_ma", "n": 20, "within": 2 },
+    { "type": "ret", "n": 5, "min": -10, "max": -2 }
+  ] },
+  "rank": { "by": "near_high", "order": "desc" },
+  "exit": { "tp": 10, "sl": 6, "max_days": 15, "below_ma": 60 },
+  "portfolio": { "max_positions": 10, "max_new_per_day": 3 }
+}

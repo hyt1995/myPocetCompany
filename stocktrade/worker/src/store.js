@@ -5,7 +5,9 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  disableNetwork,
   doc,
+  enableNetwork,
   getDocs,
   getFirestore,
   limit,
@@ -71,6 +73,12 @@ export async function loadRecentBriefs(sinceMs, max) {
   // 최근 것부터 max 개 → 오래된 순으로 돌려준다 (사전에 차례로 더하게)
   const snap = await getDocs(query(collection(db, MARKET_DOCS.briefsCol), where('at', '>=', sinceMs), orderBy('at', 'desc'), limit(max)));
   return snap.docs.map((d) => ({ id: d.id, at: d.data().at, stock: { themes: d.data().stock?.themes || [] } })).reverse();
+}
+
+// 리스너가 조용히 멈췄을 때 (12/29): Firestore 연결을 끊었다 다시 열면 모든 리스너가 새 연결로 다시 받는다 (첫 읽기만, 주기적 읽기 아님).
+export async function resetNetwork() {
+  await disableNetwork(db);
+  await enableNetwork(db);
 }
 
 export function onMarket(handler, onError) {

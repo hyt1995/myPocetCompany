@@ -1,0 +1,14 @@
+{
+  "id": "rsi2_dip_ma200",
+  "name": "200일선 위 RSI(2) 과매도 반등",
+  "kind": "short",
+  "source": "Connors & Alvarez 'Short Term Trading Strategies That Work' (2008) RSI(2) — 미국 1995~2007, 원 시험은 비용 없음·자료 꿰맞추기 보정 없음 (CXO Advisory 평: 판단 보류). 한국은 단기 반전이 강하다는 연구(KAIST 2024)가 있어 거래 많은 종목만 0.43% 비용으로 직접 시험. 원래 팔기(종가가 5일선 위)는 칸이 없어 +5%/5일로 대신",
+  "universe": { "min_value": 10000000000, "min_price": 5000 },
+  "entry": { "all": [
+    { "type": "above_ma", "n": 200 },
+    { "type": "rsi", "n": 2, "min": null, "max": 10 }
+  ] },
+  "rank": { "by": "value", "order": "desc" },
+  "exit": { "tp": 5, "sl": 8, "max_days": 5 },
+  "portfolio": { "max_positions": 10, "max_new_per_day": 3 }
+}

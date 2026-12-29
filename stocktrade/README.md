@@ -19,6 +19,7 @@
 | `setups.mjs` | 사는 순간: 시가 범위 돌파(ORB) — 토스 1분봉 → 5분봉, 범위 고가 위에서 끝난 첫 봉 (`orbSignal`). day-trader-skill-kr(MIT) 진입 타이머를 옮김, 출처 `THIRD_PARTY_NOTICES.md` (순수 함수) |
 | `exits.mjs` | 사기 전에 정하는 청산 계획: 시가 범위 중간값·저가 손절, 위험의 R배 목표, 호가 단위, 수수료·매도세 뺀 손익비 (`exitPlan`). day-trader-skill-kr(MIT) trader-kr-exit 를 옮김 (순수 함수) |
 | `risk.mjs` | 사기 직전 위험 점검: 토스 종목 정보·유의사항 → 항상 막음(거래정지·정리매매·VI·상태 모름) / 유의사항(excludeWarnings). day-trader-skill-kr(MIT) trader-kr-risk 를 옮김 (순수 함수) |
+| `listenwatch.mjs` | 리스너 감시 (12/29): 장중(09:20~15:15) 현황판 자료가 25분 넘게 오래되면 Firestore 연결 다시(20분에 한 번까지), 결과를 상태 errors 에. 리스너 오류 → 1·2·4…15분 뒤 다시 붙임 (순수 함수, 노트북 `worker/src/index.js` 가 씀) |
 | `review.mjs` | 개선 루프 원자료 노트북 파일 (하루 기록·모의 체결, 14일, 처음 옮기기, 직원 요약) |
 | `laptop.mjs` | 노트북 프로그램용 공개 입구 (Firebase 없음) — improve/agent 가 `improve/core/laptop.mjs` 로 가져감 |
 | `replay.mjs` | 장중 하루 기록(`recordTick`) → 규칙표를 바꿔 다시 돌려 보기(`replayRules`, 같은 엔진), 실제와 맞는 정도(`replayFidelity`), 놓친 기회(`missedReport`) (순수 함수) |
@@ -137,3 +138,11 @@ pm2 save
 - 토스 호출: 쌍둥이가 살펴볼 종목(원본과 같은 현황판 후보, 사는 시간 안·보유 안 한 것)만 1분봉. ORB 직원(후보 위 5개)과 대부분 겹쳐 보통 추가 0.
 - 하루 기록: 범위가 없는 신호(vwap·vol)는 `setups.{이름}.{종목}.ok = [판단 번호]` (신호가 맞았던 판단) → 다시 돌려 보기가 그 판단에서만 신호로 씀. 이날부터 vol 직원도 다시 돌려 볼 수 있다 (예전 날짜는 '분봉 자료 없음').
 - 효과 재기: 디지스트 **0-E 쌍둥이 vs 원본** (개선 루프 `twinBoard`, 쌍둥이가 생긴 뒤 산 거래만 둘 다 셈, 차이 = 쌍둥이 거래당 평균 − 원본). 체결 `context.setup` = `{ kind: 'vwap2', vwap, pctAbove, barStartMin, ageMin }`.
+
+## 리스너 감시 (2026-12-29 저녁, 주식팀장, `listenwatch.mjs`)
+- 12/29 장 운영일: mpc-market 은 현황판을 하루 40번쯤 썼는데 mpc-stock 이 받은 현황판·AI 분석이 어제 것에서 멈춤 → 직원 거의 전부 '현황판 자료가 #분보다 오래돼서'로 **거래 0**.
+- 원인 후보: Firestore 리스너가 ① 오류로 끝나면 다시 붙이는 코드가 없었음 ② 네트워크가 바뀌면 오류 없이 조용히 멈출 수 있음.
+- 고침: 리스너 3개(직원·현황판·명령) 오류 → 다시 붙임. 5분 판단 때 장중 현황판이 25분 넘게 오래되면 `disableNetwork`→`enableNetwork` + 다시 붙임 (20분에 한 번, 명령 처리 중엔 안 함). 최대 10초 새 자료를 기다려 그 판단부터 씀.
+  결과 문장(리스너 멈춤이었음 / mpc-market 이 안 씀)을 상태 errors 에 → 디지스트 4장. 상태 문서 `listen` 칸에 받은 자료 시각·다시 연결 횟수.
+- 명령 리스너를 다시 붙여 같은 명령이 또 와도 `claimCommand` 트랜잭션(pending → running)이라 두 번 실행되지 않는다 (재전송 없음 그대로).
+- 읽기: 주기적 읽기 없음. 다시 연결할 때 리스너 첫 읽기만 (직원 문서 수 + 3), 장중 최대 18번.
