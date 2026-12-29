@@ -10,6 +10,7 @@ const WIDE = [...MAJOR, 'TRX', 'DOT', 'BCH', 'ETC', 'SUI', 'NEAR', 'HBAR', 'XLM'
 const rules = (timeframe, conditions, exit) => ({ coins: WIDE, timeframe, entry: { logic: 'all', conditions }, exit });
 const x = (name, op, value) => ({ indicator: name, op, value });
 const aboveEma = (period) => ({ indicator: 'price', op: '>', value: { indicator: 'ema', params: { period } } });
+const aboveSma = (period) => ({ indicator: 'price', op: '>', value: { indicator: 'sma', params: { period } } });
 const chgPct = (lookbackBars, op, value) => ({ indicator: 'price_change_pct', params: { lookbackBars }, op, value });
 const bull = x('btc_trend', '>', 0);
 const breakUp = x('breakout', 'crosses_above', 0);
@@ -21,7 +22,7 @@ const sellOnBad = (min) => ({ logic: 'any', conditions: [x('news_bad_min', '<=',
 const sellAt9 = { logic: 'any', conditions: [x('day_hour', '>=', 24)] }; // 다음 날 오전 9시
 
 // 지금까지 시험해 본 규칙·숫자 조합의 수 (docs/STRATEGY_BOOK.md 와 같이 고친다). 많이 시험할수록 우연히 좋아 보이는 것이 섞이므로 운 보정 기준이 올라간다
-export const RULES_TRIED = 56;
+export const RULES_TRIED = 60; // 12/30 RSI(2) 되돌림 4개 더함
 
 // 팀장이 내보내는 직원 (재직 상한 15명, 사장님 지시 2026-12-29). 노트북 mpc-coin 이 들고 있는 것이 없을 때 한 번만 끈다 (active: false + retiredAt·retiredWhy).
 //   사장님이 사이트에서 다시 켜면 다시 끄지 않는다. 과거 시험 '탈락' 직원은 여기 없어도 다 판 뒤 자동으로 끈다 (paper.mjs retireList).
@@ -30,6 +31,8 @@ export const RETIRE = [
   { id: 'coin_oi_break_4h', why: '재직 상한 15명 — 통과자 중 운 보정 t 가장 낮음 (1.14), 선물 자료가 1년뿐이라 2022 하락장 시험 못 함' },
   { id: 'coin_flow_cool_4h', why: '재직 상한 15명 — 통과자 중 t 두 번째로 낮음 (1.70). 같은 규칙의 6년 시험(자본 유입 돌파 4시간봉)은 그냥 보유를 못 이겨 탈락, 이것은 김프 자료가 2.5년뿐이라 통과' },
   { id: 'coin_break_4h', why: '재직 상한 15명 — 비교 대상(자본 유입 돌파 4시간봉)이 탈락해 비교할 것이 없음, t 1.83' },
+  // 12/30: 새 직원 RSI(2) 되돌림이 업비트 과거 시험을 통과해 켜지면(16명) t 꼴찌를 내보낸다. 통과 못 하면 그대로 15명.
+  { id: 'coin_flow_bull_1d', ifPassed: 'coin_rsi2_dip_bull_1d', why: '재직 상한 15명 — 새 직원(RSI(2) 되돌림) 통과로 자리 비움. 재직 중 운 보정 t 가장 낮음 (1.81, 업비트 12/30 시험), 최근 1년 −3.17%, 같은 규칙에 상승장 조건만 더한 자본 유입 돌파(일봉)가 남아 있음' },
 ];
 
 // 급증 코인 전략 (업비트 전체에서 5분마다 찾은 코인, 5분봉)
@@ -152,6 +155,13 @@ export const PRESETS = [
     rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }, bull], { stopLossPct: 20, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'donchian_high', params: { period: 20 } } }, x('btc_trend', '<', 0)] }) },
   { id: 'coin_donchian20_1d', group: '추세', name: '20일 신고가 추세 (일봉)', why: '종가가 20일 중 가장 높으면 사고, 20일 종가의 최고·최저 가운데 아래로 내려가면 판다. 몇 주씩 드는 스윙.',
     rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }], { stopLossPct: 20, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'donchian_mid', params: { period: 20 } } }] }) },
+  // 2026-12-30 코인팀장: 오르는 코인이 잠깐 많이 빠진 날 사서 되돌면 판다 (단타, 보통 3~6일). 일봉 추세 직원들과 다른 베팅 (보유일 겹침 43%).
+  //   출처: Larry Connors RSI(2) (고전) · setup4alpha "this is how an algorithmic crypto realtest" (50일선 위 + RSI(2) 30 아래, RSI(2) 80 위에 팜, 바이낸스 선물 일봉).
+  //   바이낸스 현물 6개 코인 미리 보기: 앞 기간(2020-12~2023-12)에서 4개(200일선+RSI2<10 / 50일선+RSI2<30, 각각 상승장만 있고 없고) 중 고름 —
+  //   상승장 조건 없는 2개는 앞 기간 뒤 절반이 마이너스, 남은 2개 중 거래 많고 t 높은 50일선 쪽 → 뒤 기간 215번 +0.55% (+0.51/+0.58). 2022 하락장은 쉼(0번).
+  //   바이낸스 기준 그냥 보유는 못 이김 (2021 강세장) → 업비트 시험에서 통과해야 산다.
+  { id: 'coin_rsi2_dip_bull_1d', group: '되돌림', name: 'RSI(2) 되돌림 · 상승장만 (일봉)', why: '50일선 위에 있는 코인의 RSI(2)가 30 아래로 빠진 날 사고, RSI(2)가 80 위로 되돌면 판다. 비트코인이 200일선 위일 때만. 손절 10%, 최대 10일.',
+    rules: rules('1d', [aboveSma(50), { indicator: 'rsi', params: { period: 2 }, op: '<', value: 30 }, bull], { stopLossPct: 10, maxHoldHours: 240, logic: 'any', conditions: [{ indicator: 'rsi', params: { period: 2 }, op: '>', value: 80 }] }) },
   // ---- 자본 유입 (바이낸스 현물 시장가 매수 비중)
   { id: 'coin_break_1h', group: '자본', control: true, name: '고점 돌파만 (1시간봉, 비교용)', why: '자본 유입 조건이 값을 하는지 재는 기준.',
     rules: rules('1h', [breakUp], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 72 }) },
