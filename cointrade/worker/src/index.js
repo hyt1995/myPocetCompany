@@ -2,7 +2,7 @@
 //
 //   전략      Firestore mpc_coin_members 를 리스너로 → data/members.json. 기본 직원이 없으면 만들어 넣는다.
 //             바뀌면 바로: 그 전략만 과거 시험 → 통과하면 모의매매 시작 (과거 자료가 없는 뉴스·급증은 바로 시작)
-//   매일 05:20 전체 과거 시험 · 05:50 급증 전략 과거 시험(5분봉 받기는 계산 줄 밖에서, 계산만 줄 안에서) · 15분마다 모의매매 계산 · 매시간 :08 오른 코인 분석 · 5분마다 급증 코인 찾기 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
+//   1분마다 보유 중 손절·익절 확인 (watch.js, 닿으면 모의 계산 한 번 더) · 매일 05:20 전체 과거 시험 · 05:50 급증 전략 과거 시험(5분봉 받기는 계산 줄 밖에서, 계산만 줄 안에서) · 15분마다 모의매매 계산 · 매시간 :08 오른 코인 분석 · 5분마다 급증 코인 찾기 · 3분마다 외국 뉴스(새 기사가 있으면 11분 뒤 모의 계산) (모두 자식 프로세스: 오래 걸려도 주문이 안 밀림)
 //   실제 주문  사장님 버튼 → 서명된 명령 → upbit/ (기본 꺼짐)
 // AI 를 쓰지 않는다.
 
@@ -22,10 +22,12 @@ import { moversPath } from './movers-cli.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
 import { FULL_BACKTEST_AT, MOVERS_MINUTE, NEWS_EVERY_MS, PAPER_MINUTES, SURGE_BT_AT, SURGE_EVERY_MS, fullDue, msUntilKst, msUntilMinute, msUntilStep, surgeFetchDue, waitUntil } from './schedule.js';
-import { createMembers, initDb, mergeDoc, onMembers, putDoc, upgradeMember } from './store.js';
+import { createMembers, initDb, mergeDoc, onMembers, putDoc, retireMember, upgradeMember } from './store.js';
 import { surgeBtPaths } from './surge-backtest-cli.js';
 import { surgePath } from './surge-cli.js';
+import { runWatch } from './watch.js';
 import { surgeCalcDue } from '../../surgebt.mjs';
+import { WATCH_EVERY_MS } from '../../watch.mjs';
 import { startOrders } from './upbit/index.js';
 
 const problems = configProblems();
@@ -73,7 +75,21 @@ const enqueue = (name, fn) => {
   tail = tail.then(fn).then(publish).catch((e) => log(`${name} 오류: ${e.message}`));
   return tail;
 };
-const paper = (why) => run('paper', 'paper-cli.js', [], 10, why);
+// 내보낼 직원 (모의 결과 retire, 들고 있는 것이 없을 때) → Firestore 에 한 번만 끈다. 한 기록은 data/retired.json
+const retiredPath = resolve(DATA_DIR, 'retired.json');
+async function retireDue() {
+  const done = readJson(retiredPath, {});
+  const list = (readJson(F.paper, null)?.retire || []).filter((r) => !done[r.id]);
+  for (const r of list) {
+    try {
+      const did = await retireMember(r);
+      done[r.id] = { at: Date.now(), did, why: r.why };
+      writeJson(retiredPath, done);
+      if (did) log(`직원 내보냄: ${r.name || r.id} — ${r.why}`);
+    } catch (e) { log(`직원 내보내기 오류 (${r.id}): ${e.message}`); }
+  }
+}
+const paper = async (why) => { const r = await run('paper', 'paper-cli.js', [], 10, why); if (r.ok) await retireDue(); return r; };
 async function backtest(why) { // 했으면 true
   if (fullDue({ fullAt: readJson(F.backtest, null)?.full_at || 0, lastFailAt: runs.backtest?.ok === false ? runs.backtest.at : 0, now: Date.now() })) await run('backtest', 'backtest-cli.js', [], 40, why);
   else if (staleMembers(loadMembers(DATA_DIR), readJson(F.backtest, null)).length) await run('backtest', 'backtest-cli.js', ['--stale'], 40, why);
@@ -171,6 +187,29 @@ const findSurge = async () => {
 };
 findSurge();
 every(() => msUntilStep(SURGE_EVERY_MS, Date.now()), findSurge);
+
+// 보유 중 손절·익절 1분 확인 (watch.js): 닿으면 기록하고 모의 계산을 바로 한 번. 공개 시세만, 주문 없음.
+//   1분마다라 runs.json 에는 결과가 바뀔 때(실패↔성공, 판 것이 있을 때)만 쓴다.
+let watchBusy = false;
+const watchTick = async () => {
+  if (watchBusy) return;
+  watchBusy = true;
+  try {
+    const r = await runWatch();
+    const ok = r.problems.length === 0 || r.problems.length < r.checked;
+    if (r.fired.length) {
+      for (const e of r.fired) log(`1분 확인: ${e.id} ${e.symbol} ${e.reason} (${e.price}, 계획 ${e.level})`);
+      paperOnly('1분 손절·익절 확인');
+    }
+    if (r.fired.length || runs.watch?.ok !== ok) {
+      runs = { ...runs, watch: { at: Date.now(), ok, trigger: '1분마다', message: ok ? `보유 ${r.checked}개 확인${r.fired.length ? ` · 판 것 ${r.fired.length}개` : ''}` : `업비트 시세 못 받음: ${r.problems[0]}` } };
+      writeJson(F.runs, runs);
+    }
+  } catch (e) {
+    if (runs.watch?.ok !== false) { runs = { ...runs, watch: { at: Date.now(), ok: false, trigger: '1분마다', message: e.message.slice(0, 300) } }; writeJson(F.runs, runs); log(`1분 확인 오류: ${e.message}`); }
+  } finally { watchBusy = false; }
+};
+setTimeout(() => { watchTick(); setInterval(watchTick, WATCH_EVERY_MS); }, msUntilStep(WATCH_EVERY_MS, Date.now()) + 2000); // 분이 바뀐 2초 뒤
 
 let newsBusy = false;
 let newsPaper = null;

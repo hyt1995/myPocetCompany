@@ -54,8 +54,11 @@ export function runBacktest(rules, candles, opts = {}) {
 //   startAt: 이 시각 이후에 시작하는 봉(산 봉의 시가 시각 ≥ startAt)에서만 산다 — 앞쪽 봉은 지표 계산에만 쓴다. 기본은 처음부터.
 //   blocks: 거래소 경고(notices.mjs). 경고 중이면 안 사고, 들고 있으면 다음 봉에 판다. 과거 시험에는 자료가 없어 안 씀.
 //   noBuy: [{ from, to }] 이 동안은 새로 안 산다 (과거 시험을 통과 못 한 전략. 들고 있던 것은 규칙대로 판다).
-//   open: { symbol, entryAt, entry, bars, last, lastAt, net(지금 종가에 팔면, 비용 뺀 %) } | null
-export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', startAt = -Infinity, blocks = [], noBuy = [] } = {}) {
+//   exits: [{ entryAt, at, price, entry, reason }] 노트북이 1분마다 본 손절·익절 (모의 직원만, watch.mjs). 그 보유분은 봉 저가·고가 대신 이 값으로 판다.
+//     산 시각(entryAt)이 같은 보유분에만 쓴다. 노트북이 잠들어 기록이 없으면 봉 저가·고가 (과거 시험과 같은 계산).
+//   open: { symbol, entryAt, entry, bars, last, lastAt, high(앞 봉까지 최고가), net(지금 종가에 팔면, 비용 뺀 %) } | null
+//   pending: { symbol, entryAt } 마지막 봉에서 사는 조건이 맞아 지금 봉 시가에 산 것 (봉이 끝나야 거래로 잡힘 → 그 사이 1분 확인용)
+export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', startAt = -Infinity, blocks = [], noBuy = [], exits = [] } = {}) {
   const trades = [];
   const exit = rules.exit || {};
   const entry = rules.entry || {};
@@ -64,9 +67,9 @@ export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', sta
   let pos = null;
   let pendingExit = null; // 봉 종가에서 팔기로 정함 → 다음 봉 시가
 
-  const close = (i, price, reason) => {
+  const close = (i, price, reason, at = candles[i].time) => {
     trades.push({
-      symbol, entryAt: pos.at, exitAt: candles[i].time, entry: pos.price, exit: price,
+      symbol, entryAt: pos.at, exitAt: at, entry: pos.price, exit: price,
       bars: i - pos.i, reason, net: netPct(pos.price, price, cost),
     });
     pos = null;
@@ -82,7 +85,9 @@ export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', sta
       const trail = exit.trailingStopPct ? pos.high * (1 - exit.trailingStopPct / 100) : null;
       const stop = fixed == null ? trail : trail == null ? fixed : Math.max(fixed, trail);
       const take = exit.takeProfitPct ? pos.price * (1 + exit.takeProfitPct / 100) : null;
-      if (stop != null && c.low <= stop) close(i, Math.min(stop, c.open), stop === fixed ? '손절' : '따라가는 손절');
+      const seen = exits.length ? exits.find((e) => e.entryAt === pos.at && e.at < c.time + tfMs) : null;
+      if (seen) close(i, seen.price, seen.reason, seen.at);
+      else if (stop != null && c.low <= stop) close(i, Math.min(stop, c.open), stop === fixed ? '손절' : '따라가는 손절');
       else if (take != null && c.high >= take) close(i, Math.max(take, c.open), '익절');
       if (pos) pos.high = Math.max(pos.high, c.high);
     }
@@ -98,10 +103,22 @@ export function simulate(rules, candles, { cost = DEFAULT_COST, symbol = '', sta
     }
   }
   const last = candles.at(-1);
+  let pending = null;
+  if (last) {
+    const i = candles.length - 1;
+    const nextAt = last.time + tfMs; // 지금 도는(안 끝난) 봉
+    const seen = (at) => exits.find((e) => e.entryAt === at && e.at >= nextAt);
+    if (pos) { const e = seen(pos.at); if (e) close(i + 1, e.price, e.reason, e.at); } // 봉 수는 지금 봉까지 (봉이 끝난 뒤 계산과 같게)
+    else if (nextAt >= startAt && !noBuy.some((p) => nextAt >= p.from && (p.to == null || nextAt < p.to)) && !blockedAt(blocks, symbol, nextAt) && conditionsAt(candles, entry.conditions, entry.logic, cache, i)) {
+      pending = { symbol, entryAt: nextAt };
+      const e = exits.length ? seen(nextAt) : null;
+      if (e?.entry > 0) trades.push({ symbol, entryAt: nextAt, exitAt: e.at, entry: e.entry, exit: e.price, bars: 0, reason: e.reason, net: netPct(e.entry, e.price, cost) });
+    }
+  }
   const open = pos && last
-    ? { symbol, entryAt: pos.at, entry: pos.price, bars: candles.length - 1 - pos.i, last: last.close, lastAt: last.time, net: netPct(pos.price, last.close, cost) }
+    ? { symbol, entryAt: pos.at, entry: pos.price, bars: candles.length - 1 - pos.i, last: last.close, lastAt: last.time, high: pos.high, net: netPct(pos.price, last.close, cost) }
     : null;
-  return { trades, open };
+  return { trades, open, pending };
 }
 
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);

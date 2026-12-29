@@ -129,6 +129,7 @@ export function series(candles, spec) {
     case 'sma': return sma(closes, p.period);
     case 'ema': return ema(closes, p.period);
     case 'donchian_high': return highLow(closes, p.period).map((x) => x && x.hi);
+    case 'donchian_low': return highLow(closes, p.period).map((x) => x && x.lo);
     case 'donchian_mid': return highLow(closes, p.period).map((x) => x && (x.hi + x.lo) / 2);
     case 'rsi': return rsi(closes, p.period);
     case 'volume_change_pct': return volumeChangePct(candles.map((c) => c.volume), p.lookbackBars);

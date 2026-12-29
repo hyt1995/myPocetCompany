@@ -78,3 +78,11 @@ test('일정', () => {
   assert.equal(fullDue({ fullAt: at - 3 * H, now: at }), false);
   assert.equal(fullDue({ fullAt: 0, lastFailAt: at - H, now: at }), false);
 });
+
+test('최근 최저 종가(donchian_low): N봉 중 가장 낮은 종가, 규칙표 검사 통과', async () => {
+  const { series } = await import('../indicators.mjs');
+  const { validateRules } = await import('../rules.mjs');
+  const c = [5, 3, 4, 6, 2].map((close, i) => ({ time: i, open: close, high: close, low: close, close, volume: 1 }));
+  assert.deepEqual(series(c, { indicator: 'donchian_low', params: { period: 3 } }).slice(2), [3, 3, 2]);
+  assert.ok(validateRules({ coins: ['BTC'], timeframe: '1d', entry: { logic: 'all', conditions: [{ indicator: 'price', op: '<=', value: { indicator: 'donchian_low', params: { period: 10 } } }] }, exit: { stopLossPct: 5, maxHoldHours: 72 } }).ok);
+});

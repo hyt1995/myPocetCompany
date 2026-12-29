@@ -21,7 +21,16 @@ const sellOnBad = (min) => ({ logic: 'any', conditions: [x('news_bad_min', '<=',
 const sellAt9 = { logic: 'any', conditions: [x('day_hour', '>=', 24)] }; // 다음 날 오전 9시
 
 // 지금까지 시험해 본 규칙·숫자 조합의 수 (docs/STRATEGY_BOOK.md 와 같이 고친다). 많이 시험할수록 우연히 좋아 보이는 것이 섞이므로 운 보정 기준이 올라간다
-export const RULES_TRIED = 48;
+export const RULES_TRIED = 56;
+
+// 팀장이 내보내는 직원 (재직 상한 15명, 사장님 지시 2026-12-29). 노트북 mpc-coin 이 들고 있는 것이 없을 때 한 번만 끈다 (active: false + retiredAt·retiredWhy).
+//   사장님이 사이트에서 다시 켜면 다시 끄지 않는다. 과거 시험 '탈락' 직원은 여기 없어도 다 판 뒤 자동으로 끈다 (paper.mjs retireList).
+//   판정 전 꼴찌 = 과거 시험 운 보정 t 가 가장 낮은 것 (업비트 2026-12-29 04:03 시험).
+export const RETIRE = [
+  { id: 'coin_oi_break_4h', why: '재직 상한 15명 — 통과자 중 운 보정 t 가장 낮음 (1.14), 선물 자료가 1년뿐이라 2022 하락장 시험 못 함' },
+  { id: 'coin_flow_cool_4h', why: '재직 상한 15명 — 통과자 중 t 두 번째로 낮음 (1.70). 같은 규칙의 6년 시험(자본 유입 돌파 4시간봉)은 그냥 보유를 못 이겨 탈락, 이것은 김프 자료가 2.5년뿐이라 통과' },
+  { id: 'coin_break_4h', why: '재직 상한 15명 — 비교 대상(자본 유입 돌파 4시간봉)이 탈락해 비교할 것이 없음, t 1.83' },
+];
 
 // 급증 코인 전략 (업비트 전체에서 5분마다 찾은 코인, 5분봉)
 const surged = (min) => x('surge_min', '<=', min);
@@ -135,6 +144,12 @@ export const PRESETS = [
   },
   // 2026-12-28 코인팀장 채용 후보. 출처: Zarattini·Pagani·Barbon 2025 "Catching Crypto Trends" (SSRN 5209907).
   // 20·10·30·60·90일 중 앞 기간(2020-12~2023-12, 바이낸스 6개 코인)에서 거래 100번 넘고 앞·뒤 절반 플러스인 것 중 가장 나은 20일을 골라 뒤 기간에서 확인. 원문의 변동성별 금액 조절은 못 옮김
+  // 2026-12-29 코인팀장: 20일 신고가인 날만 들고 있기 + 비트코인 200일선 위일 때만 (단타, 보통 1~5일). 20일 신고가 추세의 '빨리 파는' 쌍둥이.
+  //   출처 Quantpedia "Trend-following and Mean-reversion in Bitcoin" (x일 최고가인 날만 보유, 짧은 기간이 가장 나음) + 하락장 쉬기.
+  //   바이낸스 6개 코인 미리 보기: 앞 기간(2020-12~2023-12)에서 10일·20일 중 20일을 고름 (뒤 절반 +0.3 vs +0.08, 낙폭 −26% vs −39%) → 뒤 기간 268번 +2.13%, 2.6배 vs 보유 1.2배.
+  //   앞 기간·전체는 그냥 보유(2021 강세장)를 못 이겨 바이낸스 기준 탈락. 업비트 시험에서 통과해야 산다.
+  { id: 'coin_maxday20_bull_1d', group: '하락장 쉬기', name: '20일 신고가인 날만 보유 · 상승장만 (일봉)', why: '종가가 20일 중 가장 높고 비트코인이 200일선 위면 사고, 신고가가 아닌 날이나 비트코인이 200일선 아래로 가면 다음 날 판다. 며칠씩 드는 단타.',
+    rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }, bull], { stopLossPct: 20, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'donchian_high', params: { period: 20 } } }, x('btc_trend', '<', 0)] }) },
   { id: 'coin_donchian20_1d', group: '추세', name: '20일 신고가 추세 (일봉)', why: '종가가 20일 중 가장 높으면 사고, 20일 종가의 최고·최저 가운데 아래로 내려가면 판다. 몇 주씩 드는 스윙.',
     rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }], { stopLossPct: 20, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'donchian_mid', params: { period: 20 } } }] }) },
   // ---- 자본 유입 (바이낸스 현물 시장가 매수 비중)
