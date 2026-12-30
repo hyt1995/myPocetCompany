@@ -146,5 +146,11 @@ test('내보낼 직원: 과거 시험 탈락(보류 아님)·팀장 목록, 들�
   const out = retireList({ members: [a, b, c, d, { ...a, id: 'x', active: false }], status, state, btSummary: summary, manual: [{ id: d.id, why: '상한' }] });
   assert.deepEqual(out.map((r) => r.id), [a.id, d.id], 'b 는 들고 있어서 나중에, c 는 보류');
   assert.match(out[0].why, /과거 시험 탈락: 평균 -1%/);
-  for (const r of RETIRE) assert.ok(PRESETS.some((p) => p.id === r.id), `없는 직원: ${r.id}`);
+  // ifPassed: 새 직원(c)이 통과했을 때만 d 를 내보낸다
+  const cond = [{ id: d.id, why: '상한', ifPassed: c.id }];
+  assert.deepEqual(retireList({ members: [c, d], status, state, btSummary: summary, manual: cond }).map((r) => r.id), [], 'c 가 보류면 d 는 그대로');
+  const passSum = { ...summary, strategies: { ...summary.strategies, [c.id]: { ...summary.strategies[c.id], verdict: { verdict: '통과', why: '' } } } };
+  assert.deepEqual(retireList({ members: [c, d], status, state, btSummary: passSum, manual: cond }).map((r) => r.id), [d.id], 'c 가 통과하면 d 를 내보냄');
+  assert.deepEqual(retireList({ members: [{ ...c, active: false }, d], status, state, btSummary: passSum, manual: cond }).map((r) => r.id), [], 'c 가 꺼져 있으면 그대로');
+  for (const r of RETIRE) assert.ok(PRESETS.some((p) => p.id === r.id) && (!r.ifPassed || PRESETS.some((p) => p.id === r.ifPassed)), `없는 직원: ${r.id}`);
 });

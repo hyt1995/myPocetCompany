@@ -75,12 +75,14 @@ export function syncRoster(state, members, now = Date.now(), gate = () => 'ok') 
 // 내보낼 직원 (재직 상한·과거 시험 탈락, 2026-12-29). 들고 있는 것이 없을 때만 (있으면 규칙대로 다 판 뒤).
 //   ① 과거 시험 '탈락'으로 새로 안 사는 직원 (보류는 아님) ② manual = presets.mjs RETIRE (팀장이 고른 직원)
 //   켜져 있는 직원만. 노트북이 Firestore 에 한 번만 끈다 (사장님이 다시 켜면 그대로 둔다).
+//   manual 의 ifPassed (2026-12-30): 그 새 직원이 켜져 있고 과거 시험을 '통과'했을 때만 내보낸다 (새 직원이 들어와 상한을 넘을 때만 자리를 비움)
 export function retireList({ members, status, state, btSummary, manual = [] }) {
   const empty = (id) => !(state?.members?.[id]?.last?.open?.length);
+  const passed = (id) => { const n = members.find((x) => x.id === id); return Boolean(n?.active) && btVerdictOf(btSummary, n) === '통과'; };
   const out = [];
   for (const m of members) {
     if (!m.active || !empty(m.id)) continue;
-    const pick = manual.find((r) => r.id === m.id);
+    const pick = manual.find((r) => r.id === m.id && (!r.ifPassed || passed(r.ifPassed)));
     if (pick) out.push({ id: m.id, name: m.name, why: pick.why });
     else if (status[m.id] === 'blocked' && btVerdictOf(btSummary, m) === '탈락') out.push({ id: m.id, name: m.name, why: `과거 시험 탈락: ${String(btOf(btSummary, m)?.verdict?.why || '').slice(0, 200)}` });
   }

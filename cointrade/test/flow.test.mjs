@@ -191,7 +191,7 @@ test('실행 전체: 과거 시험 → 모의, 전략을 고치면 그 전략만
   setV('a', '통과'); setV('b', '탈락');
   assert.equal((await runPaper({ ...o, now })).running, 1);
   const paper = JSON.parse(readFileSync(join(dataDir, 'coinpaper', 'summary.json'), 'utf8'));
-  assert.deepEqual(paper.status, { a: 'running', b: 'blocked' }); assert.match(paper.note, /새로 안 사는 직원 1명/);
+  assert.deepEqual(paper.status, { a: 'running', b: 'blocked' }); assert.match(paper.note, /새로 안 사는 직원 1명/); assert.match(paper.note, /재직\(켜짐\) 2명 · 지금 새로 사는 직원 1명/);
   setV('a', first.strategies.a.verdict.verdict);
   save([mk('a', 'BTC', 2), mk('b', 'ETH', 4, 2)]);
   asked.length = 0;

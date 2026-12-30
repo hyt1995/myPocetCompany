@@ -30,7 +30,9 @@ export async function runPaper({ now = Date.now(), dataDir = DATA_DIR, cost = DE
   // 멈춘 직원도 들고 있던 것을 다 팔 때까지는 계산한다
   const running = members.filter((m) => status[m.id] === 'running' || (stopped(m) && state.members[m.id] && !state.members[m.id].settled));
   const blockedNote = members.some(stopped) ? `과거 시험을 통과 못 해 새로 안 사는 직원 ${members.filter((m) => status[m.id] === 'blocked').length}명${members.some((m) => status[m.id] === 'waiting') ? ` · 과거 시험 기다리는 직원 ${members.filter((m) => status[m.id] === 'waiting').length}명` : ''}` : '';
-  const save = (note = '', problems = []) => writeJson(f.paper, paperSummary({ members, state, status, btSummary: bt, madeAt: kst(now), cost, note, problems, retire: retireList({ members, status, state, btSummary: bt, manual: RETIRE }) }));
+  // 재직 = 켜져 있는 직원 (디지스트 0-4 표에는 꺼진 직원의 예전 성적도 남아 있어 인원을 따로 적는다, 상한 15명)
+  const headNote = `재직(켜짐) ${members.filter((m) => m.active).length}명 · 지금 새로 사는 직원 ${members.filter((m) => status[m.id] === 'running').length}명`;
+  const save = (note = '', problems = []) => writeJson(f.paper, paperSummary({ members, state, status, btSummary: bt, madeAt: kst(now), cost, note: [headNote, note].filter(Boolean).join(' · '), problems, retire: retireList({ members, status, state, btSummary: bt, manual: RETIRE }) }));
   const wp = watchPaths(dataDir);
   if (!running.length) {
     const note = ['지금 도는 코인 모의 직원이 없어요', blockedNote].filter(Boolean).join(' · ');
