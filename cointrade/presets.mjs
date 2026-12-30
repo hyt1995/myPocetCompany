@@ -22,7 +22,7 @@ const sellOnBad = (min) => ({ logic: 'any', conditions: [x('news_bad_min', '<=',
 const sellAt9 = { logic: 'any', conditions: [x('day_hour', '>=', 24)] }; // 다음 날 오전 9시
 
 // 지금까지 시험해 본 규칙·숫자 조합의 수 (docs/STRATEGY_BOOK.md 와 같이 고친다). 많이 시험할수록 우연히 좋아 보이는 것이 섞이므로 운 보정 기준이 올라간다
-export const RULES_TRIED = 60; // 12/30 RSI(2) 되돌림 4개 더함
+export const RULES_TRIED = 64; // 12/30 RSI(2) 되돌림 4개, 12/31 MACD 일봉 확인 2·일봉 MACD·거래량 확인 신고가 4개 더함
 
 // 팀장이 내보내는 직원 (재직 상한 15명, 사장님 지시 2026-12-29). 노트북 mpc-coin 이 들고 있는 것이 없을 때 한 번만 끈다 (active: false + retiredAt·retiredWhy).
 //   사장님이 사이트에서 다시 켜면 다시 끄지 않는다. 과거 시험 '탈락' 직원은 여기 없어도 다 판 뒤 자동으로 끈다 (paper.mjs retireList).
@@ -32,6 +32,8 @@ export const RETIRE = [
   { id: 'coin_flow_cool_4h', why: '재직 상한 15명 — 통과자 중 t 두 번째로 낮음 (1.70). 같은 규칙의 6년 시험(자본 유입 돌파 4시간봉)은 그냥 보유를 못 이겨 탈락, 이것은 김프 자료가 2.5년뿐이라 통과' },
   { id: 'coin_break_4h', why: '재직 상한 15명 — 비교 대상(자본 유입 돌파 4시간봉)이 탈락해 비교할 것이 없음, t 1.83' },
   // 12/30: 새 직원 RSI(2) 되돌림이 업비트 과거 시험을 통과해 켜지면(16명) t 꼴찌를 내보낸다. 통과 못 하면 그대로 15명.
+  // 12/31: 새 쌍둥이 MACD · 일봉 MACD 확인(4시간봉)이 노트북 업비트 시험을 통과해 켜지면 같은 t 꼴찌를 내보낸다 (RSI(2) 는 세션 업비트 시험에서 탈락이라 위 줄은 발동 안 할 것).
+  { id: 'coin_flow_bull_1d', ifPassed: 'coin_macd_d1f_4h', why: '재직 상한 15명 — 새 직원(MACD · 일봉 MACD 확인 4시간봉) 통과로 자리 비움. 재직 중 운 보정 t 가장 낮음 (1.81, 업비트 12/30 시험), 최근 1년 −3.17%, 같은 규칙에 상승장 조건만 더한 자본 유입 돌파(일봉)가 남아 있음' },
   { id: 'coin_flow_bull_1d', ifPassed: 'coin_rsi2_dip_bull_1d', why: '재직 상한 15명 — 새 직원(RSI(2) 되돌림) 통과로 자리 비움. 재직 중 운 보정 t 가장 낮음 (1.81, 업비트 12/30 시험), 최근 1년 −3.17%, 같은 규칙에 상승장 조건만 더한 자본 유입 돌파(일봉)가 남아 있음' },
 ];
 
@@ -162,6 +164,21 @@ export const PRESETS = [
   //   바이낸스 기준 그냥 보유는 못 이김 (2021 강세장) → 업비트 시험에서 통과해야 산다.
   { id: 'coin_rsi2_dip_bull_1d', group: '되돌림', name: 'RSI(2) 되돌림 · 상승장만 (일봉)', why: '50일선 위에 있는 코인의 RSI(2)가 30 아래로 빠진 날 사고, RSI(2)가 80 위로 되돌면 판다. 비트코인이 200일선 위일 때만. 손절 10%, 최대 10일.',
     rules: rules('1d', [aboveSma(50), { indicator: 'rsi', params: { period: 2 }, op: '<', value: 30 }, bull], { stopLossPct: 10, maxHoldHours: 240, logic: 'any', conditions: [{ indicator: 'rsi', params: { period: 2 }, op: '>', value: 80 }] }) },
+  // 2026-12-31 코인팀장: MACD 추세(4시간봉)의 쌍둥이 — 큰 추세 확인을 'EMA200 위' 대신 '일봉 MACD 가 신호선 위'로 (원본은 그대로, 판정 전 원본 안 바꿈).
+  //   출처: Quantpedia "How to Design a Simple Multi-Timeframe Trend Strategy on Bitcoin" (https://quantpedia.com/?p=43320, 2018-12~2025-11 비트코인,
+  //   일봉 MACD 위일 때만 1시간봉 MACD 상향 교차에 삼 → 샤프 0.33→0.80 보고, 비용 언급·표본 밖 시험 없음). 우리 1시간봉은 비용을 못 넘어 4시간봉에 붙임.
+  //   일봉 MACD(12·26·9) ≈ 4시간봉 MACD(72·156·48) (6배, 신호 54 는 한도 50 이라 48). 세션 업비트 시험 (8개 코인, 2020-12~): 앞 기간(2023-12-20 전)에서
+  //   2개(EMA200 + 일봉 확인 / 일봉 확인만) 중 앞 기간 t 3.00·돈 4.49배로 '일봉 확인만' 고름 → 뒤 기간 880번 +0.31% (+0.60/+0.05) 확인.
+  //   전체 1639번 +0.93%, 6.66배 vs 보유 1.27배, 2022 하락장 +1.13%(288번), t 2.88. 원본과 보유 51% 겹침.
+  { id: 'coin_macd_d1f_4h', group: '추세', name: 'MACD 추세 · 일봉 MACD 확인 (4시간봉)', why: '4시간봉 MACD 힘이 0 을 위로 넘고 일봉 MACD 가 신호선 위(4시간봉 MACD 72·156·48 힘 0 위)면 사고, 4시간봉 MACD 힘이 0 아래로 내려가면 판다. 손절 5%, 최대 14일. MACD 추세(EMA200 위)의 쌍둥이.',
+    rules: {
+      coins: MAJOR, timeframe: '4h',
+      entry: { logic: 'all', conditions: [
+        { indicator: 'macd_hist', params: { fast: 12, slow: 26, signal: 9 }, op: 'crosses_above', value: 0 },
+        { indicator: 'macd_hist', params: { fast: 72, slow: 156, signal: 48 }, op: '>', value: 0 },
+      ] },
+      exit: { stopLossPct: 5, maxHoldHours: 336, logic: 'any', conditions: [{ indicator: 'macd_hist', params: { fast: 12, slow: 26, signal: 9 }, op: 'crosses_below', value: 0 }] },
+    } },
   // ---- 자본 유입 (바이낸스 현물 시장가 매수 비중)
   { id: 'coin_break_1h', group: '자본', control: true, name: '고점 돌파만 (1시간봉, 비교용)', why: '자본 유입 조건이 값을 하는지 재는 기준.',
     rules: rules('1h', [breakUp], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 72 }) },

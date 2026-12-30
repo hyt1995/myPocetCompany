@@ -152,5 +152,8 @@ test('내보낼 직원: 과거 시험 탈락(보류 아님)·팀장 목록, 들�
   const passSum = { ...summary, strategies: { ...summary.strategies, [c.id]: { ...summary.strategies[c.id], verdict: { verdict: '통과', why: '' } } } };
   assert.deepEqual(retireList({ members: [c, d], status, state, btSummary: passSum, manual: cond }).map((r) => r.id), [d.id], 'c 가 통과하면 d 를 내보냄');
   assert.deepEqual(retireList({ members: [{ ...c, active: false }, d], status, state, btSummary: passSum, manual: cond }).map((r) => r.id), [], 'c 가 꺼져 있으면 그대로');
+  // 같은 직원(d)을 두 새 직원 중 누가 통과하든 내보냄 (12/31: RSI(2) 줄 + MACD 쌍둥이 줄)
+  const two = [{ id: d.id, why: '상한 1', ifPassed: b.id }, { id: d.id, why: '상한 2', ifPassed: c.id }];
+  assert.deepEqual(retireList({ members: [b, c, d], status, state, btSummary: passSum, manual: two }).map((r) => [r.id, r.why]), [[d.id, '상한 2']], 'b 는 탈락, c 통과 → 두 번째 줄로');
   for (const r of RETIRE) assert.ok(PRESETS.some((p) => p.id === r.id) && (!r.ifPassed || PRESETS.some((p) => p.id === r.ifPassed)), `없는 직원: ${r.id}`);
 });
