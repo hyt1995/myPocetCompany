@@ -9,7 +9,7 @@ const won = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x).toLoca
 const pct = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x}%`);
 
 // 읽어 온 문서들 → 디지스트 자료 (모양은 예전 사이트 buildDigest 와 같다)
-export function digestData({ laptop = null, run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, coinBt = null, coinBtRun = null, coinSurgeRun = null, coinSurgeFetchRun = null, coinPaper = null, coinPaperRun = null, coinCode = null, code = null, now = Date.now() }) {
+export function digestData({ laptop = null, run = null, cards = [], worker = null, collector = null, brief = null, q2 = null, bt = null, dailyBt = null, coinBt = null, coinBtRun = null, coinSurgeRun = null, coinSurgeFetchRun = null, coinPaper = null, coinPaperRun = null, coinCode = null, code = null, now = Date.now() }) {
   return {
     at: now,
     code: { improve: code || null, coin: coinCode || null, stock: worker?.code || null, market: collector?.code || null },
@@ -17,6 +17,8 @@ export function digestData({ laptop = null, run = null, cards = [], worker = nul
     laptop: laptopData(laptop, now),
     q2: q2Data(q2),
     bt: btData(bt),
+    dailyBt: dailyBtData(dailyBt),
+    dailyBtRun: dailyBtRunData(worker?.dailybt),
     coinBt: coinBtData(coinBt),
     coinBtRun: coinBtRunData(coinBtRun),
     coinSurgeRun: coinBtRunData(coinSurgeRun), coinSurgeFetchRun: coinBtRunData(coinSurgeFetchRun),
@@ -98,6 +100,28 @@ export function btData(doc) {
       verdict: String(s?.verdict?.verdict || ''), why: String(s?.verdict?.why || ''),
     })),
   };
+}
+
+// 주식 하루봉 과거 시험 (stocklab/data/report/dailybt_summary.json, 노트북 mpc-stock 이 장 운영일 16:30 뒤 자동 실행, 2026-12-30) → 숫자만
+export function dailyBtData(doc) {
+  if (!doc || typeof doc !== 'object' || !doc.results || typeof doc.results !== 'object') return null;
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  return {
+    madeAt: String(doc.made_at || ''), stocks: num(doc.stocks), from: String(doc.from || ''), to: String(doc.to || ''), source: String(doc.source || ''),
+    cost: num(doc.cost), nTests: num(doc.n_tests), survivorshipFree: doc.survivorship_free === true,
+    rows: Object.entries(doc.results).slice(0, 30).map(([id, r]) => ({
+      id, name: String(r?.name || id), kind: String(r?.kind || ''), n: num(r?.n) ?? 0, win: num(r?.win_pct), net: num(r?.net_mean),
+      first: num(r?.first_half), second: num(r?.second_half), control: num(r?.control_mean), bearN: num(r?.bear_n), bear: num(r?.bear_mean),
+      hold: num(r?.hold_days), moneyX: num(r?.money_x), holdX: num(r?.hold_x), t: num(r?.t), tNeeded: num(r?.t_needed),
+      verdict: String(r?.verdict?.verdict || ''), why: String(r?.verdict?.why || '').slice(0, 300),
+    })),
+  };
+}
+// mpc-stock 상태 문서의 dailybt 칸 (자동 실행 기록)
+export function dailyBtRunData(x) {
+  if (!x || typeof x !== 'object') return null;
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return { running: !!x.running, date: x.date ? String(x.date) : null, tryAt: num(x.tryAt), at: num(x.at), ok: typeof x.ok === 'boolean' ? x.ok : null, sec: num(x.sec), message: x.message ? String(x.message).slice(0, 300) : null, steps: (Array.isArray(x.steps) ? x.steps : []).slice(0, 4).map((s) => ({ name: String(s?.name || ''), ok: !!s?.ok, sec: num(s?.sec) })) };
 }
 
 // 코인 규칙표 과거 시험 (cointrade/worker/data/backtest/coin_summary.json, 노트북 mpc-coin) → 디지스트 숫자만
@@ -387,6 +411,8 @@ export function digestMarkdown(d) {
   }
   L.push('');
 
+  dailyBtMarkdown(L, d.dailyBt, d.dailyBtRun);
+
   const cb = d.coinBt;
   L.push('## 0-3. 코인 전략 과거 시험 (업비트 공개 캔들, 통과해야 0-4 모의에서 삼)');
   const cr = d.coinBtRun;
@@ -499,4 +525,28 @@ export async function serveDigest(url, read) {
   }
   if (json) return Response.json({ madeAt: d.at, madeAtKst: kstTime(d.at), ...(d.data || {}) }, { headers });
   return new Response(d.markdown || '', { headers: { ...headers, 'content-type': 'text/markdown; charset=utf-8' } });
+}
+
+// 0-2-하루봉. 주식 하루봉 과거 시험 (stocklab dailybt, 노트북 mpc-stock 자동 실행)
+export function dailyBtMarkdown(L, db, run) {
+  L.push('## 0-2-하루봉. 주식 하루봉 과거 시험 (전 종목 일봉, 통과해야 모의 스윙·단타 직원으로 채용)');
+  const t = (ms) => (ms ? kstTime(ms) : '-');
+  if (run) {
+    const steps = run.steps.map((s) => `${s.name} ${s.ok ? '✓' : '✗'}${s.sec != null ? ` ${s.sec}초` : ''}`).join(' → ');
+    if (run.running) L.push(`- 자동 실행(노트북 mpc-stock, 장 운영일 16:30 뒤 하루 한 번): **지금 도는 중** (시작 ${t(run.tryAt)})`);
+    else L.push(`- 자동 실행(노트북 mpc-stock, 장 운영일 16:30 뒤 하루 한 번): 마지막 ${t(run.at || run.tryAt)} ${run.ok ? '성공' : run.ok === false ? `**실패** — ${run.message || '이유 기록 없음'} (3시간 뒤 다시)` : '-'}${steps ? ` · ${steps}` : ''}`);
+  } else L.push('- 자동 실행 기록 없음 (mpc-stock 이 이 기능 전 코드면 노트북 관리 [업데이트] 필요)');
+  if (!db) {
+    L.push('- 아직 결과 없음: 장 운영일 16:30 뒤 자동으로 돌아요 (처음 한 번은 전 종목 5년 일봉 받기라 30분~1시간).');
+    L.push('');
+    return;
+  }
+  const p = (x) => (x == null ? '-' : `${x > 0 ? '+' : ''}${Math.round(x * 100) / 100}%`);
+  L.push(`- 시험 ${db.madeAt} · 종목 ${db.stocks ?? '-'}개 (${db.source === 'market_daily' ? '코스피·코스닥 보통주 전부' : '테마 종목만'}) · ${db.from}~${db.to} · 비용 ${db.cost ?? '-'}% · 지금까지 시험한 규칙표 ${db.nTests ?? '-'}개`);
+  L.push(`- 판정: 거래 100번+ · 평균·앞·뒤 절반 > 0 · 대조군(아무 날이나)보다 나음 · 그냥 보유보다 돈이 더 불어남 · 운 보정 t${db.survivorshipFree ? '' : ' · ⚠ 상장 폐지 종목 빠짐 → 실제보다 좋게 나올 수 있음'}`);
+  L.push('', '| 규칙표 | 거래 | 승률 | 비용 뺀 평균 | 앞 | 뒤 | 대조군 | 하락장 (거래·평균) | 보유일 | 돈 배수 vs 그냥 보유 | t / 기준 | 판정 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const r of db.rows) {
+    L.push(`| ${r.name} | ${r.n} | ${r.win == null ? '-' : `${Math.round(r.win)}%`} | ${p(r.net)} | ${p(r.first)} | ${p(r.second)} | ${p(r.control)} | ${r.bearN ?? '-'} · ${p(r.bear)} | ${r.hold == null ? '-' : `${Math.round(r.hold * 10) / 10}일`} | ${r.moneyX == null ? '-' : `${r.moneyX}배`} vs ${r.holdX == null ? '-' : `${r.holdX}배`} | ${r.t == null ? '-' : r.t} / ${r.tNeeded ?? '-'} | **${r.verdict || '-'}** ${r.why} |`);
+  }
+  L.push('');
 }

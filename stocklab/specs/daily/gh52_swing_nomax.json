@@ -1,0 +1,15 @@
+{
+  "id": "gh52_swing_nomax",
+  "name": "52주 신고가 근접 스윙 (복권형 빼기)",
+  "kind": "swing",
+  "source": "gh52_swing 쌍둥이 + MAX 효과: Bali·Cakici·Whitelaw (2011, JFE) 지난달 하루 최대 수익률이 큰 주식은 이후 수익이 낮음; 한국: Goh & Kim (2024, J. Derivatives and Quantitative Studies, 2000~2020) 한국에서도 MAX 효과 — 고평가·개인 매수 몰린 종목에서 특히, Time variation of MAX-premium (Pacific-Basin Finance J. 51, 2018) 시장 변동성 클 때 더 큼. 원 연구는 롱숏 포트폴리오(공매도) — 우리는 '안 사기' 거르개로만 씀, 기준 10% 는 시험 전에 정함 (바꾼 횟수 0)",
+  "universe": { "min_value": 3000000000, "min_price": 2000 },
+  "entry": { "all": [
+    { "type": "near_high", "n": 250, "gte": 0.95 },
+    { "type": "above_ma", "n": 20 },
+    { "type": "max_day_ret", "n": 20, "max": 10 }
+  ] },
+  "rank": { "by": "near_high", "order": "desc" },
+  "exit": { "tp": 15, "sl": 8, "max_days": 20 },
+  "portfolio": { "max_positions": 10, "max_new_per_day": 3 }
+}

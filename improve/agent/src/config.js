@@ -16,6 +16,7 @@ export const config = {
   host: env.IMPROVE_AGENT_NAME || hostname(),
   reviewDir: env.REVIEW_DIR ? resolve(env.REVIEW_DIR) : reviewDir(REPO_DIR), // 원자료 (노트북 mpc-stock 이 씀)
   strategiesSummary: env.STRATEGIES_SUMMARY_PATH ? resolve(env.STRATEGIES_SUMMARY_PATH) : resolve(REPO_DIR, 'stocklab', 'data', 'report', 'strategies_summary.json'), // stocklab 직원 규칙 과거 시험 (읽기만)
+  dailyBtSummary: env.DAILYBT_SUMMARY_PATH ? resolve(env.DAILYBT_SUMMARY_PATH) : resolve(REPO_DIR, 'stocklab', 'data', 'report', 'dailybt_summary.json'), // 주식 하루봉 과거 시험 (mpc-stock 이 자동 실행, 읽기만)
   coinDataDir: env.COIN_DATA_DIR ? resolve(env.COIN_DATA_DIR) : resolve(REPO_DIR, 'cointrade', 'worker', 'data'), // 코인 과거 시험·모의 결과 (노트북 mpc-coin 이 씀, 읽기만)
   q2Summary: env.Q2_SUMMARY_PATH ? resolve(env.Q2_SUMMARY_PATH) : resolve(REPO_DIR, 'stocklab', 'data', 'report', 'q2_summary.json'), // stocklab report 가 만든 숫자 요약 (읽기만)
   statePath: resolve(AGENT_DIR, 'data', 'state.json'), // 마지막으로 처리한 요청 시각 (다시 켤 때 같은 요청을 또 하지 않게)

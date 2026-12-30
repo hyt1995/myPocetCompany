@@ -551,3 +551,23 @@ test('디지스트: 마지막 평일 장 기록이 없으면 맨 위 경고 + 4�
   assert.match(md, /## 4\. 노트북 프로그램[\s\S]*잠듦 11시간 29분/);
   assert.doesNotMatch(digestMarkdown(digestData({ now })), /잠들었거나/, '예전 노트북(기록 없음)은 줄 없음');
 });
+
+test('디지스트 0-2-하루봉: 주식 하루봉 과거 시험 결과·자동 실행 기록 (mpc-stock 상태 dailybt 칸)', () => {
+  const doc = {
+    made_at: '2027-01-04 17:20', stocks: 2412, from: '20220104', to: '20270104', source: 'market_daily', cost: 0.43, n_tests: 5, survivorship_free: false,
+    results: {
+      gh52_swing: { name: '52주 신고가 근접 스윙', kind: 'swing', n: 812, win_pct: 44.1, net_mean: 0.62, first_half: 0.4, second_half: 0.8, control_mean: 0.1, bear_n: 90, bear_mean: -1.2, hold_days: 11.3, money_x: 2.1, hold_x: 1.3, t: 2.4, t_needed: 2.9, verdict: { verdict: '보류', why: '운 보정 t 2.4 < 2.9' } },
+    },
+  };
+  const worker = { online: true, dailybt: { running: false, date: '2027-01-04', tryAt: at('2027-01-04', '16:30'), at: at('2027-01-04', '17:20'), ok: true, sec: 3000, steps: [{ name: 'marketdaily', ok: true, sec: 2700 }, { name: 'dailybt', ok: true, sec: 300 }] } };
+  const md = digestMarkdown(digestData({ dailyBt: doc, worker, now: at('2027-01-04', '18:40') }));
+  assert.match(md, /## 0-2-하루봉/);
+  assert.match(md, /마지막 2027-01-04 17:20 성공 · marketdaily ✓ 2700초 → dailybt ✓ 300초/);
+  assert.match(md, /\| 52주 신고가 근접 스윙 \| 812 \| 44% \| \+0\.62% \| \+0\.4% \| \+0\.8% \| \+0\.1% \| 90 · -1\.2% \| 11\.3일 \| 2\.1배 vs 1\.3배 \| 2\.4 \/ 2\.9 \| \*\*보류\*\*/);
+  assert.match(md, /상장 폐지 종목 빠짐/);
+  const fail = digestMarkdown(digestData({ worker: { dailybt: { ok: false, at: at('2027-01-04', '16:31'), message: 'marketdaily 실패: 토스증권 키가 없어요', steps: [{ name: 'marketdaily', ok: false, sec: 1 }] } }, now: at('2027-01-04', '18:40') }));
+  assert.match(fail, /\*\*실패\*\* — marketdaily 실패: 토스증권 키가 없어요/);
+  assert.match(fail, /아직 결과 없음/);
+  const none = digestMarkdown(digestData({ now: at('2027-01-04', '18:40') }));
+  assert.match(none, /자동 실행 기록 없음/);
+});

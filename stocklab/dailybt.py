@@ -37,6 +37,7 @@ COND_TYPES = {
     "near_ma": ("n", "within"),         # 종가가 n일선 위로 within% 안 (눌림목)
     "volume_x": ("n", "gte"),           # 오늘 거래대금 / 최근 n일 평균 ≥ gte
     "rsi": ("n", "min", "max"),         # RSI(n) 이 min~max
+    "max_day_ret": ("n", "max"),        # 최근 n일(오늘 포함) 하루 수익률 중 가장 큰 것(%) ≤ max — 복권형 주식 빼기 (MAX 효과, 12/30)
 }
 RANK_KEYS = ("near_high", "ret", "volume_x", "value")
 TOP = {"id", "name", "kind", "source", "universe", "entry", "rank", "exit", "portfolio"}
@@ -200,6 +201,24 @@ def features(bars: list, i: int, cond: dict, cache: dict):
             return False, None
         lo, hi = cond.get("min"), cond.get("max")
         return (lo is None or r >= lo) and (hi is None or r <= hi), r
+    if t == "max_day_ret":
+        n = int(cond["n"])
+        if i < n:
+            return False, None
+        k = ("maxret", n)
+        if k not in cache:
+            day = [None] + [((closes[j] / closes[j - 1] - 1) * 100 if closes[j - 1] else 0.0) for j in range(1, len(closes))]
+            out, dq = [None] * len(closes), deque()
+            for j in range(1, len(closes)):
+                while dq and day[dq[-1]] <= day[j]:
+                    dq.pop()
+                dq.append(j)
+                if dq[0] <= j - n:
+                    dq.popleft()
+                out[j] = day[dq[0]]
+            cache[k] = out
+        m = cache[k][i]
+        return m is not None and m <= float(cond["max"]), m
     raise SpecError(t)
 
 
