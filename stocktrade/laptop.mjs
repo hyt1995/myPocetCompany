@@ -19,5 +19,6 @@ export function workerStatusOf(s, now = Date.now()) {
     lastTick: s.lastTick || null,
     session: s.session || null,
     errors: (s.errors || []).slice(0, 8),
+    dailybt: s.dailybt || null, // 하루봉 과거 시험 자동 실행 (2026-12-30, worker/src/dailyjob.js)
   };
 }

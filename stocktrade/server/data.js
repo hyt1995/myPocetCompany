@@ -10,6 +10,7 @@ import {
   DEFAULT_PAPER_CASH,
   PRESETS,
   rosterAdditions,
+  rosterRetirements,
   pendingRulePatches,
   WORKER_ONLINE_MS,
   checkLiveOrder,
@@ -49,11 +50,24 @@ async function applyRulePatches(list) {
   return list.map((m) => byId.get(m.id));
 }
 
+// 팀장 판정 퇴사: 켜져 있고 퇴사 기록이 없는 직원만 한 번 끈다 (규칙표·기록·보유는 그대로, 사장님이 다시 켜면 그대로 둠)
+async function applyRetirements(list) {
+  const rs = rosterRetirements(list);
+  if (!rs.length) return list;
+  const db = requireDb();
+  const batch = writeBatch(db);
+  for (const r of rs) batch.set(doc(db, COLLECTIONS.members, r.id), r.patch, { merge: true });
+  await batch.commit();
+  const byId = new Map(rs.map((r) => [r.id, r.patch]));
+  return list.map((m) => (byId.has(m.id) ? { ...m, ...byId.get(m.id) } : m));
+}
+
 // 처음 열 때 기본 직원을 만든다. 이미 있으면 지시로 정한 직원(protocol ROSTER_ADDITIONS) 중 없는 것만 한 번 만든다 (켠 채, 모의만).
 async function ensureMembers() {
   const list = await all(COLLECTIONS.members);
   if (list.length) {
-    const patched = await applyRulePatches(list); // 규칙표 변경을 먼저 받고, 쌍둥이는 바뀐 규칙표를 복사한다
+    const patched0 = await applyRulePatches(list); // 규칙표 변경을 먼저 받고, 쌍둥이는 바뀐 규칙표를 복사한다
+    const patched = await applyRetirements(patched0); // 팀장 판정 퇴사 (한 번만 끔, protocol ROSTER_RETIRE)
     const add = rosterAdditions(patched);
     if (!add.length) return patched;
     const db = requireDb();

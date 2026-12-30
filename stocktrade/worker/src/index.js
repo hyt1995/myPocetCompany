@@ -19,6 +19,8 @@ import { reactLeaders, reactNeed, recordReact } from '../../react.mjs';
 import { KEEP_DAYS, appendFill, backfillReview, isBackfilled, keepFrom, loadDayFile, pruneReview, saveDayFile } from '../../review.mjs';
 import { verify } from '../../signing.mjs';
 import { marketWatch, reconnectOutcome, resubscribeDelayMs } from '../../listenwatch.mjs';
+import { inTickWindow } from '../../daywork.mjs';
+import { startDailyJob } from './dailyjob.js';
 import { checkConfig, config } from './config.js';
 import {
   addTrade,
@@ -52,6 +54,7 @@ let ticking = false;
 let exiting = false; // 1분 팔기 확인 중 (5분 판단과 겹치지 않게)
 let baseCache = { date: null, map: new Map() };
 let lastTick = null;
+let dailyJob = { status: () => null }; // 하루봉 과거 시험 자동 실행 (main 에서 시작)
 const riskCache = { info: new Map(), warn: new Map() }; // 위험 점검: 종목 정보 10분·유의사항(VI 포함) 1분 기억 (메모리만)
 let dayRec = null; // 오늘 장중 기록 (노트북 파일 data/review/days/{날짜}.json) — 개선 루프(mpc-improve)가 '다시 돌려 보기'·'놓친 기회'에 쓴다
 const reviewDir = resolve(config.dataDir, 'review');
@@ -181,7 +184,7 @@ async function runTick(why = 'timer', onlyIds = null) {
   try {
     const s = await sessionToday(nowMs);
     if (!s.open) return;
-    if (t.minutes < 9 * 60 + 5 || t.minutes > 15 * 60 + 15) return;
+    if (!inTickWindow(t.minutes, s)) return; // 장 시작 5분 뒤 ~ 끝 15분 전 (토스 장 운영 시각, 10시 개장일 포함 — ../../daywork.mjs)
     if (why !== 'news') await watchMarket(nowMs, s);
 
     const list = [...members.values()].filter((m) => m.rulesOk && (!onlyIds || onlyIds.includes(m.id)));
@@ -500,9 +503,9 @@ async function runExitCheck() {
   if (ticking || exiting) return;
   const nowMs = Date.now();
   const t = kst(nowMs);
-  if (t.minutes < 9 * 60 + 5 || t.minutes > 15 * 60 + 15) return;
   if (t.minutes % TICK_MINUTES === 0) return; // 이 분은 5분 판단이 한다
   if (session.date !== t.date || !session.open) return; // 오늘 장 운영은 5분 판단이 먼저 확인
+  if (!inTickWindow(t.minutes, session)) return;
   const list = [...members.values()].filter((m) => m.rulesOk && (positions.get(m.id) || []).length);
   if (!list.length) return;
   exiting = true;
@@ -819,7 +822,9 @@ async function main() {
   subscribe('commands');
 
   await saveStatus({ startedAt: Date.now(), live: liveStatus(), errors: [] });
-  setInterval(() => saveStatus({ live: liveStatus(), lastTick, session, errors: recentErrors, listen: listenStatus() }).catch((e) => log('신호 실패:', e.message)), config.heartbeatMs);
+  setInterval(() => saveStatus({ live: liveStatus(), lastTick, session, errors: recentErrors, listen: listenStatus(), dailybt: dailyJob.status() }).catch((e) => log('신호 실패:', e.message)), config.heartbeatMs);
+  // 하루봉 과거 시험 자동 실행 (장 운영일 16:30 뒤 하루 한 번, 노트북 파일만 · 주문 없음, ./dailyjob.js)
+  dailyJob = startDailyJob({ config, log, noteError, isOpenToday: () => (session.date === kst().date ? session.open : null) });
   scheduleTicks();
   scheduleExitChecks();
   log(`주식 매매 프로그램 시작. 실제 주문 ${config.live.enabled ? '켜짐' : '꺼짐'}.`);

@@ -50,6 +50,25 @@ class SpecTests(unittest.TestCase):
 
 
 class EngineTests(unittest.TestCase):
+    def test_max_day_ret_lottery_filter(self):
+        ds = days(30)
+        closes = [1000.0] * 30
+        closes[10] = 1150.0  # 10번째 날 하루 +15%
+        for k in range(11, 30):
+            closes[k] = 1150.0
+        bars = series_from(closes, ds)
+        cond = {"type": "max_day_ret", "n": 5, "max": 10}
+        self.assertEqual(bt.features(bars, 3, cond, {})[0], False, "n일이 안 되면 신호 없음")
+        ok, m = bt.features(bars, 9, cond, {})
+        self.assertTrue(ok)
+        self.assertAlmostEqual(m, 0.0)
+        cache = {}
+        ok, m = bt.features(bars, 12, cond, cache)
+        self.assertFalse(ok, "최근 5일 안에 +15% 날이 있으면 빼기")
+        self.assertAlmostEqual(m, 15.0)
+        self.assertTrue(bt.features(bars, 15, cond, cache)[0], "+15% 날이 5일 창 밖으로 나가면 다시 됨")
+        self.assertFalse(bt.features(bars, 14, cond, cache)[0], "오늘 포함 5일 (10~14번째 날)")
+
     def test_no_lookahead_buys_next_open(self):
         ds = days(12)
         closes = [1000] * 6 + [1100, 1150, 1200, 1210, 1220, 1230]  # 7번째 날(i=6) 종가가 5일 고가 돌파

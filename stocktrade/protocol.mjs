@@ -537,6 +537,31 @@ export const ROSTER_ADDITIONS = [
   { id: 'stk-theme-leader-vwap', twinOf: 'stk-theme-leader', mutate: 'vwap', name: '테마 대장주 단타 (VWAP 자리 확인)' },
 ];
 
+// ---------------------------------------------------------------- 퇴사 (주식팀 팀장 판정, 2026-12-30~)
+// 판정(거래 20번 또는 2주)에서 비용 뺀 거래당 평균 ≤ 0 이거나, 재직 상한 15명을 넘어 성적 꼴찌인 직원.
+// 사이트가 /stocks 를 처음 열 때 한 번만 끈다 (active: false + retiredAt·retireReason). 규칙표·기록·보유는 그대로 —
+// 보유 종목은 노트북이 원래 팔기 규칙대로 판다 (꺼진 직원도 보유는 판다). 사장님이 다시 켜면 다시 끄지 않는다 (retiredAt 이 이미 있으면 건너뜀).
+// 이유·숫자는 docs/STRATEGY_BOOK_STOCK.md 1장에도 적는다.
+export const ROSTER_RETIRE = [
+  { id: 'stk-ai-watch', at: '2026-12-30', reason: '2주 판정: 10번 비용 뺀 평균 −1.47% (앞 −2.08% · 뒤 −1.06%, 승률 10%) — 많이 오른 뒤 추격·오르다 꺾여 손실 정리 반복' },
+  { id: 'stk-ai-watch-nomood', at: '2026-12-30', reason: '원본(AI 관심종목 스윙)과 거래가 같음(차이 0%) · 4번 −2.39% — 분위기 조건이 결과를 안 바꿈, 원본과 함께 퇴사' },
+  { id: 'stk-early-trend', at: '2026-12-30', reason: '2주 판정: 6번 비용 뺀 평균 −1.33% (앞 −1.23% · 뒤 −1.43%) — 추격·사자마자 손절' },
+  { id: 'stk-early-trend-nomood', at: '2026-12-30', reason: '원본(강세장 초기 진입)과 거래가 같음(차이 0%) · 3번 −1.43%, 원본과 함께 퇴사' },
+  { id: 'stk-news-flash-strong', at: '2026-12-30', reason: '재직 상한 15명 초과 → 거래 있는 직원 중 꼴찌: 4번 −1.76% (승률 0%, 앞·뒤 모두 마이너스)' },
+  { id: 'stk-follow-b', at: '2026-12-30', reason: '재직 상한 15명 초과 → 수혜주 A(대장 +5%)의 좁은 부분집합(대장 +10%), 거래 0번. A 거래를 대장 상승률로 나눠 보면 같은 답이 나옴' },
+];
+
+// 지금 직원 목록 → 끌 직원 [{ id, patch }] (순수 함수). 켜져 있고 아직 퇴사 기록이 없는 직원만.
+export function rosterRetirements(members, now = Date.now()) {
+  const out = [];
+  for (const r of ROSTER_RETIRE) {
+    const m = members.find((x) => x.id === r.id);
+    if (!m || m.retiredAt || m.active === false) continue;
+    out.push({ id: r.id, patch: { active: false, retiredAt: now, retireReason: r.reason, retireDecidedOn: r.at, updatedAt: now } });
+  }
+  return out;
+}
+
 // 쌍둥이 규칙표 바꾸기: nomood = 분위기 조건만 뺌, wideExit = 팔기만 넓게
 export const WIDE_EXIT = { stopLossPct: 5, takeProfitPct: 8 };
 const TWIN = {
