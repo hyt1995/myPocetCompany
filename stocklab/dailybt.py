@@ -38,6 +38,7 @@ COND_TYPES = {
     "volume_x": ("n", "gte"),           # 오늘 거래대금 / 최근 n일 평균 ≥ gte
     "rsi": ("n", "min", "max"),         # RSI(n) 이 min~max
     "max_day_ret": ("n", "max"),        # 최근 n일(오늘 포함) 하루 수익률 중 가장 큰 것(%) ≤ max — 복권형 주식 빼기 (MAX 효과, 12/30)
+    "volume_low": ("n", "lte"),         # 오늘 거래대금 / 어제까지 n일 평균 ≤ lte — 거래가 말라붙은 날 (한국 저거래량 프리미엄, 12/31)
 }
 RANK_KEYS = ("near_high", "ret", "volume_x", "value")
 TOP = {"id", "name", "kind", "source", "universe", "entry", "rank", "exit", "portfolio"}
@@ -195,6 +196,16 @@ def features(bars: list, i: int, cond: dict, cache: dict):
         avg = (pre[i] - pre[i - n]) / n
         v = (bars[i].get("value") or 0) / avg if avg else 0
         return v >= float(cond["gte"]), v
+    if t == "volume_low":
+        n = int(cond["n"])
+        if i < n:
+            return False, None
+        pre = cache.get(("pre", "v")) or _prefix(cache, "v", [b.get("value") or 0 for b in bars])
+        avg = (pre[i] - pre[i - n]) / n
+        if not avg:
+            return False, None
+        v = (bars[i].get("value") or 0) / avg
+        return v <= float(cond["lte"]), v
     if t == "rsi":
         r = _rsi(closes, i, int(cond["n"]))
         if r is None:
@@ -238,6 +249,23 @@ def signal(spec: dict, bars: list, i: int, cache: dict):
     if spec["rank"]["by"] == "volume_x" and not any(c["type"] == "volume_x" for c in spec["entry"]["all"]):
         _, rank_v = features(bars, i, {"type": "volume_x", "n": spec["rank"]["n"], "gte": 0}, cache)
     return True, rank_v
+
+
+def latest_signals(spec: dict, series: dict, top: int = 10) -> dict:
+    """마지막 날(자료 맨 끝 날짜) 종가로 사는 조건이 맞는 종목 → 다음 날 시가에 살 후보 (순위 순, 12/31).
+    과거 시험과 같은 signal() 이라 시험한 규칙과 오늘 신호가 같다. 모의 스윙 직원(일봉 신호 → 다음 날 매수)이 쓸 자리."""
+    spec = check_spec(spec)
+    last = max((bars[-1]["date"] for bars in series.values() if bars), default=None)
+    cands = []
+    for c, bars in series.items():
+        if not bars or bars[-1]["date"] != last:
+            continue  # 오늘 거래가 없던 종목(거래 정지 등)은 빼기
+        ok, rv = signal(spec, bars, len(bars) - 1, {})
+        if ok:
+            cands.append((rv if rv is not None else 0, c, bars[-1]["close"]))
+    cands.sort(reverse=spec["rank"]["order"] == "desc")
+    return {"date": last, "n": len(cands), "buy_per_day": spec["portfolio"]["max_new_per_day"],
+            "top": [{"code": c, "rank_value": round(rv, 4) if isinstance(rv, float) else rv, "close": px} for rv, c, px in cands[:top]]}
 
 
 def exit_trade(spec: dict, bars: list, entry_i: int, cache: dict):

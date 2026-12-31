@@ -69,6 +69,34 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(bt.features(bars, 15, cond, cache)[0], "+15% 날이 5일 창 밖으로 나가면 다시 됨")
         self.assertFalse(bt.features(bars, 14, cond, cache)[0], "오늘 포함 5일 (10~14번째 날)")
 
+    def test_volume_low_quiet_day(self):
+        ds = days(30)
+        bars = series_from([1000.0] * 30, ds, value=5e9)
+        bars[25]["value"] = 2e9  # 어제까지 20일 평균의 0.4배
+        cond = {"type": "volume_low", "n": 20, "lte": 0.6}
+        self.assertFalse(bt.features(bars, 10, cond, {})[0], "n일이 안 되면 신호 없음")
+        cache = {}
+        ok, v = bt.features(bars, 25, cond, cache)
+        self.assertTrue(ok)
+        self.assertAlmostEqual(v, 0.4)
+        self.assertFalse(bt.features(bars, 24, cond, cache)[0], "평소 거래대금이면 아님")
+        ok, v = bt.features(bars, 26, cond, cache)
+        self.assertFalse(ok, "오늘은 평소대로")
+        self.assertAlmostEqual(v, 5e9 / ((19 * 5e9 + 2e9) / 20))
+
+    def test_latest_signals_last_day_only(self):
+        ds = days(12)
+        up = [1000] * 11 + [1100]  # 마지막 날 종가가 5일 고가 돌파
+        flat = [1000] * 12
+        old = [1000] * 6 + [1100] * 5  # 하루 전에 끝난 종목 (오늘 거래 없음)
+        s = {"A": series_from(up, ds), "B": series_from(flat, ds), "C": series_from(old + [1200], ds[:11] + ["x"])[:11]}
+        sig = bt.latest_signals(SPEC, s)
+        self.assertEqual(sig["date"], ds[-1])
+        self.assertEqual([t["code"] for t in sig["top"]], ["A"])
+        self.assertEqual(sig["n"], 1)
+        self.assertEqual(sig["buy_per_day"], 5)
+        self.assertEqual(sig["top"][0]["close"], 1100)
+
     def test_no_lookahead_buys_next_open(self):
         ds = days(12)
         closes = [1000] * 6 + [1100, 1150, 1200, 1210, 1220, 1230]  # 7번째 날(i=6) 종가가 5일 고가 돌파
@@ -159,6 +187,10 @@ class RunTests(unittest.TestCase):
             doc = dailybt_run.build(conn, out, [str(spec_f)])
             self.assertEqual(doc["n_tests"], 1)
             self.assertIn("상장 폐지 종목 빠짐", (out / "dailybt.md").read_text(encoding="utf-8"))
+            sig = json.loads((out / "dailybt_signals.json").read_text(encoding="utf-8"))
+            self.assertEqual(sig["date"], ds[-1])
+            self.assertIn("t", sig["specs"])
+            self.assertIn(sig["specs"]["t"]["verdict"], ("통과", "보류", "탈락", "자료 없음"))
             doc = dailybt_run.build(conn, out, [str(spec_f)])
             self.assertEqual(doc["n_tests"], 1, "같은 규칙표는 다시 세지 않음")
             spec_f.write_text(json.dumps({**SPEC, "entry": {"all": [{"type": "breakout", "n": 30}]}}), encoding="utf-8")

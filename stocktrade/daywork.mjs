@@ -6,6 +6,7 @@
 // 2) 하루봉 과거 시험 자동 실행: 장 운영일(평일) 16:30 뒤 하루 한 번 `python3 -m stocklab marketdaily`(전 종목 일봉 이어받기)
 //    → `python3 -m stocklab dailybt`(규칙표 전부). 사장님이 노트북 명령을 칠 필요 없이 결과가 디지스트로 간다.
 //    실패하면 3시간 뒤 다시 (그날 23:00 전까지). 토스 시세만 읽는다 (주문 없음).
+//    아직 한 번도 성공 못 했으면 주말·공휴일에도 09:00 부터 (12/31).
 
 import { kst } from './protocol.mjs';
 
@@ -32,13 +33,18 @@ export const DAILYBT_STEPS = [
   { name: 'dailybt', args: ['-m', 'stocklab', 'dailybt'], timeoutMs: 90 * 60_000, what: '하루봉 과거 시험 (stocklab/specs/daily 전부)' },
 ];
 
-// last: { date(마지막 성공한 한국 날짜), tryAt(마지막 시작 ms) }. open: 오늘 장 운영일인지 (모르면 null → 평일이면 돈다)
+// 아직 한 번도 성공 못 했으면 쉬는 날(주말·공휴일)에도 09:00~23:00 에 돈다 (12/31): 첫 실행은 30분~1시간이라
+// 장 운영일 저녁까지 기다리면 결과가 하루 늦다. 쉬는 날은 장중 매매와 토스 호출이 겹치지 않는다.
+export const DAILYBT_HOLIDAY_START_MIN = 9 * 60;
+
+// last: { date(마지막 성공한 한국 날짜), tryAt(마지막 시작 ms) }. open: 오늘 장 운영일인지 (모르면 null → 평일이면 장 운영일로 봄)
 export function dailyJobDue({ nowMs, last = {}, open = null, running = false }) {
   if (running) return false;
   const t = kst(nowMs);
-  if (t.weekday === 0 || t.weekday === 6) return false;
-  if (open === false) return false;
-  if (t.minutes < DAILYBT_START_MIN || t.minutes > DAILYBT_LAST_START_MIN) return false;
+  const closedDay = t.weekday === 0 || t.weekday === 6 || open === false;
+  if (closedDay && last?.date) return false; // 쉬는 날은 첫 성공 전에만
+  const from = closedDay ? DAILYBT_HOLIDAY_START_MIN : DAILYBT_START_MIN;
+  if (t.minutes < from || t.minutes > DAILYBT_LAST_START_MIN) return false;
   if (last?.date === t.date) return false;
   if (last?.tryAt && nowMs - last.tryAt < DAILYBT_RETRY_MS) return false;
   return true;

@@ -2,7 +2,8 @@
 
 - 데이터: stocklab DB 의 일봉 (daily 표, 지금 들어 있는 종목 전부). 상장 폐지 종목은 없음 → 보고서에 '빠짐' 표시.
 - 운 보정: 지금까지 시험한 서로 다른 규칙표 수를 data/report/dailybt_tests.json 에 쌓아 기준을 높인다 (같은 규칙표를 다시 돌리면 안 늘어남).
-- 결과: data/report/dailybt.md (사람용) · dailybt_summary.json (숫자만) · dailybt_trades.csv.
+- 결과: data/report/dailybt.md (사람용) · dailybt_summary.json (숫자만) · dailybt_trades.csv
+  · dailybt_signals.json (마지막 날 종가 기준 '내일 시가에 살 후보', 규칙표별 — 모의 스윙 직원 준비, 12/31).
 """
 from __future__ import annotations
 
@@ -86,11 +87,15 @@ def build(conn: sqlite3.Connection, out_dir: Path, paths: list = None) -> dict:
     n_tests = count_tests(out_dir, specs)
     names = {r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM stocks")}
     names.update({r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM market_stocks")})
-    results, rows = {}, []
+    results, rows, signals = {}, [], {}
     for spec in specs:
         res = bt.run(spec, series)
         s = bt.summarize(res, series, n_tests=n_tests, survivorship_free=False)
         results[spec["id"]] = {"name": spec["name"], "kind": spec.get("kind"), "source": spec.get("source"), **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in s.items()}}
+        sig = bt.latest_signals(spec, series)
+        for t in sig["top"]:
+            t["name"] = names.get(t["code"], t["code"])
+        signals[spec["id"]] = {"name": spec["name"], "verdict": s["verdict"]["verdict"], "exit": spec["exit"], **sig}
         for t in res["trades"]:
             rows.append({"spec": spec["id"], "name": names.get(t["code"], t["code"]), **{k: (round(v, 2) if isinstance(v, float) else v) for k, v in t.items()}})
         log("하루봉 과거 시험 %s: 거래 %d번 → %s" % (spec["id"], s["n"], s["verdict"]["verdict"]))
@@ -102,6 +107,9 @@ def build(conn: sqlite3.Connection, out_dir: Path, paths: list = None) -> dict:
     doc = {"made_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "stocks": len(series), "from": days[0], "to": days[-1],
            "source": table, "cost": bt.COST, "n_tests": n_tests, "survivorship_free": False, "results": results}
     (out_dir / "dailybt_summary.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    sig_doc = {"made_at": doc["made_at"], "date": days[-1], "source": table,
+               "note": "date 종가 기준 신호 → 다음 거래일 시가에 산다 (과거 시험과 같은 규칙). 통과한 규칙표만 모의 직원이 쓴다.", "specs": signals}
+    (out_dir / "dailybt_signals.json").write_text(json.dumps(sig_doc, ensure_ascii=False, indent=1), encoding="utf-8")
     p = lambda x: "-" if x is None else "%+.2f%%" % x  # noqa: E731
     L = ["# 주식 하루봉 과거 시험", "",
          "- %s · 종목 %d개 · %s~%s · 비용 %.2f%% · 지금까지 시험한 규칙표 %d개 (운 보정 t 기준 %.2f)" % (doc["made_at"], doc["stocks"], doc["from"], doc["to"], bt.COST, n_tests, bt.t_needed(n_tests)),

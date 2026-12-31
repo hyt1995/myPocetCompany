@@ -33,9 +33,21 @@ test('하루봉 시험 자동 실행: 평일 16:30 뒤 하루 한 번, 실패하
   assert.equal(dailyJobDue({ nowMs: at(d, '18:00'), last: { tryAt } }), false);
   assert.equal(dailyJobDue({ nowMs: tryAt + DAILYBT_RETRY_MS, last: { tryAt } }), true);
   assert.equal(dailyJobDue({ nowMs: at(d, '17:00'), running: true }), false);
-  assert.equal(dailyJobDue({ nowMs: at(d, '17:00'), open: false }), false); // 휴장일
-  assert.equal(dailyJobDue({ nowMs: at('2027-01-02', '17:00') }), false); // 토요일
-  assert.equal(dailyJobDue({ nowMs: at('2027-01-03', '17:00') }), false); // 일요일
+  const ok = { date: '2026-12-30' }; // 한 번 성공한 뒤
+  assert.equal(dailyJobDue({ nowMs: at(d, '17:00'), open: false, last: ok }), false); // 휴장일
+  assert.equal(dailyJobDue({ nowMs: at('2027-01-02', '17:00'), last: ok }), false); // 토요일
+  assert.equal(dailyJobDue({ nowMs: at('2027-01-03', '17:00'), last: ok }), false); // 일요일
+});
+
+test('하루봉 시험 자동 실행: 한 번도 성공 못 했으면 주말·공휴일에도 09:00~23:00 (첫 결과를 장 운영일 전에)', () => {
+  assert.equal(dailyJobDue({ nowMs: at('2027-01-01', '08:59'), open: false }), false);
+  assert.equal(dailyJobDue({ nowMs: at('2027-01-01', '09:00'), open: false }), true); // 신정
+  assert.equal(dailyJobDue({ nowMs: at('2027-01-02', '13:00') }), true); // 토요일
+  assert.equal(dailyJobDue({ nowMs: at('2027-01-03', '23:01') }), false);
+  const tryAt = at('2027-01-02', '13:00');
+  assert.equal(dailyJobDue({ nowMs: at('2027-01-02', '15:00'), last: { tryAt } }), false); // 실패 뒤 3시간
+  assert.equal(dailyJobDue({ nowMs: tryAt + DAILYBT_RETRY_MS, last: { tryAt } }), true);
+  assert.equal(dailyJobDue({ nowMs: at('2027-01-04', '10:00') }), false); // 장 운영일 장중엔 안 돎 (토스 호출 겹침)
 });
 
 test('하루봉 시험 자동 실행: 일봉 받기 → 과거 시험 순서, 주문 명령 없음', () => {
