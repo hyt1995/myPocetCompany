@@ -97,9 +97,12 @@ test('안 사는 구간: 새로 안 사지만 들고 있던 것은 규칙대로 
 test('모의 판정: 거래 20번 또는 시작 뒤 2주, 통과는 평균·앞·뒤 절반 모두 플러스 + 20번', () => {
   const s0 = { startAt: T0, now: T0 + 3 * D };
   assert.equal(paperVerdict({ n: 0 }, s0).state, 'none');
-  assert.equal(paperVerdict({ n: 5, net_mean: 1, first_half: 1, second_half: 1 }, s0).label, '판정 전 (거래 5/20 · 3/14일)');
-  assert.equal(paperVerdict({ n: 20, net_mean: 0.3, first_half: 0.1, second_half: 0.5 }, s0).state, 'pass');
-  assert.equal(paperVerdict({ n: 20, net_mean: 0.3, first_half: -0.1, second_half: 0.5 }, s0).state, 'fail');
+  assert.equal(paperVerdict({ n: 5, net_mean: 1, first_half: 1, second_half: 1 }, s0).label, '판정 전 (3/14일 · 거래 5번)');
+  // 12/31: 2주 전에는 거래 20번이어도 판정 안 함
+  assert.equal(paperVerdict({ n: 20, net_mean: -1, first_half: -1, second_half: -1 }, s0).state, 'pending');
+  const s14 = { startAt: T0, now: T0 + PAPER_MIN_DAYS * D };
+  assert.equal(paperVerdict({ n: 20, net_mean: 0.3, first_half: 0.1, second_half: 0.5 }, s14).state, 'pass');
+  assert.equal(paperVerdict({ n: 20, net_mean: 0.3, first_half: -0.1, second_half: 0.5 }, s14).state, 'fail');
   assert.equal(paperVerdict({ n: 6, net_mean: 0.3, first_half: 0.1, second_half: 0.5 }, { startAt: T0, now: T0 + PAPER_MIN_DAYS * D }).state, 'plus');
 });
 
@@ -184,7 +187,8 @@ test('다시 켜기: 팀장이 끈 직원만 한 번, 사장님이 끈 직원·�
     { id: 'd', name: 'D', active: true, retiredAt: 1 },
   ];
   assert.deepEqual(reviveList(list, ['a', 'b', 'c', 'd', 'x'].map((id) => ({ id, why: 'w' }))).map((r) => r.id), ['a']);
-  for (const r of REVIVE) assert.ok(PRESETS.some((p) => p.id === r.id), `없는 직원: ${r.id}`);
+  assert.deepEqual(reviveList([...list, { id: 'e', name: 'E', active: false, retiredAt: 1 }], [{ id: '*', why: '전부' }, { id: 'e', why: '따로' }]).map((r) => [r.id, r.why]), [['a', '전부'], ['e', '따로']], '* = 팀장이 끈 직원 전부');
+  for (const r of REVIVE) assert.ok(r.id === '*' || PRESETS.some((p) => p.id === r.id), `없는 직원: ${r.id}`);
   assert.deepEqual(RETIRE, [], '상한 없음 (12/31)');
 });
 
