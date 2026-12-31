@@ -7,6 +7,8 @@ import { SURGE, validateRules } from './rules.mjs';
 
 const MAJOR = ['BTC', 'ETH', 'XRP', 'SOL', 'DOGE', 'ADA', 'AVAX', 'LINK'];
 const WIDE = [...MAJOR, 'TRX', 'DOT', 'BCH', 'ETC', 'SUI', 'NEAR', 'HBAR', 'XLM'];
+// 2027-01-01 코인 30개 (규칙표 한도): WIDE + 업비트 원화에서 거래가 꾸준한 14개. 오늘 거래대금을 보고 골라 생존·선택 편향이 더 있다.
+const WIDE30 = [...WIDE, 'ATOM', 'ALGO', 'AAVE', 'SHIB', 'STX', 'IMX', 'CKB', 'MINA', 'ARB', 'SEI', 'APT', 'ONDO', 'WLD', 'ENA'];
 const rules = (timeframe, conditions, exit) => ({ coins: WIDE, timeframe, entry: { logic: 'all', conditions }, exit });
 const x = (name, op, value) => ({ indicator: name, op, value });
 const aboveEma = (period) => ({ indicator: 'price', op: '>', value: { indicator: 'ema', params: { period } } });
@@ -22,7 +24,7 @@ const sellOnBad = (min) => ({ logic: 'any', conditions: [x('news_bad_min', '<=',
 const sellAt9 = { logic: 'any', conditions: [x('day_hour', '>=', 24)] }; // 다음 날 오전 9시
 
 // 지금까지 시험해 본 규칙·숫자 조합의 수 (docs/STRATEGY_BOOK.md 와 같이 고친다). 많이 시험할수록 우연히 좋아 보이는 것이 섞이므로 운 보정 기준이 올라간다
-export const RULES_TRIED = 76; // 12/30 RSI(2) 되돌림 4개, 12/31 MACD 일봉 확인 2·일봉 MACD·거래량 확인 신고가 4개, 12/31 2~3일 보유 12개 더함
+export const RULES_TRIED = 87; // 2027-01-01 하락장 되돌림·코인 30개 등 11개, 12/30 RSI(2) 되돌림 4개, 12/31 MACD 일봉 확인 2·일봉 MACD·거래량 확인 신고가 4개, 12/31 2~3일 보유 12개 더함
 
 // 팀장이 내보내는 직원. 2026-12-31 사장님: 재직 상한(15명)을 없앰 → 비움 (노트북은 돈이 안 든다).
 //   예전 목록(12/29 상한으로 뺀 3명, 12/30·31 ifPassed)은 git 기록에. 과거 시험 탈락으로 끄는 것도 관문을 끄면서(paper.mjs BACKTEST_GATE) 멈춤.
@@ -192,6 +194,11 @@ export const PRESETS = [
   //   재직 중인 20일 신고가 추세(가운데선 아래에 팜, 몇 주)와 사는 날이 같고 파는 때만 다르다 → 판정 뒤 둘 중 나은 쪽만 남긴다.
   { id: 'coin_hi20_3d_1d', group: '단타', name: '20일 신고가 → 최대 3일 보유 (일봉)', why: '종가가 20일 중 가장 높은 날 사고, 3일(72시간) 뒤 판다. 손절 8%. 오르기 시작한 코인의 첫 2~3일만 먹는 단타.',
     rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }], { stopLossPct: 8, maxHoldHours: 72 }) },
+  // 2027-01-01 팀장: 앞 기간(2025-07 전)의 '돈'(거래 수 × 평균)으로 고르고 뒤 기간(2025-07~)으로 확인 (장부 10장)
+  { id: 'coin_hi20_3d_30c_1d', group: '단타', name: '20일 신고가 → 최대 3일 보유 · 코인 30개 (일봉)', why: '재직 중인 20일 신고가 3일 단타의 쌍둥이 — 규칙은 같고 코인만 16개 → 30개. 거래가 늘어 월 손익이 덜 들쭉날쭉한지 본다 (원본과 보유 68% 겹침).',
+    rules: { ...rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }], { stopLossPct: 8, maxHoldHours: 72 }), coins: WIDE30 } },
+  { id: 'coin_bear_drop15_3d_1d', group: '하락장', name: '하락장 급락 되돌림 → 최대 3일 (일봉)', why: '비트코인이 200일 평균 아래(하락장)일 때 3일 동안 15% 넘게 빠진 코인을 사서 최대 3일 들고 판다. 손절 10%. 추세 직원들이 쉬는 날에 사는 직원 (20일 신고가 3일과 겹침 0%). 2022 같은 긴 하락장에선 졌다.',
+    rules: rules('1d', [x('btc_trend', '<', 0), chgPct(3, '<', -15)], { stopLossPct: 10, maxHoldHours: 72 }) },
   // ==== 웹 전략 3가지 판 (사장님 2026-12-31): 같은 웹 전략을 ① 원본(출처 규칙 그대로, 업비트 코인·비용만) ② 검증(누가 코인에서 다시 확인한 판 / 우리 과거 시험 통과판)
   //   ③ 우리 맞춤(업비트에 맞게 고친 판)으로 나란히 모의 → 지금 장에서 어느 판이 버는지 모의 결과로 가린다. 과거 시험은 참고만 (관문 끔).
   //   보유 기간은 묶지 않는다 (단타·스윙 섞임). 한 묶음 = 같은 group. 출처는 docs/STRATEGY_BOOK.md 9장.
