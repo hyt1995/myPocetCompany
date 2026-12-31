@@ -143,7 +143,7 @@ export default function Strategies({ members, results, online, api, reload }) {
         </p>
       )}
       <p className="hint">
-        지금 시세를 15분마다 받아 가짜 돈으로 한 번에 {won(results?.krwPerTrade || 1000000)}씩 사는 시험이에요. 비용을 뺀 값이고, 거래 20번이나 2주 뒤 진 전략은 자동으로 꺼져요. 과거 시험을 통과한 전략만 사요 (과거 자료가 없는 뉴스·급증은 바로).
+        지금 시세를 15분마다 받아 가짜 돈으로 한 번에 {won(results?.krwPerTrade || 1000000)}씩 사는 시험이에요. 비용을 뺀 값이고, 거래 20번이나 2주 뒤 진 전략은 자동으로 꺼져요. 과거 시험은 참고로만 보여 주고 거르지 않아요 (사장님 2026-12-31: 지금 장은 과거와 달라서). 웹 전략은 ① 원본 · ② 검증 · ③ 우리 맞춤 세 판을 같이 돌려요.
         {` 지금 보유 ${list.reduce((n, x) => n + (x.view.paper?.open?.length || 0), 0)}개, 판 거래 ${list.reduce((n, x) => n + (x.view.paper?.n || 0), 0)}번.`}
         {results?.paperAt ? ` 마지막 계산 ${results.paperAt}` : ''}
       </p>

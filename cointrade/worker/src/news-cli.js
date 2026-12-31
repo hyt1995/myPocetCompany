@@ -40,7 +40,7 @@ export async function runNews({ now = Date.now(), dataDir = DATA_DIR, getTextFn 
       const items = parseFeed(r.text);
       if (!items.length) throw new Error('기사 0개');
       feeds[f.source] = { ok: true, at: now, tried: now, items: items.length, ...keep };
-      return items.map((x) => ({ ...x, source: f.source }));
+      return items.map((x) => ({ ...x, title: f.dropSuffix && x.title.endsWith(f.dropSuffix) ? x.title.slice(0, -f.dropSuffix.length) : x.title, source: f.source }));
     } catch (e) {
       const refused = /HTTP 4\d\d/.test(e.message);
       const next = { ...prev, ok: false, failedAt: now, tried: now, fails: refused && prev.ok === false ? (prev.fails || 1) + 1 : 1, retryAfterSec: e.retryAfterSec };

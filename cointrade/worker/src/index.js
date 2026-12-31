@@ -8,9 +8,9 @@
 
 import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
-import { staleMembers } from '../../paper.mjs';
+import { reviveList, staleMembers } from '../../paper.mjs';
 import { activeBlocks } from '../../notices.mjs';
-import { missingMembers, presetUpgrades } from '../../presets.mjs';
+import { REVIVE, missingMembers, presetUpgrades } from '../../presets.mjs';
 import { COLLECTIONS, strategyView } from '../../protocol.mjs';
 import { config, configProblems } from './config.js';
 import { readJson, writeJson } from './data.js';
@@ -22,7 +22,7 @@ import { moversPath } from './movers-cli.js';
 import { newsPath } from './news-cli.js';
 import { DATA_DIR, REPO_DIR, WORKER_DIR, files } from './paths.js';
 import { FULL_BACKTEST_AT, MOVERS_MINUTE, NEWS_EVERY_MS, PAPER_MINUTES, SURGE_BT_AT, SURGE_EVERY_MS, fullDue, msUntilKst, msUntilMinute, msUntilStep, surgeFetchDue, waitUntil } from './schedule.js';
-import { createMembers, initDb, mergeDoc, onMembers, putDoc, retireMember, upgradeMember } from './store.js';
+import { createMembers, initDb, mergeDoc, onMembers, putDoc, retireMember, reviveMember, upgradeMember } from './store.js';
 import { surgeBtPaths } from './surge-backtest-cli.js';
 import { surgePath } from './surge-cli.js';
 import { runWatch } from './watch.js';
@@ -138,6 +138,12 @@ async function membersChanged(list) {
     seeding = true;
     try { await createMembers(add); log(`기본 직원 ${add.length}명 만듦`); } finally { seeding = false; }
     return; // 만든 뒤의 목록이 리스너로 다시 온다
+  }
+  const back = reviveList(list, REVIVE);
+  if (back.length && !seeding) {
+    seeding = true;
+    try { for (const r of back) if (await reviveMember(r)) log(`직원 다시 켬: ${r.name || r.id} — ${r.why}`); } catch (e) { log(`직원 다시 켜기 오류: ${e.message}`); } finally { seeding = false; }
+    return; // 바뀐 목록이 리스너로 다시 온다
   }
   const up = presetUpgrades(list);
   if (up.length && !seeding) {

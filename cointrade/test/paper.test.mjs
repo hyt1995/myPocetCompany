@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runBacktest, simulate } from '../backtest.mjs';
-import { BT_VERSION, PAPER_MIN_DAYS, gateOf, WARMUP_BARS, paperMember, paperVerdict, staleMembers, syncRoster } from '../paper.mjs';
+import { BACKTEST_GATE, BT_VERSION, PAPER_MIN_DAYS, gateOf, WARMUP_BARS, paperMember, paperVerdict, staleMembers, syncRoster } from '../paper.mjs';
 import { missingMembers } from '../presets.mjs';
 import { rulesKeyOf } from '../rules.mjs';
 
@@ -56,16 +56,18 @@ test('명부: 켜져 있으면 바로 시작하고 판정까지 시작 시각 �
   assert.equal(syncRoster({ members: { [rsi.id]: { ...a.state.members[rsi.id], ended: 1 } } }, [rsi], t1 + D).status[rsi.id], 'ended');
 });
 
-test('관문: 과거 시험 통과한 것만 산다. 뉴스·급증은 바로, 예전 기준 결과는 다시 시험', () => {
-  assert.equal(gateOf(null, rsi), 'wait'); assert.equal(gateOf(bt(rsi, '통과'), rsi), 'ok');
-  for (const v of ['탈락', '보류']) assert.equal(gateOf(bt(rsi, v), rsi), 'fail');
+test('관문: 과거 시험 통과한 것만 산다. 뉴스·급증은 바로, 예전 기준 결과는 다시 시험 (관문을 켰을 때)', () => {
+  // 12/31 사장님: 지금은 관문을 끔 → 누구나 삼
+  assert.equal(BACKTEST_GATE, false); assert.equal(gateOf(bt(rsi, '탈락'), rsi), 'ok'); assert.equal(gateOf(null, rsi), 'ok');
+  assert.equal(gateOf(null, rsi, true), 'wait'); assert.equal(gateOf(bt(rsi, '통과'), rsi, true), 'ok');
+  for (const v of ['탈락', '보류']) assert.equal(gateOf(bt(rsi, v), rsi, true), 'fail');
   const old = bt(rsi, '통과'); delete old.strategies[rsi.id].bt_v;
-  assert.equal(gateOf(old, rsi), 'wait');
+  assert.equal(gateOf(old, rsi, true), 'wait');
   for (const id of ['coin_news_fast_5m', 'coin_surge_now_5m']) {
     const m = missingMembers([], 0).find((p) => p.id === id);
-    assert.equal(gateOf(null, m), 'ok'); assert.equal(gateOf(bt(m, '보류'), m), 'ok');
+    assert.equal(gateOf(null, m, true), 'ok'); assert.equal(gateOf(bt(m, '보류'), m, true), 'ok');
     const row = bt(m, '탈락'); delete row.strategies[id].bt_v;
-    assert.equal(gateOf(row, m), 'fail', '급증 과거 시험 줄이 생기면 탈락일 때 멈춘다');
+    assert.equal(gateOf(row, m, true), 'fail', '급증 과거 시험 줄이 생기면 탈락일 때 멈춘다');
   }
 });
 
@@ -95,9 +97,12 @@ test('안 사는 구간: 새로 안 사지만 들고 있던 것은 규칙대로 
 test('모의 판정: 거래 20번 또는 시작 뒤 2주, 통과는 평균·앞·뒤 절반 모두 플러스 + 20번', () => {
   const s0 = { startAt: T0, now: T0 + 3 * D };
   assert.equal(paperVerdict({ n: 0 }, s0).state, 'none');
-  assert.equal(paperVerdict({ n: 5, net_mean: 1, first_half: 1, second_half: 1 }, s0).label, '판정 전 (거래 5/20 · 3/14일)');
-  assert.equal(paperVerdict({ n: 20, net_mean: 0.3, first_half: 0.1, second_half: 0.5 }, s0).state, 'pass');
-  assert.equal(paperVerdict({ n: 20, net_mean: 0.3, first_half: -0.1, second_half: 0.5 }, s0).state, 'fail');
+  assert.equal(paperVerdict({ n: 5, net_mean: 1, first_half: 1, second_half: 1 }, s0).label, '판정 전 (3/14일 · 거래 5번)');
+  // 12/31: 2주 전에는 거래 20번이어도 판정 안 함
+  assert.equal(paperVerdict({ n: 20, net_mean: -1, first_half: -1, second_half: -1 }, s0).state, 'pending');
+  const s14 = { startAt: T0, now: T0 + PAPER_MIN_DAYS * D };
+  assert.equal(paperVerdict({ n: 20, net_mean: 0.3, first_half: 0.1, second_half: 0.5 }, s14).state, 'pass');
+  assert.equal(paperVerdict({ n: 20, net_mean: 0.3, first_half: -0.1, second_half: 0.5 }, s14).state, 'fail');
   assert.equal(paperVerdict({ n: 6, net_mean: 0.3, first_half: 0.1, second_half: 0.5 }, { startAt: T0, now: T0 + PAPER_MIN_DAYS * D }).state, 'plus');
 });
 
@@ -170,4 +175,28 @@ test('코인팀 이번 달 손익: 한국 시간 이번 달에 판 거래만, �
   ], now);
   assert.deepEqual([t.month, t.won, t.n, t.open, t.goal], ['2026-12', 17000, 4, 1, TEAM_GOAL_KRW]);
   assert.deepEqual(t.top.map((x) => x.id), ['a', 'b']);
+});
+
+test('다시 켜기: 팀장이 끈 직원만 한 번, 사장님이 끈 직원·켜진 직원은 그대로', async () => {
+  const { reviveList } = await import('../paper.mjs');
+  const { REVIVE, PRESETS, RETIRE } = await import('../presets.mjs');
+  const list = [
+    { id: 'a', name: 'A', active: false, retiredAt: 1 }, // 팀장이 끔 → 켬
+    { id: 'b', name: 'B', active: false }, // 사장님이 끔 → 그대로
+    { id: 'c', name: 'C', active: false, retiredAt: 1, revivedAt: 2 }, // 이미 한 번 켬 → 그대로
+    { id: 'd', name: 'D', active: true, retiredAt: 1 },
+  ];
+  assert.deepEqual(reviveList(list, ['a', 'b', 'c', 'd', 'x'].map((id) => ({ id, why: 'w' }))).map((r) => r.id), ['a']);
+  assert.deepEqual(reviveList([...list, { id: 'e', name: 'E', active: false, retiredAt: 1 }], [{ id: '*', why: '전부' }, { id: 'e', why: '따로' }]).map((r) => [r.id, r.why]), [['a', '전부'], ['e', '따로']], '* = 팀장이 끈 직원 전부');
+  for (const r of REVIVE) assert.ok(r.id === '*' || PRESETS.some((p) => p.id === r.id), `없는 직원: ${r.id}`);
+  assert.deepEqual(RETIRE, [], '상한 없음 (12/31)');
+});
+
+test('웹 전략 3가지 판: 규칙표 검사 통과, 묶음마다 원본(①)이 있음', async () => {
+  const { PRESETS } = await import('../presets.mjs');
+  const web = PRESETS.filter((p) => p.id.startsWith('coin_web_'));
+  assert.ok(web.length >= 6);
+  const { validateRules } = await import('../rules.mjs');
+  for (const p of web) assert.ok(validateRules(p.rules).ok, p.id);
+  for (const g of new Set(web.map((p) => p.group))) assert.ok(web.some((p) => p.group === g && p.name.startsWith('①')), g);
 });

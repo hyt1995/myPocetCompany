@@ -123,3 +123,12 @@ test('안 쓴 기사도 이유와 함께 남긴다', () => {
   assert.deepEqual(log.read.map((r) => r.why), ['나온 지 30분 넘음', '우리가 보는 코인 이름이 없음', '호재·악재 말이 없음', '']);
   assert.equal(ignoredWhy('Could Bitcoin fall?'), '예상·의견·정리 글');
 });
+
+test('같은 기사는 제목으로 한 번만 (구글 뉴스 " - CoinDesk" 꼬리 떼고)', async () => {
+  const { titleKey } = await import('../news.mjs');
+  assert.equal(titleKey('SEC Approves XRP ETF - CoinDesk'), titleKey('SEC approves XRP ETF'));
+  const it = (url, source) => ({ title: 'SEC approves XRP ETF', url, published: T0 - M, source });
+  const { fresh, log } = addNews({}, [it('https://a/1', 'Blockworks'), it('https://news.google.com/x', 'CoinDesk (구글 뉴스)')], T0);
+  assert.equal(fresh.length, 1); assert.equal(fresh[0].source, 'Blockworks');
+  assert.equal(addNews(log, [it('https://c/1', 'DL News')], T0 + M).fresh.length, 0);
+});

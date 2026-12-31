@@ -14,8 +14,8 @@ import { DEFAULT_COST, baselineRules, roundTripCostPct, simulate, summarizeTrade
 import { hasBacktest, rulesKeyOf } from './rules.mjs';
 import { watchStats } from './watch.mjs';
 
-export const PAPER_MIN_TRADES = 20; // 모의 판정: 거래 20번 또는
-export const PAPER_MIN_DAYS = 14; //    시작 뒤 2주 중 먼저 (주식 직원과 같은 기준)
+export const PAPER_MIN_TRADES = 20; // 모의 판정: 시작 뒤 2주가 지나야 판정 (사장님 2026-12-31 '2주는 봐야지' — 거래 20번만으로는 끄지 않음).
+export const PAPER_MIN_DAYS = 14; //    2주 뒤 거래 20번 이상이면 판 거래로, 아니면 들고 있는 것까지 넣어 판정. 유일한 퇴사 기준
 export const WARMUP_BARS = 500; // 시작 시각 앞으로 지표 계산용 봉
 export const PAPER_KRW_PER_TRADE = 1_000_000;
 export const TEAM_GOAL_KRW = 150_000; // 코인팀 한 달 목표 (사장님 2026-12-31: 월 15만 원부터). 성과 = 이 숫자, 직원 수·기능 개수가 아니다
@@ -38,8 +38,12 @@ export const btVerdictOf = (summary, m) => btOf(summary, m)?.verdict?.verdict ||
 // 과거 시험을 새로 해야 하는 직원
 export const staleMembers = (members, summary) => members.filter((m) => hasBacktest(m.rules) && !btOf(summary, m));
 
+// 과거 시험으로 모의 매수를 막을지 (사장님 2026-12-31: '지금 장은 과거와 아주 다르다 — 과거 시험으로 거르지 마라').
+// false 면 과거 시험은 참고로만 돌고(화면·디지스트에 그대로 보임) 모의는 모두 산다. 진 직원은 모의 판정(거래 20번 또는 2주)으로 꺼진다.
+export const BACKTEST_GATE = false;
 // 지금 새로 사도 되나: ok 됨 · wait 과거 시험 기다리는 중 · fail 통과 못 함
-export function gateOf(summary, m) {
+export function gateOf(summary, m, gate = BACKTEST_GATE) {
+  if (!gate) return 'ok';
   const v = btVerdictOf(summary, m);
   if (!hasBacktest(m.rules)) return v === '탈락' ? 'fail' : 'ok';
   return v == null ? 'wait' : v === '통과' ? 'ok' : 'fail';
@@ -94,6 +98,14 @@ export function retireList({ members, status, state, btSummary, manual = [] }) {
   return out;
 }
 
+// 다시 켤 직원: 팀장이 끈 적 있고(retiredAt) 아직 다시 켠 적 없는 것만. 사장님이 끈 직원(retiredAt 없음)·모의 판정으로 꺼진 직원은 안 건드린다
+//   revive 에 { id: '*' } 가 있으면 팀장이 끈 직원 전부 (12/31 사장님: 과거 시험 탈락으로 꺼진 직원도 끄지 마라)
+export function reviveList(list, revive) {
+  const all = revive.find((r) => r.id === '*');
+  const want = (m) => all || revive.find((r) => r.id === m.id);
+  return list.flatMap((m) => { const r = want(m); return r && !m.active && m.retiredAt && !m.revivedAt ? [{ id: m.id, name: m.name, why: revive.find((x) => x.id === m.id)?.why || r.why }] : []; });
+}
+
 // 모의 판정 (improve/analyze.mjs verdictOf 와 같은 말). 기간은 시작 시각부터 센다.
 //   withOpen: 보유 중인 것을 지금 종가에 판 셈 친 요약. 거래 20번이 안 됐는데 2주가 지나 판정할 때는 이것으로 본다 —
 //     추세 규칙은 진 거래를 먼저 팔고 이긴 거래는 들고 있어서, 판 거래만 보면 나쁘게 나온다.
@@ -103,9 +115,9 @@ export function paperVerdict(s, { startAt, now, withOpen = s, baseMean = null, b
   const byCount = s.n >= PAPER_MIN_TRADES;
   const j = byCount ? s : withOpen;
   const plus = j.net_mean > 0 && j.first_half > 0 && j.second_half > 0;
-  const ready = byCount || (j.n > 0 && days >= PAPER_MIN_DAYS);
+  const ready = j.n > 0 && days >= PAPER_MIN_DAYS; // 2주는 본다 (12/31)
   if (!j.n) return { state: 'none', label: `거래 없음 (시작 뒤 ${days}일)`, days };
-  if (!ready) return { state: 'pending', label: `판정 전 (거래 ${s.n}/${PAPER_MIN_TRADES} · ${days}/${PAPER_MIN_DAYS}일)`, days };
+  if (!ready) return { state: 'pending', label: `판정 전 (${days}/${PAPER_MIN_DAYS}일 · 거래 ${s.n}번)`, days };
   if (j.first_half == null || j.second_half == null) return { state: 'pending', label: `판정 보류 — 앞·뒤 절반 중 한쪽에 거래 없음 (거래 ${s.n}/${PAPER_MIN_TRADES} · ${days}일)`, days };
   if (plus && baseMean != null && j.net_mean <= baseMean) return { state: 'plus', label: '플러스지만 아무 때나 산 대조군보다 못함 — 실전 후보 아님', days };
   if (plus && byCount && !btOk) return { state: 'plus', label: '모의는 플러스, 과거 시험 통과 전 — 실전 후보 아님', days };
