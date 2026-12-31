@@ -14,6 +14,10 @@ export const NEWS_FEEDS = [
   { source: 'Bitcoin.com News', url: 'https://news.bitcoin.com/feed/', everyMin: 10 },
   { source: 'Bitcoin Magazine', url: 'https://bitcoinmagazine.com/feed', everyMin: 10 },
   { source: 'The Defiant', url: 'https://thedefiant.io/api/feed', everyMin: 10 },
+  // 12/31 사장님: CoinDesk 가 429 로 막혀 무료 RSS 2곳 + 구글 뉴스로 받는 CoinDesk 를 더함. 같은 기사는 제목으로 한 번만 (addNews)
+  { source: 'Blockworks', url: 'https://blockworks.com/feed', everyMin: 10 },
+  { source: 'DL News', url: 'https://www.dlnews.com/arc/outboundfeeds/rss/', everyMin: 10 },
+  { source: 'CoinDesk (구글 뉴스)', url: 'https://news.google.com/rss/search?q=site:coindesk.com+when:1d&hl=en-US&gl=US&ceid=US:en', everyMin: 10, dropSuffix: ' - CoinDesk' },
 ];
 const REFUSED_RETRY_MIN = 30; // 사이트가 거절(4xx)하면 자주 두드리지 않는다
 const REFUSED_MAX_MIN = 360; // 계속 거절하면 30·60·120·240·360분으로 늘린다 (12/31: CoinDesk 429 가 계속 떠서)
@@ -80,14 +84,20 @@ export function parseFeed(xml) {
 }
 
 // 기록에 새 기사 더하기. at = 우리가 처음 본 시각 (매매는 이 시각부터만 쓴다). seen = 이미 본 주소
+// 같은 기사인지 볼 제목 열쇠 (여러 곳·구글 뉴스로 같은 제목이 오면 한 번만)
+export const titleKey = (t) => String(t || '').toLowerCase().replace(/\s+-\s+[^-]{2,40}$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
 export function addNews(log, items, now) {
   const seen = { ...(log.seen || {}) };
+  const seenTitle = { ...(log.seenTitle || {}) };
   const signals = [...(log.signals || [])];
   const fresh = [];
   const read = [...(log.read || [])]; // 읽은 새 기사와 판단 (화면용, 최근 60개)
   for (const it of items) {
     if (seen[it.url]) continue;
     seen[it.url] = now;
+    const tk = titleKey(it.title);
+    if (tk && seenTitle[tk]) continue; // 다른 곳에서 이미 본 같은 기사
+    if (tk) seenTitle[tk] = now;
     const lagMin = Math.round((now - it.published) / 60e3);
     const c = classifyTitle(it.title);
     const late = lagMin > NEWS_MAX_LAG_MIN || lagMin < -5;
@@ -96,5 +106,6 @@ export function addNews(log, items, now) {
     for (const coin of c.coins) fresh.push({ at: now, coin, good: c.good, ...(c.weak ? { weak: true } : {}), title: it.title, source: it.source, url: it.url, lagMin });
   }
   for (const k of Object.keys(seen)) if (now - seen[k] > KEEP_MS) delete seen[k];
-  return { log: { ...log, seen, read: read.sort((a, b) => a.published - b.published).slice(-60), signals: [...signals, ...fresh].filter((s) => now - s.at < KEEP_MS) }, fresh };
+  for (const k of Object.keys(seenTitle)) if (now - seenTitle[k] > 3 * 86400e3) delete seenTitle[k];
+  return { log: { ...log, seen, seenTitle, read: read.sort((a, b) => a.published - b.published).slice(-60), signals: [...signals, ...fresh].filter((s) => now - s.at < KEEP_MS) }, fresh };
 }

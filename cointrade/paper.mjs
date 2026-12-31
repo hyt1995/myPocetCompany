@@ -38,8 +38,12 @@ export const btVerdictOf = (summary, m) => btOf(summary, m)?.verdict?.verdict ||
 // 과거 시험을 새로 해야 하는 직원
 export const staleMembers = (members, summary) => members.filter((m) => hasBacktest(m.rules) && !btOf(summary, m));
 
+// 과거 시험으로 모의 매수를 막을지 (사장님 2026-12-31: '지금 장은 과거와 아주 다르다 — 과거 시험으로 거르지 마라').
+// false 면 과거 시험은 참고로만 돌고(화면·디지스트에 그대로 보임) 모의는 모두 산다. 진 직원은 모의 판정(거래 20번 또는 2주)으로 꺼진다.
+export const BACKTEST_GATE = false;
 // 지금 새로 사도 되나: ok 됨 · wait 과거 시험 기다리는 중 · fail 통과 못 함
-export function gateOf(summary, m) {
+export function gateOf(summary, m, gate = BACKTEST_GATE) {
+  if (!gate) return 'ok';
   const v = btVerdictOf(summary, m);
   if (!hasBacktest(m.rules)) return v === '탈락' ? 'fail' : 'ok';
   return v == null ? 'wait' : v === '통과' ? 'ok' : 'fail';
@@ -92,6 +96,11 @@ export function retireList({ members, status, state, btSummary, manual = [] }) {
     else if (status[m.id] === 'blocked' && btVerdictOf(btSummary, m) === '탈락') out.push({ id: m.id, name: m.name, why: `과거 시험 탈락: ${String(btOf(btSummary, m)?.verdict?.why || '').slice(0, 200)}` });
   }
   return out;
+}
+
+// 다시 켤 직원: 팀장이 끈 적 있고(retiredAt) 아직 다시 켠 적 없는 것만. 사장님이 끈 직원(retiredAt 없음)·모의 판정으로 꺼진 직원은 안 건드린다
+export function reviveList(list, revive) {
+  return revive.flatMap((r) => { const m = list.find((x) => x.id === r.id); return m && !m.active && m.retiredAt && !m.revivedAt ? [{ id: m.id, name: m.name, why: r.why }] : []; });
 }
 
 // 모의 판정 (improve/analyze.mjs verdictOf 와 같은 말). 기간은 시작 시각부터 센다.

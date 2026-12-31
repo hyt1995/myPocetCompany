@@ -24,17 +24,22 @@ const sellAt9 = { logic: 'any', conditions: [x('day_hour', '>=', 24)] }; // 다�
 // 지금까지 시험해 본 규칙·숫자 조합의 수 (docs/STRATEGY_BOOK.md 와 같이 고친다). 많이 시험할수록 우연히 좋아 보이는 것이 섞이므로 운 보정 기준이 올라간다
 export const RULES_TRIED = 76; // 12/30 RSI(2) 되돌림 4개, 12/31 MACD 일봉 확인 2·일봉 MACD·거래량 확인 신고가 4개, 12/31 2~3일 보유 12개 더함
 
-// 팀장이 내보내는 직원 (재직 상한 15명, 사장님 지시 2026-12-29). 노트북 mpc-coin 이 들고 있는 것이 없을 때 한 번만 끈다 (active: false + retiredAt·retiredWhy).
-//   사장님이 사이트에서 다시 켜면 다시 끄지 않는다. 과거 시험 '탈락' 직원은 여기 없어도 다 판 뒤 자동으로 끈다 (paper.mjs retireList).
-//   판정 전 꼴찌 = 과거 시험 운 보정 t 가 가장 낮은 것 (업비트 2026-12-29 04:03 시험).
-export const RETIRE = [
-  { id: 'coin_oi_break_4h', why: '재직 상한 15명 — 통과자 중 운 보정 t 가장 낮음 (1.14), 선물 자료가 1년뿐이라 2022 하락장 시험 못 함' },
-  { id: 'coin_flow_cool_4h', why: '재직 상한 15명 — 통과자 중 t 두 번째로 낮음 (1.70). 같은 규칙의 6년 시험(자본 유입 돌파 4시간봉)은 그냥 보유를 못 이겨 탈락, 이것은 김프 자료가 2.5년뿐이라 통과' },
-  { id: 'coin_break_4h', why: '재직 상한 15명 — 비교 대상(자본 유입 돌파 4시간봉)이 탈락해 비교할 것이 없음, t 1.83' },
-  // 12/30: 새 직원 RSI(2) 되돌림이 업비트 과거 시험을 통과해 켜지면(16명) t 꼴찌를 내보낸다. 통과 못 하면 그대로 15명.
-  // 12/31: 새 쌍둥이 MACD · 일봉 MACD 확인(4시간봉)이 노트북 업비트 시험을 통과해 켜지면 같은 t 꼴찌를 내보낸다 (RSI(2) 는 세션 업비트 시험에서 탈락이라 위 줄은 발동 안 할 것).
-  { id: 'coin_flow_bull_1d', ifPassed: 'coin_macd_d1f_4h', why: '재직 상한 15명 — 새 직원(MACD · 일봉 MACD 확인 4시간봉) 통과로 자리 비움. 재직 중 운 보정 t 가장 낮음 (1.81, 업비트 12/30 시험), 최근 1년 −3.17%, 같은 규칙에 상승장 조건만 더한 자본 유입 돌파(일봉)가 남아 있음' },
-  { id: 'coin_flow_bull_1d', ifPassed: 'coin_rsi2_dip_bull_1d', why: '재직 상한 15명 — 새 직원(RSI(2) 되돌림) 통과로 자리 비움. 재직 중 운 보정 t 가장 낮음 (1.81, 업비트 12/30 시험), 최근 1년 −3.17%, 같은 규칙에 상승장 조건만 더한 자본 유입 돌파(일봉)가 남아 있음' },
+// 팀장이 내보내는 직원. 2026-12-31 사장님: 재직 상한(15명)을 없앰 → 비움 (노트북은 돈이 안 든다).
+//   예전 목록(12/29 상한으로 뺀 3명, 12/30·31 ifPassed)은 git 기록에. 과거 시험 탈락으로 끄는 것도 관문을 끄면서(paper.mjs BACKTEST_GATE) 멈춤.
+//   진 직원은 모의 판정(거래 20번 또는 2주, 비용 뺀 평균 ≤ 0)으로 꺼진다.
+export const RETIRE = [];
+
+// 팀장이 다시 켜는 직원 (한 번만, 팀장이 끈 것만 — paper.mjs reviveList). 2026-12-31: 상한·과거 시험 관문을 없애면서
+//   - 상한 때문에만 끈 4명
+//   - 웹 전략 3가지 판(원본·검증·맞춤) 중 '우리 맞춤'인데 과거 시험 탈락으로 꺼진 RSI(2)
+//   과거 시험 탈락으로 꺼진 1시간봉·5분봉·큰손 직원들은 12/26~28 모의(지금 장)에서도 잃어서 다시 켜지 않는다.
+const CAP_WHY = '재직 상한 15명을 없앰 (사장님 2026-12-31)';
+export const REVIVE = [
+  { id: 'coin_oi_break_4h', why: CAP_WHY },
+  { id: 'coin_flow_cool_4h', why: CAP_WHY },
+  { id: 'coin_break_4h', why: CAP_WHY },
+  { id: 'coin_flow_bull_1d', why: CAP_WHY },
+  { id: 'coin_rsi2_dip_bull_1d', why: '웹 전략 RSI(2) 되돌림의 우리 맞춤판 — 과거 시험으로 거르지 않음 (사장님 2026-12-31)' },
 ];
 
 // 급증 코인 전략 (업비트 전체에서 5분마다 찾은 코인, 5분봉)
@@ -185,6 +190,25 @@ export const PRESETS = [
   //   재직 중인 20일 신고가 추세(가운데선 아래에 팜, 몇 주)와 사는 날이 같고 파는 때만 다르다 → 판정 뒤 둘 중 나은 쪽만 남긴다.
   { id: 'coin_hi20_3d_1d', group: '단타', name: '20일 신고가 → 최대 3일 보유 (일봉)', why: '종가가 20일 중 가장 높은 날 사고, 3일(72시간) 뒤 판다. 손절 8%. 오르기 시작한 코인의 첫 2~3일만 먹는 단타.',
     rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }], { stopLossPct: 8, maxHoldHours: 72 }) },
+  // ==== 웹 전략 3가지 판 (사장님 2026-12-31): 같은 웹 전략을 ① 원본(출처 규칙 그대로, 업비트 코인·비용만) ② 검증(누가 코인에서 다시 확인한 판 / 우리 과거 시험 통과판)
+  //   ③ 우리 맞춤(업비트에 맞게 고친 판)으로 나란히 모의 → 지금 장에서 어느 판이 버는지 모의 결과로 가린다. 과거 시험은 참고만 (관문 끔).
+  //   보유 기간은 묶지 않는다 (단타·스윙 섞임). 한 묶음 = 같은 group. 출처는 docs/STRATEGY_BOOK.md 9장.
+  // [RSI(2) 되돌림] ① Connors 원본 ② setup4alpha 코인 시험판 ③ coin_rsi2_dip_bull_1d (다시 켬)
+  { id: 'coin_web_rsi2_orig_1d', group: '웹 RSI2', name: '① 원본 RSI(2) 되돌림 — Connors (일봉)', why: 'Larry Connors 원본: 200일선 위 코인의 RSI(2)가 10 아래인 날 사고, 종가가 5일선 위로 오면 판다. 원본에 손절이 없어 최대치(50%)만 둠.',
+    rules: rules('1d', [aboveSma(200), { indicator: 'rsi', params: { period: 2 }, op: '<', value: 10 }], { stopLossPct: 50, logic: 'any', conditions: [aboveSma(5)] }) },
+  { id: 'coin_web_rsi2_check_1d', group: '웹 RSI2', name: '② 검증 RSI(2) 되돌림 — 코인 시험판 (일봉)', why: 'setup4alpha 가 바이낸스 코인 500개 일봉으로 다시 시험한 판: 50일선 위·RSI(2) 30 아래에 사고 RSI(2) 80 위에 판다. 손절 없음(최대치 50%).',
+    rules: rules('1d', [aboveSma(50), { indicator: 'rsi', params: { period: 2 }, op: '<', value: 30 }], { stopLossPct: 50, logic: 'any', conditions: [{ indicator: 'rsi', params: { period: 2 }, op: '>', value: 80 }] }) },
+  // [신고가 추세] ① Zarattini 원본(가까운 판) ② coin_donchian20_1d(우리 과거 시험 통과·재직) ③ coin_hi20_3d_1d·coin_maxday20_bull_1d(재직)
+  { id: 'coin_web_dc20_orig_1d', group: '웹 신고가', name: '① 원본 신고가 추세 — Zarattini (일봉)', why: 'Zarattini·Pagani·Barbon 2025: 종가가 20일 최고면 사고, 20일 종가 최고·최저의 가운데 아래로 가면 판다. 원본에 고정 손절이 없어 최대치(50%)만. (원본은 9개 기간을 섞고 금액을 변동성으로 나누는데 그건 규칙표로 못 함)',
+    rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }], { stopLossPct: 50, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'donchian_mid', params: { period: 20 } } }] }) },
+  // [시계열 모멘텀] ① Han·Kang·Ryu 원본 ② coin_mom28_1d(우리 과거 시험 통과·재직) ③ coin_mom28_bull_1d(재직)
+  { id: 'coin_web_mom28_orig_1d', group: '웹 모멘텀', name: '① 원본 28일 모멘텀 5일 보유 — Han·Kang·Ryu (일봉)', why: '논문 원본: 28일 전보다 비싸면 사서 5일 들고 판다 (5일 뒤에도 비싸면 다음 날 다시 삼). 손절 없음(최대치 50%).',
+    rules: rules('1d', [chgPct(28, '>', 0)], { stopLossPct: 50, maxHoldHours: 120 }) },
+  // [최고가인 날 보유] ① Quantpedia 원본(비트코인만, 10일) ② 같은 규칙을 코인 16개로 (Quantpedia 가 '짧은 기간이 낫다'고 한 것을 여러 코인으로 다시 확인) ③ coin_maxday20_bull_1d(재직)
+  { id: 'coin_web_maxday10_btc_1d', group: '웹 최고가 보유', name: '① 원본 10일 최고가인 날만 보유 — 비트코인 (일봉)', why: 'Quantpedia 원본: 비트코인 종가가 10일 중 가장 높은 날 사고, 아닌 날 판다. 손절 없음(최대치 50%).',
+    rules: { coins: ['BTC'], timeframe: '1d', entry: { logic: 'all', conditions: [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 10 } } }] }, exit: { stopLossPct: 50, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'donchian_high', params: { period: 10 } } }] } } },
+  { id: 'coin_web_maxday10_1d', group: '웹 최고가 보유', name: '② 검증 10일 최고가인 날만 보유 — 코인 16개 (일봉)', why: '같은 규칙을 업비트 코인 16개에. 비트코인 한 개에서만 맞은 것인지 확인하는 판.',
+    rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 10 } } }], { stopLossPct: 50, logic: 'any', conditions: [{ indicator: 'price', op: '<', value: { indicator: 'donchian_high', params: { period: 10 } } }] }) },
   // ---- 자본 유입 (바이낸스 현물 시장가 매수 비중)
   { id: 'coin_break_1h', group: '자본', control: true, name: '고점 돌파만 (1시간봉, 비교용)', why: '자본 유입 조건이 값을 하는지 재는 기준.',
     rules: rules('1h', [breakUp], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 72 }) },

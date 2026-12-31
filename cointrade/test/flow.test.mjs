@@ -215,13 +215,14 @@ test('실행 전체: 과거 시험 → 모의, 전략을 고치면 그 전략만
   assert.equal((await runBacktests({ ...o, now })).n, 2);
   const first = bt();
   assert.ok(first.strategies.a.n > 0);
-  // 통과한 전략만 모의에서 산다
+  // 12/31: 과거 시험 관문을 꺼서 탈락한 전략도 모의에서 산다 (과거 시험은 참고만)
   const setV = (id, verdict) => { const b = bt(); b.strategies[id].verdict.verdict = verdict; writeFileSync(join(dataDir, 'backtest', 'coin_summary.json'), JSON.stringify(b)); };
   assert.equal(first.strategies.a.bt_v, BT_VERSION); assert.match(first.strategies.a.verdict.why, /그냥 보유/); assert.match(first.survivor_bias, /상장 폐지/);
   setV('a', '통과'); setV('b', '탈락');
-  assert.equal((await runPaper({ ...o, now })).running, 1);
+  assert.equal((await runPaper({ ...o, now })).running, 2);
   const paper = JSON.parse(readFileSync(join(dataDir, 'coinpaper', 'summary.json'), 'utf8'));
-  assert.deepEqual(paper.status, { a: 'running', b: 'blocked' }); assert.match(paper.note, /새로 안 사는 직원 1명/); assert.match(paper.note, /재직\(켜짐\) 2명 · 지금 새로 사는 직원 1명/);
+  assert.deepEqual(paper.status, { a: 'running', b: 'running' }); assert.match(paper.note, /재직\(켜짐\) 2명 · 지금 새로 사는 직원 2명/);
+  assert.match(paper.note, /^코인팀 \d{4}-\d{2} 모의 손익 [+-][\d,]+원 \/ 목표 150,000원/); assert.equal(paper.team.goal, 150000);
   setV('a', first.strategies.a.verdict.verdict);
   save([mk('a', 'BTC', 2), mk('b', 'ETH', 4, 2)]);
   asked.length = 0;

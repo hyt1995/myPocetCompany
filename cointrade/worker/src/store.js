@@ -51,6 +51,16 @@ export const retireMember = ({ id, why }) => runTransaction(db, async (tx) => {
   return true;
 });
 
+// 다시 켜기 (팀장, presets.mjs REVIVE). 팀장이 끈 것(retiredAt)만, 한 번만 (revivedAt). 새로 켠 시각부터 모의를 새로 센다
+export const reviveMember = ({ id, why }) => runTransaction(db, async (tx) => {
+  const ref = doc(db, COLLECTIONS.members, id);
+  const snap = await tx.get(ref);
+  if (!snap.exists() || snap.data().active || !snap.data().retiredAt || snap.data().revivedAt) return false;
+  const now = Date.now();
+  tx.update(ref, clean({ active: true, activatedAt: now, revivedAt: now, revivedWhy: String(why).slice(0, 300) }));
+  return true;
+});
+
 export const onPendingCommands = (handler, onError) =>
   onSnapshot(query(collection(db, COLLECTIONS.commands), where('status', '==', 'pending')), (snap) => snap.docChanges().forEach((c) => c.type === 'added' && handler(c.doc.id)), onError);
 
