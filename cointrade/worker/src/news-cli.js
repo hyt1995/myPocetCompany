@@ -3,17 +3,25 @@
 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NEWS_FEEDS, addNews, feedDue, parseFeed } from '../../news.mjs';
+import { NEWS_FEEDS, addNews, feedDue, parseFeed, refusedWaitMin } from '../../news.mjs';
 import { BINANCE_URL, UPBIT_URL, addNotices, parseBinance, parseUpbit } from '../../notices.mjs';
 import { readJson, writeJson } from './data.js';
 import { DATA_DIR } from './paths.js';
 
 export const newsPath = (dataDir) => resolve(dataDir, 'news', 'coin.json');
 
-async function getText(url) {
-  const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; mpc-news/1.0)', accept: 'application/rss+xml, application/xml, text/xml, application/json', ...(url.includes('binance.com') ? { clienttype: 'web', lang: 'en' } : {}) }, signal: AbortSignal.timeout(12_000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.text();
+// prev = 지난번 { etag, lastModified } → 바뀐 것이 없으면 사이트가 304 로 짧게 답한다 (요청 한도를 덜 씀).
+// 돌려줌: 글자 또는 { text, etag, lastModified, notModified }. 거절이면 오류에 retryAfterSec (Retry-After 머리말).
+async function getText(url, prev = {}) {
+  const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; mpc-news/1.0)', accept: 'application/rss+xml, application/xml, text/xml, application/json', ...(prev.etag ? { 'if-none-match': prev.etag } : {}), ...(prev.lastModified ? { 'if-modified-since': prev.lastModified } : {}), ...(url.includes('binance.com') ? { clienttype: 'web', lang: 'en' } : {}) }, signal: AbortSignal.timeout(12_000) });
+  if (res.status === 304) return { text: '', notModified: true, etag: prev.etag, lastModified: prev.lastModified };
+  if (!res.ok) {
+    const e = new Error(`HTTP ${res.status}`);
+    const ra = Number(res.headers.get('retry-after'));
+    if (Number.isFinite(ra) && ra > 0) e.retryAfterSec = ra;
+    throw e;
+  }
+  return { text: await res.text(), etag: res.headers.get('etag') || undefined, lastModified: res.headers.get('last-modified') || undefined };
 }
 
 export async function runNews({ now = Date.now(), dataDir = DATA_DIR, getTextFn = getText } = {}) {
@@ -23,13 +31,21 @@ export async function runNews({ now = Date.now(), dataDir = DATA_DIR, getTextFn 
   for (const k of Object.keys(feeds)) if (![...NEWS_FEEDS.map((f) => f.source), '업비트 유의종목', '바이낸스 공지'].includes(k)) delete feeds[k];
   const due = NEWS_FEEDS.filter((f) => feedDue(f, feeds[f.source], now));
   const got = await Promise.all(due.map(async (f) => {
+    const prev = feeds[f.source] || {};
     try {
-      const items = parseFeed(await getTextFn(f.url));
+      const got = await getTextFn(f.url, { etag: prev.etag, lastModified: prev.lastModified });
+      const r = typeof got === 'string' ? { text: got } : got;
+      const keep = { ...(r.etag ? { etag: r.etag } : {}), ...(r.lastModified ? { lastModified: r.lastModified } : {}) };
+      if (r.notModified) { feeds[f.source] = { ok: true, at: now, tried: now, items: prev.items || 0, ...keep }; return []; } // 새 글 없음
+      const items = parseFeed(r.text);
       if (!items.length) throw new Error('기사 0개');
-      feeds[f.source] = { ok: true, at: now, tried: now, items: items.length };
+      feeds[f.source] = { ok: true, at: now, tried: now, items: items.length, ...keep };
       return items.map((x) => ({ ...x, source: f.source }));
     } catch (e) {
-      feeds[f.source] = { ...(feeds[f.source] || {}), ok: false, error: String(e.message).slice(0, 120), failedAt: now, tried: now };
+      const refused = /HTTP 4\d\d/.test(e.message);
+      const next = { ...prev, ok: false, failedAt: now, tried: now, fails: refused && prev.ok === false ? (prev.fails || 1) + 1 : 1, retryAfterSec: e.retryAfterSec };
+      const msg = String(e.message).slice(0, 100);
+      feeds[f.source] = { ...next, error: refused ? `${msg} · ${refusedWaitMin(next)}분 쉬고 다시` : msg };
       return [];
     }
   }));

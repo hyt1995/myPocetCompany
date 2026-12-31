@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { simulate } from '../backtest.mjs';
 import { addFeatures } from '../features.mjs';
-import { addNews, classifyTitle, feedDue, ignoredWhy } from '../news.mjs';
+import { addNews, classifyTitle, feedDue, ignoredWhy, refusedWaitMin } from '../news.mjs';
 import { PRESETS, missingMembers, presetUpgrades } from '../presets.mjs';
 import { strategyView } from '../protocol.mjs';
 import { hasBacktest, validateRules } from '../rules.mjs';
@@ -112,6 +112,9 @@ test('읽는 간격: 곳마다 다르게, 거절당하면 30분 쉰다', () => {
   assert.equal(feedDue(f, { ok: false, error: 'HTTP 429', tried: T0 }, T0 + 15 * M), false);
   assert.equal(feedDue(f, { ok: false, error: 'HTTP 429', tried: T0 }, T0 + 30 * M), true);
   assert.equal(feedDue(f, { ok: false, error: 'HTTP 502', tried: T0 }, T0 + 3 * M), true);
+  assert.deepEqual([1, 2, 3, 4, 5, 9].map((fails) => refusedWaitMin({ fails })), [30, 60, 120, 240, 360, 360], '연속 거절이면 두 배씩, 최대 6시간');
+  assert.equal(refusedWaitMin({ fails: 1, retryAfterSec: 5400 }), 90, 'Retry-After 가 더 길면 그만큼');
+  assert.equal(feedDue(f, { ok: false, error: 'HTTP 429 · 60분 쉬고 다시', fails: 2, tried: T0 }, T0 + 45 * M), false);
 });
 
 test('안 쓴 기사도 이유와 함께 남긴다', () => {

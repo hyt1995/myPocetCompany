@@ -117,7 +117,8 @@ export async function fetchDerivs(symbol, { since, now, store = {}, getJson = ht
     put(top, 1, 'longShortRatio'); put(all, 2, 'longShortRatio'); put(oi, 3, 'sumOpenInterest');
     api = [...m.values()].filter((r) => r[0] <= now + H).sort((a, b) => a[0] - b[0]); // 시각이 구간 시작인지 끝인지 몰라 1시간 늦게 안다고 본다
   } catch (e) { apiError = e.message; } // 지난 파일로 받은 것은 살린다
-  return { days, rows, api, missing: want.filter((d) => days[d] == null).length, failed, apiError };
+  // 최근 4일 파일은 바이낸스가 아직 안 올렸을 수 있다 → 그 사이는 API(최근 500시간)로 채우므로 '남음'으로 세지 않는다 (12/31: 매번 '1일치 남음'이 자료 문제로 뜨던 것)
+  return { days, rows, api, missing: want.filter((d) => days[d] == null && now - Date.parse(`${d}T00:00:00Z`) > 4 * DAY).length, failed, apiError };
 }
 export function derivRows(store) {
   const last = store.rows?.at(-1)?.[0] ?? -Infinity;

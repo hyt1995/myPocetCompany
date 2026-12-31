@@ -157,3 +157,17 @@ test('내보낼 직원: 과거 시험 탈락(보류 아님)·팀장 목록, 들�
   assert.deepEqual(retireList({ members: [b, c, d], status, state, btSummary: passSum, manual: two }).map((r) => [r.id, r.why]), [[d.id, '상한 2']], 'b 는 탈락, c 통과 → 두 번째 줄로');
   for (const r of RETIRE) assert.ok(PRESETS.some((p) => p.id === r.id) && (!r.ifPassed || PRESETS.some((p) => p.id === r.ifPassed)), `없는 직원: ${r.id}`);
 });
+
+test('코인팀 이번 달 손익: 한국 시간 이번 달에 판 거래만, 꺼진 직원 몫도 팀 돈', async () => {
+  const { teamMonth, kstMonthStart, TEAM_GOAL_KRW } = await import('../paper.mjs');
+  const now = Date.UTC(2026, 11, 31, 3); // 한국 12/31 12시
+  assert.equal(kstMonthStart(now), Date.UTC(2026, 10, 30, 15), '한국 12/1 0시');
+  const t = teamMonth([
+    { id: 'a', name: 'A', last: { month: '2026-12', month_n: 3, won_month: 25000, open: [{}] } },
+    { id: 'b', name: 'B', last: { month: '2026-12', month_n: 1, won_month: -8000, open: [] } },
+    { id: 'c', name: 'C', last: { month: '2026-11', month_n: 5, won_month: 99999 } }, // 지난달 계산 = 안 셈
+    { id: 'd', name: 'D' },
+  ], now);
+  assert.deepEqual([t.month, t.won, t.n, t.open, t.goal], ['2026-12', 17000, 4, 1, TEAM_GOAL_KRW]);
+  assert.deepEqual(t.top.map((x) => x.id), ['a', 'b']);
+});

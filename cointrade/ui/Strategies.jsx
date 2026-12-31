@@ -135,6 +135,13 @@ export default function Strategies({ members, results, online, api, reload }) {
   return (
     <section className="panel ask">
       <h2>전략 {members.length}개 (모의 {list.filter((x) => x.view.status === 'running').length}개 도는 중)</h2>
+      {results?.team && (
+        <p style={{ fontSize: '1.05em' }}>
+          <b>코인팀 {results.team.month} 모의 손익 <span className={cls(results.team.won)}>{won(results.team.won)}</span> / 목표 {won(results.team.goal)}</b>
+          {` · 판 거래 ${results.team.n}번 · 보유 ${results.team.open}개`}
+          {results.team.top?.length ? <><br /><span className="hint">{results.team.top.map((t) => `${t.name} ${won(t.won)}(${t.n}번)`).join(' · ')}</span></> : null}
+        </p>
+      )}
       <p className="hint">
         지금 시세를 15분마다 받아 가짜 돈으로 한 번에 {won(results?.krwPerTrade || 1000000)}씩 사는 시험이에요. 비용을 뺀 값이고, 거래 20번이나 2주 뒤 진 전략은 자동으로 꺼져요. 과거 시험을 통과한 전략만 사요 (과거 자료가 없는 뉴스·급증은 바로).
         {` 지금 보유 ${list.reduce((n, x) => n + (x.view.paper?.open?.length || 0), 0)}개, 판 거래 ${list.reduce((n, x) => n + (x.view.paper?.n || 0), 0)}번.`}

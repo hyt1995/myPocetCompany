@@ -25,6 +25,7 @@ export const DEFAULT_COST = { feePct: 0.05, slipPct: 0.05 };
 // 급증 코인: 작은 코인은 호가 한 칸·살 때 밀리는 폭이 커서 체결 손해를 한쪽 0.15% 로 본다 (왕복 약 0.4%)
 export const SURGE_COST = { feePct: 0.05, slipPct: 0.15 };
 export const MIN_TRADES = 100;
+export const RECENT_MIN_TRADES = 12; // 최근 1년 거래 수 (한 달 1번은 사야 월 수익에 보탬)
 
 // 살 때·팔 때 비용을 넣은 거래 1번 순수익(%)
 export function netPct(entry, exit, { feePct, slipPct } = DEFAULT_COST) {
@@ -212,6 +213,8 @@ export function verdictOf(s, minN = MIN_TRADES) {
     ...(s.net_mean > 0 && s.first_half > 0 && s.second_half > 0 ? [] : ['평균이나 앞·뒤 절반이 0 이하']),
     ...(s.base_mean != null && s.net_mean <= s.base_mean ? [`아무 때나 산 것(${p(s.base_mean)})보다 못함`] : []),
     ...(s.hold && s.hold.rule_x <= s.hold.hold_x ? [`그냥 보유(${s.hold.hold_x}배)를 못 이김 (규칙 ${s.hold.rule_x}배)`] : []),
+    // 12/31 사장님: 목표는 '돈'(월 15만 원부터). 6년 평균이 좋아도 최근 1년에 못 번 규칙은 지금 장에서 돈을 못 가져온다 (2021·2024 강세장 덕을 본 것)
+    ...(s.recent_n != null && (s.recent_n < RECENT_MIN_TRADES || !(s.recent_mean > 0)) ? [`최근 1년 돈을 못 벎 (${s.recent_n}번, 평균 ${p(s.recent_mean)} — ${RECENT_MIN_TRADES}번 이상·플러스여야)`] : []),
   ];
   return { verdict: lost.length ? '탈락' : '통과', why: lost.length ? `${nums} — ${lost.join(', ')}` : nums };
 }

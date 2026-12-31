@@ -107,6 +107,11 @@ test('큰손·개미: 지난 파일(zip) + 최근 API, 받은 날은 다시 안 
   asked.length = 0;
   const st2 = await fetchDerivs('BTCUSDT', { since: T0, now: now + 2 * H, store: st, getJson: async () => { throw new Error('막힘'); }, getBuffer });
   assert.equal(asked.length, 0); assert.equal(st2.apiError, '막힘'); assert.equal(st2.rows.length, st.rows.length);
+  // 12/31: 아직 안 올라온 최근 파일(어제)은 '남음'으로 안 센다, 4일 넘게 안 받힌 것만
+  const st3 = await fetchDerivs('BTCUSDT', { since: T0, now, getJson, getBuffer: async (u) => (u.slice(-14, -4) === '2026-01-10' ? null : zip('a', csv(u.slice(-14, -4)))) });
+  assert.equal(st3.missing, 0, '어제 파일 없음 = 정상');
+  const st4 = await fetchDerivs('BTCUSDT', { since: T0, now, getJson, getBuffer: async (u) => { if (u.slice(-14, -4) === '2026-01-02') throw new Error('끊김'); return zip('a', csv(u.slice(-14, -4))); } });
+  assert.equal(st4.missing, 1, '오래된 날을 못 받으면 남음');
 });
 
 test('시장가 매수: 끝난 봉만, 있는 건 다시 안 받음', async () => {
@@ -145,6 +150,31 @@ test('뉴스 기록: 처음 본 시각, 같은 기사 한 번, 늦게 본 기사
   assert.equal((await runNews({ now: now + 180e3, dataDir, getTextFn })).fresh.length, 0);
   assert.equal(JSON.parse(readFileSync(join(dataDir, 'news', 'coin.json'), 'utf8')).signals.length, 1);
   assert.equal(addNews({}, [{ url: 'u', title: 'SEC approves XRP ETF', published: now + 3600e3 }], now).fresh.length, 0, '미래 시각 기사');
+});
+
+test('뉴스 거절(429): 연속 거절이면 쉬는 시간을 늘리고, 304 면 새 글 없음으로 정상', async () => {
+  const M = 60e3;
+  const now = T0 + D;
+  const dataDir = mkdtempSync(join(tmpdir(), 'news429-'));
+  const asked = [];
+  const ok = '<rss><item><title>x</title><link>https://b</link><pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate></item></rss>';
+  const getTextFn = async (u, prev) => {
+    asked.push([u, prev]);
+    if (u.includes('coindesk')) { const e = new Error('HTTP 429'); e.retryAfterSec = 60; throw e; }
+    if (u.includes('decrypt') && prev?.etag) return { text: '', notModified: true, etag: prev.etag };
+    return u.includes('decrypt') ? { text: ok, etag: 'v1' } : ok;
+  };
+  const read = () => JSON.parse(readFileSync(join(dataDir, 'news', 'coin.json'), 'utf8')).feeds;
+  await runNews({ now, dataDir, getTextFn });
+  assert.equal(read().CoinDesk.fails, 1); assert.match(read().CoinDesk.error, /HTTP 429 · 30분 쉬고 다시/);
+  assert.equal(read().Decrypt.etag, 'v1');
+  await runNews({ now: now + 31 * M, dataDir, getTextFn });
+  assert.equal(read().CoinDesk.fails, 2); assert.match(read().CoinDesk.error, /60분/);
+  assert.equal(read().Decrypt.ok, true, '304 = 정상'); assert.equal(read().Decrypt.etag, 'v1');
+  assert.deepEqual(asked.filter(([u]) => u.includes('decrypt')).at(-1)[1], { etag: 'v1', lastModified: undefined }, '지난 etag 를 보냄');
+  asked.length = 0;
+  await runNews({ now: now + 61 * M, dataDir, getTextFn });
+  assert.equal(asked.some(([u]) => u.includes('coindesk')), false, '60분 안엔 다시 안 두드림');
 });
 
 test('실행 전체: 뉴스 직원이 기사 뒤에만 사고, 진 직원은 성적을 남기고 꺼지며 다시 시작하지 않는다', async () => {
