@@ -72,6 +72,8 @@ export function strategyView({ backtest, paper, bad = {}, runs = {}, feeds = {},
   const job = (r) => (r ? { at: num(r.at), ok: Boolean(r.ok), message: String(r.message || '').slice(0, 300) } : null);
   return {
     backtestAt: String(backtest?.made_at || ''), paperAt: String(paper?.made_at || ''), krwPerTrade: num(paper?.krw_per_trade),
+    team: paper?.team ? { month: String(paper.team.month || ''), goal: num(paper.team.goal), won: num(paper.team.won), n: num(paper.team.n), open: num(paper.team.open),
+      top: (paper.team.top || []).slice(0, 5).map((t) => ({ name: String(t.name || '').slice(0, 60), won: num(t.won), n: num(t.n) })) } : null,
     problems: [...new Set([...(backtest?.problems || []), ...(paper?.problems || [])])].map(String).slice(0, 8),
     jobs: { backtest: job(runs.backtest), paper: job(runs.paper), news: job(runs.news), movers: job(runs.movers), surge: job(runs.surge) && { ...job(runs.surge), at: null, message: runs.surge.ok ? '' : job(runs.surge).message } }, // 5분마다라 시각을 넣으면 매번 새로 쓰게 된다
     surges: [...(surges || [])].slice(-20).reverse().map((s) => ({ coin: String(s.coin), at: num(s.at), x: num(s.x), up: num(s.up), day: num(s.day) })),

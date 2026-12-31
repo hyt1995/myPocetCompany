@@ -155,6 +155,11 @@ test('판정: 아무 때나 산 것·그냥 보유를 못 이기면 탈락하고
   assert.match(verdictOf({ ...s, base_mean: 1.5 }).why, /아무 때나/);
   const v = verdictOf({ ...s, base_mean: 0, hold: { rule_x: 2, hold_x: 5 } });
   assert.equal(v.verdict, '탈락'); assert.match(v.why, /그냥 보유\(5배\)/);
+  // 12/31: 최근 1년도 돈을 벌어야 (12번 이상·플러스)
+  assert.equal(verdictOf({ ...s, recent_n: 30, recent_mean: 0.4 }).verdict, '통과');
+  assert.match(verdictOf({ ...s, recent_n: 30, recent_mean: -0.2 }).why, /최근 1년 돈을 못 벎 \(30번, 평균 -0.2%/);
+  assert.equal(verdictOf({ ...s, recent_n: 5, recent_mean: 3 }).verdict, '탈락', '최근 1년 거래가 너무 적음');
+  assert.equal(verdictOf({ ...s, recent_n: 0, recent_mean: null }).verdict, '탈락');
 });
 
 test('구간별·운 보정: 산 해로 나누고, 같은 주 거래는 한 덩어리, 많이 시험할수록 기준이 높다', () => {

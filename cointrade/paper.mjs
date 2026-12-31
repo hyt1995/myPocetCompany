@@ -18,12 +18,17 @@ export const PAPER_MIN_TRADES = 20; // 모의 판정: 거래 20번 또는
 export const PAPER_MIN_DAYS = 14; //    시작 뒤 2주 중 먼저 (주식 직원과 같은 기준)
 export const WARMUP_BARS = 500; // 시작 시각 앞으로 지표 계산용 봉
 export const PAPER_KRW_PER_TRADE = 1_000_000;
+export const TEAM_GOAL_KRW = 150_000; // 코인팀 한 달 목표 (사장님 2026-12-31: 월 15만 원부터). 성과 = 이 숫자, 직원 수·기능 개수가 아니다
+// 한국 시간 이번 달 첫 순간 (ms)
+export function kstMonthStart(now) { const d = new Date(now + 9 * 3600e3); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - 9 * 3600e3; }
+export const kstMonthOf = (now) => new Date(now + 9 * 3600e3).toISOString().slice(0, 7);
 const DAY = 86400e3;
 
 const r2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
 
 // 과거 시험 기준이 바뀌면 올린다 → 예전 결과는 없는 것으로 보고 다시 시험. 2 = '그냥 보유'·'아무 때나' 이겨야 통과, 2021년부터
-export const BT_VERSION = 2;
+// 3 = 최근 1년도 플러스 (12번 이상), 2026-12-31
+export const BT_VERSION = 3;
 // 이 직원의 '지금 규칙표'로 한 과거 시험 결과 (규칙표가 바뀌었으면 없음)
 export function btOf(summary, m) {
   const s = summary?.kind === 'coin' ? summary.strategies?.[m.id] : null;
@@ -137,9 +142,12 @@ export function paperMember(rules, series, { startAt, now = Date.now(), cost = D
   const reasons = {};
   for (const t of trades) reasons[t.reason] = (reasons[t.reason] || 0) + 1;
   const krw = (x) => (x == null ? null : Math.round((x / 100) * PAPER_KRW_PER_TRADE));
+  const monthFrom = kstMonthStart(now);
+  const thisMonth = trades.filter((t) => t.exitAt >= monthFrom);
   return {
     ...s,
     won_sum: krw(s.sum),
+    month: kstMonthOf(now), month_n: thisMonth.length, won_month: krw(thisMonth.reduce((a, t) => a + t.net, 0)), // 이번 달(한국 시간)에 판 거래 손익
     reasons,
     net_with_open: withOpen.net_mean,
     base_mean: baseMean,
@@ -153,7 +161,19 @@ export function paperMember(rules, series, { startAt, now = Date.now(), cost = D
 }
 
 // 결과 파일 (data/coinpaper/summary.json → 디지스트 "0-4", 사이트 /coins)
-export function paperSummary({ members, state, status, btSummary, madeAt, cost = DEFAULT_COST, note = '', problems = [], retire = [] }) {
+// 코인팀 이번 달 모의 손익 (꺼진 직원이 판 것도 팀 돈이라 같이 셈). 판 거래만, 들고 있는 것은 따로 개수
+export function teamMonth(list, now) {
+  const month = kstMonthOf(now);
+  const rows = list.filter((x) => x.last && x.last.month === month);
+  const won = rows.reduce((a, x) => a + (x.last.won_month || 0), 0);
+  return {
+    month, goal: TEAM_GOAL_KRW, won, n: rows.reduce((a, x) => a + (x.last.month_n || 0), 0),
+    open: list.reduce((a, x) => a + (x.last?.open?.length || 0), 0),
+    top: rows.filter((x) => x.last.month_n).sort((a, b) => b.last.won_month - a.last.won_month).map((x) => ({ id: x.id, name: x.name, won: x.last.won_month, n: x.last.month_n })),
+  };
+}
+
+export function paperSummary({ members, state, status, btSummary, madeAt, madeAtMs = Date.now(), cost = DEFAULT_COST, note = '', problems = [], retire = [] }) {
   const one = (m) => {
     const r = state.members[m.id]?.last || null;
     return {
@@ -173,6 +193,7 @@ export function paperSummary({ members, state, status, btSummary, madeAt, cost =
     min_trades: PAPER_MIN_TRADES, min_days: PAPER_MIN_DAYS,
     note, problems,
     members: members.filter((m) => state.members[m.id]).map(one), // 한 번이라도 시작한 직원
+    team: teamMonth(members.map((m) => ({ id: m.id, name: m.name, last: state.members[m.id]?.last })), madeAtMs),
     status, // 모든 직원의 상태
     retire, // 내보낼 직원 (mpc-coin 이 끔)
   };

@@ -5,7 +5,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_COST, SURGE_COST } from '../../backtest.mjs';
-import { PAPER_MIN_TRADES, WARMUP_BARS, btOf, gateOf, paperMember, paperSummary, retireList, syncRoster } from '../../paper.mjs';
+import { PAPER_MIN_TRADES, WARMUP_BARS, btOf, gateOf, paperMember, paperSummary, retireList, syncRoster, teamMonth } from '../../paper.mjs';
 import { RETIRE } from '../../presets.mjs';
 import { TIMEFRAME_MS, hasBacktest, surgeBacktestable, usesSurge } from '../../rules.mjs';
 import { surgeCoins } from '../../surge.mjs';
@@ -32,7 +32,9 @@ export async function runPaper({ now = Date.now(), dataDir = DATA_DIR, cost = DE
   const blockedNote = members.some(stopped) ? `과거 시험을 통과 못 해 새로 안 사는 직원 ${members.filter((m) => status[m.id] === 'blocked').length}명${members.some((m) => status[m.id] === 'waiting') ? ` · 과거 시험 기다리는 직원 ${members.filter((m) => status[m.id] === 'waiting').length}명` : ''}` : '';
   // 재직 = 켜져 있는 직원 (디지스트 0-4 표에는 꺼진 직원의 예전 성적도 남아 있어 인원을 따로 적는다, 상한 15명)
   const headNote = `재직(켜짐) ${members.filter((m) => m.active).length}명 · 지금 새로 사는 직원 ${members.filter((m) => status[m.id] === 'running').length}명`;
-  const save = (note = '', problems = []) => writeJson(f.paper, paperSummary({ members, state, status, btSummary: bt, madeAt: kst(now), cost, note: [headNote, note].filter(Boolean).join(' · '), problems, retire: retireList({ members, status, state, btSummary: bt, manual: RETIRE }) }));
+  // 팀 성과 한 줄 (디지스트 0-4 메모 맨 앞·/coins 맨 위): 이번 달 판 거래 손익 vs 목표
+  const teamNote = () => { const t = teamMonth(members.map((m) => ({ id: m.id, name: m.name, last: state.members[m.id]?.last })), now); return `코인팀 ${t.month} 모의 손익 ${t.won >= 0 ? '+' : ''}${t.won.toLocaleString('ko-KR')}원 / 목표 ${t.goal.toLocaleString('ko-KR')}원 (판 거래 ${t.n}번, 보유 ${t.open}개)`; };
+  const save = (note = '', problems = []) => writeJson(f.paper, paperSummary({ members, state, status, btSummary: bt, madeAt: kst(now), madeAtMs: now, cost, note: [teamNote(), headNote, note].filter(Boolean).join(' · '), problems, retire: retireList({ members, status, state, btSummary: bt, manual: RETIRE }) }));
   const wp = watchPaths(dataDir);
   if (!running.length) {
     const note = ['지금 도는 코인 모의 직원이 없어요', blockedNote].filter(Boolean).join(' · ');

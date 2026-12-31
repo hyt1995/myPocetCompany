@@ -22,7 +22,7 @@ const sellOnBad = (min) => ({ logic: 'any', conditions: [x('news_bad_min', '<=',
 const sellAt9 = { logic: 'any', conditions: [x('day_hour', '>=', 24)] }; // 다음 날 오전 9시
 
 // 지금까지 시험해 본 규칙·숫자 조합의 수 (docs/STRATEGY_BOOK.md 와 같이 고친다). 많이 시험할수록 우연히 좋아 보이는 것이 섞이므로 운 보정 기준이 올라간다
-export const RULES_TRIED = 64; // 12/30 RSI(2) 되돌림 4개, 12/31 MACD 일봉 확인 2·일봉 MACD·거래량 확인 신고가 4개 더함
+export const RULES_TRIED = 76; // 12/30 RSI(2) 되돌림 4개, 12/31 MACD 일봉 확인 2·일봉 MACD·거래량 확인 신고가 4개, 12/31 2~3일 보유 12개 더함
 
 // 팀장이 내보내는 직원 (재직 상한 15명, 사장님 지시 2026-12-29). 노트북 mpc-coin 이 들고 있는 것이 없을 때 한 번만 끈다 (active: false + retiredAt·retiredWhy).
 //   사장님이 사이트에서 다시 켜면 다시 끄지 않는다. 과거 시험 '탈락' 직원은 여기 없어도 다 판 뒤 자동으로 끈다 (paper.mjs retireList).
@@ -179,6 +179,12 @@ export const PRESETS = [
       ] },
       exit: { stopLossPct: 5, maxHoldHours: 336, logic: 'any', conditions: [{ indicator: 'macd_hist', params: { fast: 12, slow: 26, signal: 9 }, op: 'crosses_below', value: 0 }] },
     } },
+  // 2026-12-31 코인팀장 (사장님: 월 15만 원부터, 한 번 사면 2~3일 들어도 됨): 20일 신고가인 날 사서 최대 3일(72시간) 들고 판다. 손절 8%.
+  //   세션 업비트 시험 (16개 코인, 2020-12~): 2~3일 보유 규칙 12개를 앞 기간(2025-07 전 산 거래)에서 운 보정 t 로 고름 → 이것이 t 3.73 (처음으로 기준 3.1 넘음).
+  //   뒤 기간(2025-07~) 341번 +0.85% (+0.40/+1.48). 최근 1년(2026) +175만 원 (100만 원씩, 207번) — 다만 큰 거래 5번이 +156만 원 몫이라 달마다 들쭉날쭉 (2025년은 +61만 원).
+  //   재직 중인 20일 신고가 추세(가운데선 아래에 팜, 몇 주)와 사는 날이 같고 파는 때만 다르다 → 판정 뒤 둘 중 나은 쪽만 남긴다.
+  { id: 'coin_hi20_3d_1d', group: '단타', name: '20일 신고가 → 최대 3일 보유 (일봉)', why: '종가가 20일 중 가장 높은 날 사고, 3일(72시간) 뒤 판다. 손절 8%. 오르기 시작한 코인의 첫 2~3일만 먹는 단타.',
+    rules: rules('1d', [{ indicator: 'price', op: '>=', value: { indicator: 'donchian_high', params: { period: 20 } } }], { stopLossPct: 8, maxHoldHours: 72 }) },
   // ---- 자본 유입 (바이낸스 현물 시장가 매수 비중)
   { id: 'coin_break_1h', group: '자본', control: true, name: '고점 돌파만 (1시간봉, 비교용)', why: '자본 유입 조건이 값을 하는지 재는 기준.',
     rules: rules('1h', [breakUp], { stopLossPct: 3, trailingStopPct: 4, maxHoldHours: 72 }) },

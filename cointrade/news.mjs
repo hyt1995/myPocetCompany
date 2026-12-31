@@ -5,7 +5,7 @@
 
 // everyMin: 읽는 간격. 글이 적거나 요청 한도가 있는 곳은 10분
 export const NEWS_FEEDS = [
-  { source: 'CoinDesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/?outputType=xml', everyMin: 10 },
+  { source: 'CoinDesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/?outputType=xml', everyMin: 20 }, // 요청 한도가 빡빡함 (12/31 429)
   { source: 'Cointelegraph', url: 'https://cointelegraph.com/rss', everyMin: 3 },
   { source: 'The Block', url: 'https://www.theblock.co/rss.xml', everyMin: 3 },
   { source: 'Decrypt', url: 'https://decrypt.co/feed', everyMin: 3 },
@@ -16,9 +16,15 @@ export const NEWS_FEEDS = [
   { source: 'The Defiant', url: 'https://thedefiant.io/api/feed', everyMin: 10 },
 ];
 const REFUSED_RETRY_MIN = 30; // 사이트가 거절(4xx)하면 자주 두드리지 않는다
+const REFUSED_MAX_MIN = 360; // 계속 거절하면 30·60·120·240·360분으로 늘린다 (12/31: CoinDesk 429 가 계속 떠서)
+// 거절(4xx) 뒤 다음 시도까지 몇 분: 연속 거절 횟수(fails)로 두 배씩, 사이트가 Retry-After 로 더 길게 말하면 그만큼
+export function refusedWaitMin(state) {
+  const n = Math.max(1, state?.fails || 1);
+  return Math.min(REFUSED_MAX_MIN, Math.max(REFUSED_RETRY_MIN * 2 ** (n - 1), Math.ceil((state?.retryAfterSec || 0) / 60)));
+}
 export function feedDue(f, state, now) {
   if (!state?.tried) return true;
-  const wait = state.ok === false && /HTTP 4\d\d/.test(state.error || '') ? REFUSED_RETRY_MIN : f.everyMin;
+  const wait = state.ok === false && /HTTP 4\d\d/.test(state.error || '') ? refusedWaitMin(state) : f.everyMin;
   return now - state.tried >= wait * 60e3 - 30e3;
 }
 export const NEWS_MAX_LAG_MIN = 30; // 발행 뒤 이보다 늦게 본 기사는 신호로 쓰지 않는다
