@@ -5,7 +5,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_COST, SURGE_COST } from '../../backtest.mjs';
-import { PAPER_MIN_TRADES, WARMUP_BARS, btOf, gateOf, paperMember, paperSummary, retireList, syncRoster, teamMonth } from '../../paper.mjs';
+import { BACKTEST_GATE, PAPER_MIN_TRADES, WARMUP_BARS, btOf, gateOf, paperMember, paperSummary, retireList, syncRoster, teamMonth } from '../../paper.mjs';
 import { RETIRE } from '../../presets.mjs';
 import { TIMEFRAME_MS, hasBacktest, surgeBacktestable, usesSurge } from '../../rules.mjs';
 import { surgeCoins } from '../../surge.mjs';
@@ -63,7 +63,7 @@ export async function runPaper({ now = Date.now(), dataDir = DATA_DIR, cost = DE
     const s = state.members[m.id];
     const b = btOf(bt, m);
     const mine = exits.filter((e) => e.id === m.id && e.runKey === s.runKey);
-    const r = paperMember({ ...m.rules, coins: coins[m.id].map((c) => c.symbol) }, series[m.rules.timeframe] || {}, { startAt: s.startAt, now, cost: usesSurge(m.rules) ? SURGE_COST : cost, holdHours: b?.hold_h ?? null, blocks: newsLog.blocks || [], noBuy: s.noBuy || [], exits: mine, btOk: !(hasBacktest(m.rules) || surgeBacktestable(m.rules)) || b?.verdict?.verdict === '통과' });
+    const r = paperMember({ ...m.rules, coins: coins[m.id].map((c) => c.symbol) }, series[m.rules.timeframe] || {}, { startAt: s.startAt, now, cost: usesSurge(m.rules) ? SURGE_COST : cost, holdHours: b?.hold_h ?? null, blocks: newsLog.blocks || [], noBuy: s.noBuy || [], exits: mine, btOk: !BACKTEST_GATE || !(hasBacktest(m.rules) || surgeBacktestable(m.rules)) || b?.verdict?.verdict === '통과' }); // 관문을 끄면 과거 시험은 실전 후보 판단에도 안 씀 (12/31)
     items.push(...watchItems({ id: m.id, runKey: s.runKey, rules: m.rules, open: r.watch.open, pending: r.watch.pending }));
     watched += r.watch.n;
     if (r.watch.gap_pct != null) { gapSum += r.watch.gap_pct * r.watch.n; gapN += r.watch.n; }

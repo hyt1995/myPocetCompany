@@ -43,7 +43,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   직원은 실제 주문을 내지 않는다. 테스트 `npm run test:stocktrade`.
 
 - 코인 매매(업비트): `cointrade/` (별도 모듈, `/coins`) + 노트북 프로그램 `cointrade/worker` (pm2 `mpc-coin`). **사이트는 전략(규칙표)만 고치고, 시세·외국 뉴스·과거 시험·모의매매·주문은 전부 노트북이 한다** (AI 안 씀. 사이트의 '왜 올랐나' 버튼만 `callClaude` + 웹 검색, 누를 때만).
-  전략 형식·할 수 있는 일은 `cointrade/rules.mjs` 한 곳 (편집 화면·저장 검사·노트북 실행 검사 공용). 저장하면 노트북이 리스너로 받아 과거 시험을 하고, 통과한 전략만 모의에서 산다 (뉴스·급증은 과거 자료가 없어 바로. 15분마다 계산).
+  전략 형식·할 수 있는 일은 `cointrade/rules.mjs` 한 곳 (편집 화면·저장 검사·노트북 실행 검사 공용). 저장하면 노트북이 리스너로 받아 과거 시험을 하지만 **참고만** (12/31 사장님: 과거 시험으로 거르지 않음, `paper.mjs BACKTEST_GATE`), 모두 모의에서 산다 (15분마다 계산). 직원 수 상한 없음. 퇴사는 시작 2주 뒤 모의 판정으로만. 웹 전략은 ① 원본·② 검증·③ 우리 맞춤 세 판.
   실제 주문은 **사장님 버튼의 시장가 매수·매도만**, 자동 매매 없음, 기본 꺼짐: 확인창 → `COMMAND_SIGNING_SECRET` 서명 → 노트북이 서명·5분·`UPBIT_LIVE_ENABLED`(기본 false)·한도·가격 2%·잔고 확인 → 한 번만 보냄 (재전송 없음, 명령 id = 업비트 identifier).
   한도·중복 판단은 노트북 장부 `cointrade/worker/data/upbit/journal.json`. 업비트 키는 노트북 `cointrade/worker/.env` 에만 (허용 IP). 테스트 `npm run test:cointrade`.
 
