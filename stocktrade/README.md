@@ -146,3 +146,11 @@ pm2 save
   결과 문장(리스너 멈춤이었음 / mpc-market 이 안 씀)을 상태 errors 에 → 디지스트 4장. 상태 문서 `listen` 칸에 받은 자료 시각·다시 연결 횟수.
 - 명령 리스너를 다시 붙여 같은 명령이 또 와도 `claimCommand` 트랜잭션(pending → running)이라 두 번 실행되지 않는다 (재전송 없음 그대로).
 - 읽기: 주기적 읽기 없음. 다시 연결할 때 리스너 첫 읽기만 (직원 문서 수 + 3), 장중 최대 18번.
+
+## 하루봉 신호 직원 (2027-01-01 주식팀장, universe.source `daily_signal`) — 통과한 규칙표만 사는 '자동 채용'
+- 노트북 mpc-stock 이 장 운영일 16:30 뒤 `python3 -m stocklab marketdaily` → `dailybt` 를 돌리면 stocklab 이 `stocklab/data/report/dailybt_signals.json` 에 규칙표별 판정·'어제 종가로 사는 조건이 맞은 종목'(순위 순)을 쓴다.
+- 직원 규칙표 `universe: { source: 'daily_signal', dailySpec: '<규칙표 id>' }`. 판단 때 파일을 읽고(바뀌었을 때만, Firestore 읽기 0), **그 규칙표 판정이 '통과'일 때만** 장 시작 뒤 20분 안(시험의 '다음 날 시가' 흉내, 10시 개장일은 10:05~10:20)에 순위 위에서부터 산다.
+- 신호가 7일보다 오래됐거나, 신호 종가 ≠ 토스 전일 종가(0.5% 넘게)면 안 삼 (= 어젯밤 시험이 안 돌아 오래된 신호). 시장 현황판·AI 분석·분위기는 안 본다.
+- 직원 6명 (`protocol.mjs DAILY_SPEC_EMPLOYEES`, 사이트가 /stocks 를 열 때 켠 채 생성): gh52_swing · gh52_swing_nomax · quiet_dip_trend · reversal_week_liquid · shock_dip_liquid · rsi2_dip_ma200. 통과 전엔 '대기'(판단 메모에 판정이 나옴).
+- 팔기 = 규칙표 tp·sl, max_days 째(산 날 1일째) 15:10. 하루 최대 3종목·동시 10종목 (시험과 같게, 하루 횟수 제한 없앰 변경도 안 받음). 'N일선 아래 마감' 팔기(below_ma)가 있는 규칙표는 칸이 없어 아직 안 옮김. 보유일은 평일 수라 공휴일이 끼면 시험보다 하루 일찍 팔 수 있음.
+- 테스트 `stocktrade/test/dailysignal.test.mjs` 가 직원 숫자 = `stocklab/specs/daily/*.json` 인지 확인한다.

@@ -7,9 +7,10 @@
 //   직원(전략)은 실제 주문을 내지 않는다.
 // 실행: npm start (계속), npm run check (토스 연결만 확인하고 끝)
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { COMMAND_TTL_MS, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, flowFresh, flowKeep, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { COMMAND_TTL_MS, DAILY_SIGNALS_FILE, EXIT_CHECK_MINUTES, TICK_MINUTES, checkLiveOrder, flowFresh, flowKeep, kst, minutesOf, setupOf, validateRules } from '../../protocol.mjs';
 import { VWAP_MIN_BARS, orbSignal, volSignal, vwapSignal } from '../../setups.mjs';
 import { applyBuy, applySell, decideExits, decideTick, entryContext, equityOf, marketContext, newLedger, pendingStatusSymbols, resolveUniverse, tallyDay, themeBookLeaders, usesThemeBook } from '../../engine.mjs';
 import { BOOK_KEEP_DAYS, BOOK_SEED_LIMIT, bookSummary, emptyBook, mergeBrief } from '../../themebook.mjs';
@@ -46,7 +47,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const toss = createToss({ ...config.toss, tokenPath: resolve(config.dataDir, 'token.json') });
 
 const members = new Map();
-const market = { stock: null, brief: null, news: null, themeBook: null }; // themeBook = 테마 사전 (노트북 파일, ../../themebook.mjs)
+const market = { stock: null, brief: null, news: null, themeBook: null, dailySignals: null, openMin: null }; // themeBook = 테마 사전 (노트북 파일, ../../themebook.mjs) · dailySignals = 하루봉 신호 (stocklab 파일) · openMin = 오늘 장 시작(분)
 let ledgers = new Map();
 let positions = new Map();
 let session = { date: null, open: null };
@@ -119,6 +120,27 @@ async function recordPaperTrade(t) {
   }
 }
 
+// ---------------------------------------------------------------- 하루봉 신호 (universe.source daily_signal 직원, 2027-01-01)
+// stocklab 하루봉 과거 시험이 장 뒤 쓰는 파일을 판단 때 읽는다 (파일이 바뀌었을 때만 다시 읽음, Firestore 읽기 0).
+// 파일을 쓰는 중이라 못 읽으면 전에 읽은 것을 그대로 쓴다.
+const dailySignalsPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../..', DAILY_SIGNALS_FILE);
+let dailySignalsMtime = 0;
+function refreshDailySignals() {
+  try {
+    if (!existsSync(dailySignalsPath)) return;
+    const mt = statSync(dailySignalsPath).mtimeMs;
+    if (mt === dailySignalsMtime) return;
+    const doc = JSON.parse(readFileSync(dailySignalsPath, 'utf8'));
+    if (!doc || typeof doc !== 'object' || !doc.specs) return;
+    market.dailySignals = doc;
+    dailySignalsMtime = mt;
+    const pass = Object.entries(doc.specs).filter(([, v]) => v?.verdict === '통과').map(([k]) => k);
+    log(`하루봉 신호 파일: ${doc.date} 종가 기준 · 규칙표 ${Object.keys(doc.specs).length}개 · 통과 ${pass.length ? pass.join(', ') : '없음'}`);
+  } catch (err) {
+    noteError('하루봉 신호 파일 읽기', err);
+  }
+}
+
 // ---------------------------------------------------------------- 테마 사전 (테마 사전 직원 universe.themeBookDays 용)
 // AI 분석 문서가 리스너로 올 때마다 더하고 파일에 쓴다 (Firestore 읽기 추가 0). 파일이 없을 때만 켤 때 한 번 최근 분석 기록을 읽어 채운다.
 function loadThemeBook() {
@@ -186,6 +208,8 @@ async function runTick(why = 'timer', onlyIds = null) {
     if (!s.open) return;
     if (!inTickWindow(t.minutes, s)) return; // 장 시작 5분 뒤 ~ 끝 15분 전 (토스 장 운영 시각, 10시 개장일 포함 — ../../daywork.mjs)
     if (why !== 'news') await watchMarket(nowMs, s);
+    market.openMin = Number.isFinite(s.startMin) ? s.startMin : null;
+    refreshDailySignals();
 
     const list = [...members.values()].filter((m) => m.rulesOk && (!onlyIds || onlyIds.includes(m.id)));
     if (dayRec?.day !== t.date) dayRec = await openDay(t.date);

@@ -4,7 +4,10 @@ import { test } from 'node:test';
 import { PRESETS, describeRules, pendingRulePatches, validateRules } from '../protocol.mjs';
 
 test('모든 기본 직원은 하루 횟수 제한 없음, 설명도 그렇게', () => {
-  for (const p of PRESETS) assert.equal(p.rules.entry.maxNewPerDay, 0, p.id);
+  // 하루봉 신호 직원은 과거 시험과 같은 '하루 최대 N종목' (시험 규칙 그대로, 제한 없앰 변경도 안 받음)
+  for (const p of PRESETS) if (p.rules.universe.source !== 'daily_signal') assert.equal(p.rules.entry.maxNewPerDay, 0, p.id);
+  const daily = PRESETS.find((p) => p.rules.universe.source === 'daily_signal');
+  assert.equal(pendingRulePatches({ id: daily.id, rules: daily.rules }).length, 0);
   assert.match(describeRules(validateRules(PRESETS[0].rules).rules).join('\n'), /하루 횟수 제한 없음/);
 });
 

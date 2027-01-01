@@ -1,0 +1,13 @@
+{
+  "id": "shock_dip_liquid",
+  "name": "큰 종목 하루 급락(−10%↓) 다음 날 반등",
+  "kind": "short",
+  "source": "한국 가격 충격 뒤 반전: Lee·Park·Son (2023, Journal of Distribution Science 21(3) 93-100, 코스피 2004~2022 — 하루 10% 넘게 움직인 뒤 5·20일 반전, 큰 종목 위주, 비용 미확인) + 한국 단기 반전 연구(KAIST 2024). 기준값은 시험 전에 정함 (바꾼 횟수 0)",
+  "universe": { "min_value": 10000000000, "min_price": 5000 },
+  "entry": { "all": [
+    { "type": "ret", "n": 1, "min": -25, "max": -10 }
+  ] },
+  "rank": { "by": "ret", "order": "asc" },
+  "exit": { "tp": 6, "sl": 8, "max_days": 5 },
+  "portfolio": { "max_positions": 10, "max_new_per_day": 3 }
+}

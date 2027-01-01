@@ -79,7 +79,18 @@ export const SOURCES = {
   theme_leaders: 'AI 분석 오늘의 테마의 대장주 자체',
   news_flash: '뉴스 속보 호재 종목 (수집기가 몇 분마다 속보형 검색어를 최신순으로 읽고 제목에서 종목·호재를 찾은 것, 최근 보도 먼저)',
   fixed: '정해 둔 종목',
+  daily_signal: '하루봉 과거 시험 규칙표의 어제 종가 신호 (노트북 stocklab 이 장 뒤 쓰는 dailybt_signals.json, 순위 순) — 그 규칙표가 과거 시험 \'통과\'일 때만',
 };
+
+// 하루봉 신호 직원 (universe.source daily_signal, 2027-01-01). 과거 시험(stocklab dailybt)은 '종가 신호 → 다음 거래일 시가에 삼'이라
+// 모의도 장 시작 뒤 DAILY_SIGNAL_BUY_MIN 분 안에만 산다. 신호 파일의 종가가 토스 전일 종가와 다르면(= 어젯밤 시험이 안 돌아 오래된 신호) 안 산다.
+// 과거 시험 판정이 '통과'가 아니면 아예 안 산다 → 규칙표를 미리 넣어 둬도 통과한 날부터 사는 '자동 채용'. 팔기는 규칙표 exit(= 시험의 tp·sl·max_days).
+export const DAILY_SIGNAL_PASS = '통과';
+export const DAILY_SIGNAL_BUY_MIN = 20; // 장 시작 뒤 이 분 안에만 (09:05·09:10·09:15·09:20 판단 — 시가 흉내). 10시 개장일은 10:05~10:20
+export const DAILY_SIGNAL_MAX_AGE_DAYS = 7; // 신호 날짜가 이보다 오래되면 안 봄 (연휴 포함 여유)
+export const DAILY_SIGNAL_CLOSE_TOL = 0.005; // 신호 종가 vs 토스 전일 종가 차이 허용 (0.5%, 그 이상이면 다른 날 종가 = 오래된 신호)
+export const DAILY_SPEC_RE = /^[a-z0-9_]{2,40}$/;
+export const DAILY_SIGNALS_FILE = 'stocklab/data/report/dailybt_signals.json'; // 저장소 기준 (노트북)
 // 사는 순간 (entry.setup, 없으면 none). orb 는 day-trader-skill-kr(MIT) 진입 타이머를 옮긴 것 — stocktrade/setups.mjs
 export const SETUPS = {
   none: '조건이 맞으면 바로 (5분 판단 때 현재가)',
@@ -131,6 +142,7 @@ export const RULE_FIELDS = {
     symbols: { type: 'symbols', desc: 'fixed 일 때 종목코드 6자리 목록 (최대 20개)' },
     max: { ...int(1, 10), desc: '한 번에 살펴볼 종목 수 (위에서부터)' },
     themeBookDays: { ...int(1, 20), optional: true, desc: 'theme_followers: 오늘 AI 분석 테마에 더해 지난 이 일수 안 AI 분석에 나온 테마(테마 사전)도 본다. 대장이 오른 테마부터' },
+    dailySpec: { type: 'specId', optional: true, desc: 'daily_signal: stocklab/specs/daily 의 규칙표 id (예: gh52_swing). 과거 시험 통과일 때만 산다' },
   },
   filters: {
     stockMoodMin: { ...int(0, 100), nullable: true, desc: '주식 분위기 점수가 이보다 낮으면 새로 사지 않음 (null = 안 봄)' },
@@ -219,6 +231,9 @@ export function validateRules(rules) {
       } else if (f.type === 'enum') {
         if (!f.values.includes(v)) problems.push(`${path} 는 ${f.values.join(' / ')} 중 하나여야 해요.`);
         else out[g][k] = v;
+      } else if (f.type === 'specId') {
+        if (typeof v !== 'string' || !DAILY_SPEC_RE.test(v)) problems.push(`${path} 는 영문 소문자·숫자·_ 2~40자여야 해요.`);
+        else out[g][k] = v;
       } else if (f.type === 'symbols') {
         if (!Array.isArray(v) || v.length > 20 || !v.every((s) => /^\d{6}$/.test(String(s)))) problems.push(`${path} 는 6자리 종목코드 목록(최대 20개)이어야 해요.`);
         else out[g][k] = [...new Set(v.map(String))];
@@ -240,6 +255,10 @@ export function validateRules(rules) {
     if (th && out.filters.leaderMinPct === undefined) problems.push('theme_followers 는 filters.leaderMinPct 가 있어야 해요.');
     if (!th && out.filters.leaderMinPct !== undefined) problems.push('filters.leaderMinPct 는 universe.source 가 theme_followers 일 때만 써요.');
     if (!th && out.universe.themeBookDays !== undefined) problems.push('universe.themeBookDays 는 universe.source 가 theme_followers 일 때만 써요.');
+    const ds = out.universe.source === 'daily_signal';
+    if (ds && out.universe.dailySpec === undefined) problems.push('daily_signal 은 universe.dailySpec 이 있어야 해요.');
+    if (!ds && out.universe.dailySpec !== undefined) problems.push('universe.dailySpec 은 universe.source 가 daily_signal 일 때만 써요.');
+    if (ds && e0(out).setup && e0(out).setup !== 'none') problems.push('daily_signal 은 entry.setup 없이 (과거 시험과 같게 장 시작 직후 산다).');
     if (e0(out).setup === 'vol' && out.entry.surgeX === undefined) problems.push('entry.setup vol 은 entry.surgeX 가 있어야 해요.');
     if (e0(out).setup !== 'vol' && out.entry.surgeX !== undefined) problems.push('entry.surgeX 는 entry.setup 이 vol 일 때만 써요.');
     if (e0(out).setup === 'vwap' && out.entry.vwapMaxPct === undefined) problems.push('entry.setup vwap 은 entry.vwapMaxPct 가 있어야 해요.');
@@ -280,7 +299,13 @@ const won = (x) => `${Number(x).toLocaleString('ko-KR')}원`;
 export function describeRules(r) {
   const lines = [];
   const u = r.universe;
-  lines.push(`종목: ${SOURCES[u.source]}${u.source === 'fixed' ? ` (${u.symbols.join(', ')})` : ''} 중 위에서 ${u.max}개를 살펴봐요.`);
+  lines.push(`종목: ${SOURCES[u.source]}${u.source === 'fixed' ? ` (${u.symbols.join(', ')})` : ''}${u.source === 'daily_signal' ? ` [규칙표 ${u.dailySpec}]` : ''} 중 위에서 ${u.max}개를 살펴봐요.`);
+  if (u.source === 'daily_signal')
+    lines.push(
+      `하루봉 신호: 노트북이 장 운영일 16:30 뒤 전 종목 일봉으로 과거 시험(stocklab dailybt)을 돌리며 '어제 종가로 사는 조건이 맞은 종목'을 순위 순으로 파일에 남겨요. ` +
+        `그 규칙표의 과거 시험 판정이 '통과'일 때만, 장 시작 뒤 ${DAILY_SIGNAL_BUY_MIN}분 안에(시험의 '다음 날 시가' 흉내) 사요. ` +
+        `신호가 ${DAILY_SIGNAL_MAX_AGE_DAYS}일보다 오래됐거나 신호 종가가 토스 전일 종가와 ${DAILY_SIGNAL_CLOSE_TOL * 100}% 넘게 다르면(어젯밤 시험이 안 돎) 안 사요. 시장 현황판·AI 분석은 안 봐요.`,
+    );
   if (u.themeBookDays)
     lines.push(
       `테마 사전: 오늘 AI 분석 테마에 더해 지난 ${u.themeBookDays}일 안 AI 분석에 나온 테마도 봐요 (노트북이 분석이 올 때마다 모아 둠). ` +
@@ -296,7 +321,7 @@ export function describeRules(r) {
   if (f.requireNetBuy) cond.push(`오늘(잠정) ${NET_BUY[f.requireNetBuy]}일 때만 (토스 종목별 투자자 매매동향, 5분 기억)`);
   if (u.source === 'theme_followers') cond.push(`그 테마 대장주가 전일 대비 ${pct(f.leaderMinPct)} 이상일 때 (수혜주 자신의 등락률은 위 범위)`);
   if (u.source === 'news_flash') cond.push(`호재 첫 보도 후 ${f.newsMaxAgeMin}분 안, 호재 강도 ${f.newsMinStrength} 이상, 그날 같은 종목 악재 기사 없음`);
-  cond.push(`시장 현황판 자료가 ${f.maxDataAgeMin}분 안의 것일 때만`);
+  if (!['news_flash', 'daily_signal'].includes(u.source)) cond.push(`시장 현황판 자료가 ${f.maxDataAgeMin}분 안의 것일 때만`);
   lines.push(`살 조건: ${cond.join(', ')}.`);
   lines.push(`사는 시간: ${r.entry.windowStart}~${r.entry.windowEnd}, ${r.entry.maxNewPerDay ? `하루 최대 ${r.entry.maxNewPerDay}번` : '하루 횟수 제한 없음 (동시 보유 수·현금 안에서)'}. 5분마다 확인해요.`);
   const so = setupOf(r);
@@ -328,7 +353,11 @@ export function describeRules(r) {
     if (po.minRewardRisk) no.push(`수수료·매도세를 뺀 손익비가 ${po.minRewardRisk} 보다 낮음`);
     lines.push(`청산 계획: 사기 전에 손절가·목표가를 호가 단위로 정하고 산 뒤에는 바꾸지 않아요 (위험 = 산 값 − 손절가). 이럴 땐 안 사요: ${no.join(' / ')}. 급락 때는 손절가보다 나쁜 값에 팔릴 수 있어요.`);
   }
-  lines.push('보유 종목은 1분마다 팔 조건을 확인해요. 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않고, 그날 손해 보고 판 종목은 그날 다시 사지 않아요.');
+  lines.push(
+    u.source === 'daily_signal'
+      ? '보유 종목은 1분마다 팔 조건을 확인해요. 그날 손해 보고 판 종목은 그날 다시 사지 않아요.'
+      : '보유 종목은 1분마다 팔 조건을 확인해요. 오늘 장중(09:00 이후) 시장 현황판 자료가 없으면 새로 사지 않고, 그날 손해 보고 판 종목은 그날 다시 사지 않아요.',
+  );
   lines.push('사기 직전 위험 점검: 토스증권에서 종목 상태를 받아 거래정지·정리매매·VI 발동 중·상태를 못 받은 종목은 항상 사지 않아요' + (f.excludeWarnings ? ' (유의사항도 이때 다시 확인).' : '.'));
   lines.push('모의 체결은 그때 토스 현재가에 ±0.1% 불리하게, 수수료 0.015%·매도세 0.20% 를 뺀 값이에요.');
   return lines;
@@ -357,7 +386,9 @@ export const CAPABILITIES = `국내 주식 매매 프로그램(노트북 mpc-sto
   한 번 주문 금액 한도 TOSS_LIVE_MAX_ORDER_KRW 안에서만. 직원(전략)은 실제 주문을 내지 않는다.
 - 테마 사전(선택, universe.themeBookDays, theme_followers 만): 노트북이 AI 분석이 올 때마다 테마·대장·수혜를 파일에 모아 두고, 지난 N일 안에 나온 테마 중
   대장주가 filters.leaderMinPct 이상 오른 테마의 수혜주를 많이 오른 대장 순으로 본다 (대장 현재가를 먼저 받고 → 수혜주). 오늘 분석이 없어도 산다.
-못 하는 일: 기사 본문·AI 로 호재 판단(news_flash 는 제목 규칙만), 테마·대장·수혜 목록은 AI 분석(하루 2~3번)에서 나온 것만(테마 사전도 지난 분석을 모은 것, 장중 새 테마는 다음 분석 때, 공개 테마 분류 페이지는 안 읽음), 개인·기관 세부(연기금 등) 수급(장중엔 안 나옴), 순매수 금액(수량만 나옴), 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등, VWAP 만 됨), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
+- 하루봉 신호 직원(universe.source daily_signal + universe.dailySpec): 노트북 stocklab 하루봉 과거 시험이 남긴 '어제 종가 신호'(${DAILY_SIGNALS_FILE})를 순위 순으로,
+  그 규칙표 판정이 '통과'일 때만 장 시작 뒤 ${DAILY_SIGNAL_BUY_MIN}분 안에 산다 (통과 전엔 안 삼 = 통과한 날부터 자동으로 일함). 팔기는 시험과 같은 목표·손절·최대 보유일.
+못 하는 일: 하루봉 규칙표의 'N일선 아래 마감' 팔기(below_ma — 그런 규칙표는 아직 직원으로 안 옮김), 기사 본문·AI 로 호재 판단(news_flash 는 제목 규칙만), 테마·대장·수혜 목록은 AI 분석(하루 2~3번)에서 나온 것만(테마 사전도 지난 분석을 모은 것, 장중 새 테마는 다음 분석 때, 공개 테마 분류 페이지는 안 읽음), 개인·기관 세부(연기금 등) 수급(장중엔 안 나옴), 순매수 금액(수량만 나옴), 호가창·체결강도 보고 사기, 분봉 차트 지표(이동평균·RSI 등, VWAP 만 됨), 20일 신고가 돌파·과매도 반등(아직), ATR 손절, 산 뒤 손절가 옮기기, 손절 폭에 맞춘 수량 조절,
   ETF·우선주 거르기·상한가·호가창 밀림·DART 공시 점검(아직), 보유 종목 팔 때 VI 확인, 장 전·장 후 시간외, 신용·미수, 해외 주식, 조건 주문, 자동 실전 매매.`;
 
 // ---------------------------------------------------------------- 기본 직원 (처음 열 때 만든다)
@@ -477,13 +508,35 @@ PRESETS.push(
     rules: { ...THEME_RULES({ leaderMinPct: 5 }), universe: { source: 'theme_followers', max: 6, themeBookDays: 10 } } },
 );
 
+// 하루봉 신호 직원 (2027-01-01, 주식팀장). stocklab/specs/daily 규칙표를 그대로 모의 직원으로 — 과거 시험 판정이 '통과'인 날만 산다 (통과 전엔 '대기').
+// 시험과 같게: 어제 종가 신호 → 장 시작 직후(시가 흉내), 순위 위에서 하루 최대 3종목, 동시 최대 10종목, 팔기 = 규칙표 tp·sl·max_days
+// (시험은 산 날을 1일째로 세서 max_days 째 종가에 팖 → maxHoldDays = max_days − 1, 15:10). 'N일선 아래 마감' 팔기(below_ma)가 있는
+// breakout20_volume·pullback_ma20_trend 는 팔기 칸이 없어 아직 안 옮김. 테스트가 규칙표 파일과 숫자가 같은지 확인한다 (stocktrade/test/dailysignal.test.mjs).
+export const DAILY_SPEC_EMPLOYEES = [
+  { spec: 'gh52_swing', name: '하루봉: 52주 신고가 근접 스윙', tp: 15, sl: 8, maxDays: 20, desc: '52주 고가의 95% 이상·20일선 위에서 마감한 종목을 다음 날 아침에 사서 +15% / −8% / 20거래일 (George & Hwang 2004, 한국 GH 모멘텀 연구).' },
+  { spec: 'gh52_swing_nomax', name: '하루봉: 52주 신고가 근접 (복권형 빼기)', tp: 15, sl: 8, maxDays: 20, desc: '위와 같고 최근 20일 하루 최대 상승이 10% 넘은 "복권형" 종목은 빼요 (한국 MAX 효과, Goh & Kim 2024).' },
+  { spec: 'quiet_dip_trend', name: '하루봉: 상승 추세 속 조용한 하락 반등', tp: 6, sl: 7, maxDays: 7, desc: '상승 추세(20일선 > 60일선) 속 거래가 말라붙은(20일 평균의 0.6배 이하) 하락일 다음 날 아침에 사서 +6% / −7% / 7거래일 (한국 저거래량 프리미엄, Chae & Kang 2019).' },
+  { spec: 'reversal_week_liquid', name: '하루봉: 큰 종목 1주 낙폭 반등', tp: 6, sl: 6, maxDays: 5, desc: '거래대금 큰 종목이 5일 동안 8~25% 빠졌을 때(120일선 위) 다음 날 아침에 사서 +6% / −6% / 5거래일 (한국 단기 반전, KAIST 2024).' },
+  { spec: 'shock_dip_liquid', name: '하루봉: 큰 종목 하루 급락 반등', tp: 6, sl: 8, maxDays: 5, desc: '거래대금 큰 종목이 하루 10~25% 빠진 다음 날 아침에 사서 +6% / −8% / 5거래일 (한국 가격 충격 뒤 반전, Lee·Park·Son 2023).' },
+  { spec: 'rsi2_dip_ma200', name: '하루봉: 200일선 위 RSI(2) 과매도 반등', tp: 5, sl: 8, maxDays: 5, desc: '200일선 위 종목의 RSI(2)가 10 이하로 떨어진 다음 날 아침에 사서 +5% / −8% / 5거래일 (Connors & Alvarez 2008, 비용 넣은 우리 시험으로 판단).' },
+];
+export const dailySpecRules = (e) => ({
+  universe: { source: 'daily_signal', max: 10, dailySpec: e.spec },
+  filters: { stockMoodMin: null, minChangePct: -30, maxChangePct: 30, excludeWarnings: false, excludeAiAvoid: false, requireAiWatch: false, maxDataAgeMin: 240 },
+  entry: { windowStart: '09:05', windowEnd: '10:25', maxNewPerDay: 3 },
+  sizing: { perTradeKrw: 1_000_000, maxPositions: 10 },
+  exit: { takeProfitPct: e.tp, stopLossPct: e.sl, trailingStopPct: 0, closeAt: '15:10', maxHoldDays: e.maxDays - 1 },
+});
+PRESETS.push(...DAILY_SPEC_EMPLOYEES.map((e) => ({ id: `stk-daily-${e.spec.replace(/_/g, '-')}`, name: e.name, startActive: false, desc: `${e.desc} 과거 시험 판정이 '통과'인 날만 사요 (통과 전엔 대기).`, rules: dailySpecRules(e) })));
+
 // 이미 있는 직원 규칙표에 한 번만 적용할 변경 (사장님 지시). 사이트가 /stocks 를 열 때 아직 안 받은 직원에게 새 버전으로 저장한다.
 // 실전이 켜진 직원(live 표시)은 건드리지 않는다. 적용한 id 는 직원 문서 rulePatches 에 남는다.
 export const RULE_PATCHES = [
   {
     id: '2026-12-24-no-daily-cap',
     reason: '사장님 지시 12/24: 하루 새로 사기 횟수 제한 없앰 (데이터를 더 쌓으려고). 동시 보유 수·현금·같은 날 손절 종목 다시 안 사기는 그대로',
-    apply: (r) => (r?.entry && r.entry.maxNewPerDay !== 0 ? { ...r, entry: { ...r.entry, maxNewPerDay: 0 } } : null),
+    // 하루봉 신호 직원(daily_signal)은 빼요: 과거 시험이 '하루 최대 3종목'으로 통과한 규칙이라 모의도 같아야 시험을 확인할 수 있어요 (2027-01-01 주식팀장)
+    apply: (r) => (r?.entry && r.entry.maxNewPerDay !== 0 && r.universe?.source !== 'daily_signal' ? { ...r, entry: { ...r.entry, maxNewPerDay: 0 } } : null),
   },
 ];
 
@@ -535,6 +588,8 @@ export const ROSTER_ADDITIONS = [
   // 원본 = 7일 거래가 가장 많은 두 직원 (대조군 12번: 사자마자 손절 5번 · 추격 4번 / 테마 대장주 9번: 사자마자 손절 3번 · 추격 2번) → 판정이 빨리 난다.
   { id: 'stk-control-vwap', twinOfName: '대조군: 분위기 무시', mutate: 'vwap', name: '대조군 (VWAP 자리 확인)' },
   { id: 'stk-theme-leader-vwap', twinOf: 'stk-theme-leader', mutate: 'vwap', name: '테마 대장주 단타 (VWAP 자리 확인)' },
+  // 2027-01-01 주식팀장: 하루봉 신호 직원 6명 — 과거 시험 '통과'인 규칙표만 사고 나머지는 대기 (재직 상한은 실제로 사는 직원으로 센다, 장부 1장)
+  ...DAILY_SPEC_EMPLOYEES.map((e) => ({ id: `stk-daily-${e.spec.replace(/_/g, '-')}`, preset: `stk-daily-${e.spec.replace(/_/g, '-')}` })),
 ];
 
 // ---------------------------------------------------------------- 퇴사 (주식팀 팀장 판정, 2026-12-30~)
