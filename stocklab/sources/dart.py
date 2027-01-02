@@ -76,6 +76,46 @@ def disclosures(corp_code: str, start: str, end: str) -> list:
     return out
 
 
+def market_list(pblntf_ty: str, start: str, end: str, get=None) -> list:
+    """시장 전체 공시 목록 (회사 고유번호 없이, 2027-01-02). 공시 종류(pblntf_ty: B=주요사항보고, I=거래소공시 …) 하나,
+    start~end(YYYYMMDD). 회사 고유번호 없이는 검색 기간이 3개월까지라 부르는 쪽이 한 달씩 나눈다. 정정 공시도 그대로 온다."""
+    get = get or get_json
+    out = []
+    page = 1
+    while True:
+        _throttle.wait()
+        data = get(f"{BASE}/list.json", params={
+            "crtfc_key": _key(),
+            "bgn_de": start,
+            "end_de": end,
+            "pblntf_ty": pblntf_ty,
+            "page_no": page,
+            "page_count": 100,
+        })
+        status = data.get("status")
+        if status == "013":  # 조회된 데이터 없음
+            break
+        if status != "000":
+            raise DartError(f"공시 조회 실패: {status} {data.get('message')}")
+        out.extend(data.get("list") or [])
+        if page >= int(data.get("total_page") or 1):
+            break
+        page += 1
+    return out
+
+
+def month_chunks(start: str, end: str) -> list:
+    """start~end 를 달력 한 달씩 [(YYYYMMDD, YYYYMMDD)] — 날마다 시작일이 바뀌어도 칸이 같아 받은 달을 다시 안 받는다."""
+    s = datetime.strptime(start[:6] + "01", "%Y%m%d")
+    e = datetime.strptime(end, "%Y%m%d")
+    out = []
+    while s <= e:
+        nxt = (s.replace(day=28) + timedelta(days=4)).replace(day=1)
+        out.append((s.strftime("%Y%m%d"), min(nxt - timedelta(days=1), e).strftime("%Y%m%d")))
+        s = nxt
+    return out
+
+
 def year_chunks(start: str, end: str, years: int = 1) -> list:
     """긴 기간을 나눠서 조회 (한 번에 너무 길면 실패할 수 있어서)."""
     s = datetime.strptime(start, "%Y%m%d")

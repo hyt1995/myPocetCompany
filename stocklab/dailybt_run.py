@@ -51,6 +51,17 @@ def load_series(conn: sqlite3.Connection, min_days: int = 260, table: str = None
     return {c: b for c, b in out.items() if len(b) >= min_days}
 
 
+def load_events(conn: sqlite3.Connection) -> dict:
+    """market_events → {종목코드: [(YYYYMMDD, 공시 이름)] 날짜 순} ('공시 다음 날' 규칙표용, 2027-01-02)."""
+    out = {}
+    for r in conn.execute("SELECT code, rcept_dt, report_nm FROM market_events WHERE rcept_dt IS NOT NULL ORDER BY code, rcept_dt"):
+        out.setdefault(r["code"], []).append((r["rcept_dt"], r["report_nm"] or ""))
+    return out
+
+
+NO_EVENTS_WHY = "DART 공시 이력이 없어요 — stocklab/.env 에 DART_API_KEY 가 있어야 marketevents 가 받아요 (키 넣으면 다음 자동 실행부터)"
+
+
 def spec_key(spec: dict) -> str:
     body = {k: v for k, v in spec.items() if k not in ("name", "source", "kind")}
     return hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
@@ -87,12 +98,18 @@ def build(conn: sqlite3.Connection, out_dir: Path, paths: list = None) -> dict:
     n_tests = count_tests(out_dir, specs)
     names = {r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM stocks")}
     names.update({r["code"]: r["name"] for r in conn.execute("SELECT code, name FROM market_stocks")})
+    events = load_events(conn) if any(bt.uses_events(sp) for sp in specs) else {}
+    if events:
+        allv = [d for v in events.values() for d, _ in v]
+        log("공시 이력: %d종목 %d개 (%s~%s)" % (len(events), len(allv), min(allv), max(allv)))
     results, rows, signals = {}, [], {}
     for spec in specs:
-        res = bt.run(spec, series)
+        res = bt.run(spec, series, events=events)
         s = bt.summarize(res, series, n_tests=n_tests, survivorship_free=False)
+        if bt.uses_events(spec) and not events:
+            s["verdict"] = {"verdict": "자료 없음", "why": NO_EVENTS_WHY}
         results[spec["id"]] = {"name": spec["name"], "kind": spec.get("kind"), "source": spec.get("source"), **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in s.items()}}
-        sig = bt.latest_signals(spec, series)
+        sig = bt.latest_signals(spec, series, events=events)
         for t in sig["top"]:
             t["name"] = names.get(t["code"], t["code"])
         signals[spec["id"]] = {"name": spec["name"], "verdict": s["verdict"]["verdict"], "exit": spec["exit"], **sig}

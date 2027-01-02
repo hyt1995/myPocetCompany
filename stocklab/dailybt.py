@@ -39,6 +39,7 @@ COND_TYPES = {
     "rsi": ("n", "min", "max"),         # RSI(n) 이 min~max
     "max_day_ret": ("n", "max"),        # 최근 n일(오늘 포함) 하루 수익률 중 가장 큰 것(%) ≤ max — 복권형 주식 빼기 (MAX 효과, 12/30)
     "volume_low": ("n", "lte"),         # 오늘 거래대금 / 어제까지 n일 평균 ≤ lte — 거래가 말라붙은 날 (한국 저거래량 프리미엄, 12/31)
+    "event": ("match", "days"),         # 최근 days 거래일 안(그날 포함, 쉬는 날 공시는 다음 거래일로)에 공시 이름에 match 가 든 DART 공시 (2027-01-02)
 }
 RANK_KEYS = ("near_high", "ret", "volume_x", "value")
 TOP = {"id", "name", "kind", "source", "universe", "entry", "rank", "exit", "portfolio"}
@@ -73,6 +74,8 @@ def check_spec(spec: dict) -> dict:
         for k in COND_TYPES[t]:
             if k not in c:
                 raise SpecError("%s 조건에 %s 가 없어요" % (t, k))
+        if t == "event" and (not isinstance(c["match"], str) or not c["match"].strip() or not isinstance(c["days"], int) or c["days"] < 1):
+            raise SpecError("event 조건: match 는 공시 이름 글자, days 는 1 이상 정수")
     ex = spec["exit"]
     allowed = {"tp", "sl", "max_days", "below_ma"}
     if set(ex) - allowed:
@@ -96,6 +99,7 @@ def check_spec(spec: dict) -> dict:
 
 
 # ---------------------------------------------------------------- 지표 (그날까지의 값만, 종목마다 한 번 계산해 기억)
+from bisect import bisect_right
 from collections import deque
 
 
@@ -149,6 +153,28 @@ def _rsi(closes, i, n):
         return 100.0
     rs = (gain / n) / (loss / n)
     return 100 - 100 / (1 + rs)
+
+
+def uses_events(spec: dict) -> bool:
+    return any(c.get("type") == "event" for c in (spec.get("entry") or {}).get("all") or [])
+
+
+def _event_hit(bars, i, cond, cache):
+    """공시(rcept_dt, 이름) 중 (i−days 번째 날, i 번째 날] 에 받은 것이 있나. 공시는 시각이 없어 그날 종가 신호 → 다음 날 시가에 산다
+    (장 뒤 공시도 다음 날 아침 전엔 알 수 있음 → 미래를 미리 보지 않음)."""
+    ev = cache.get("ev") or ()
+    if not ev:
+        return False, 0
+    k = ("evd",)
+    if k not in cache:
+        cache[k] = [d for d, _ in ev]
+    dates = cache[k]
+    days = int(cond["days"])
+    hi = bars[i]["date"]
+    lo = bars[i - days]["date"] if i - days >= 0 else ""
+    a, b = bisect_right(dates, lo), bisect_right(dates, hi)
+    n = sum(1 for j in range(a, b) if cond["match"] in ev[j][1])
+    return n > 0, n
 
 
 def features(bars: list, i: int, cond: dict, cache: dict):
@@ -212,6 +238,8 @@ def features(bars: list, i: int, cond: dict, cache: dict):
             return False, None
         lo, hi = cond.get("min"), cond.get("max")
         return (lo is None or r >= lo) and (hi is None or r <= hi), r
+    if t == "event":
+        return _event_hit(bars, i, cond, cache)
     if t == "max_day_ret":
         n = int(cond["n"])
         if i < n:
@@ -251,7 +279,7 @@ def signal(spec: dict, bars: list, i: int, cache: dict):
     return True, rank_v
 
 
-def latest_signals(spec: dict, series: dict, top: int = 10) -> dict:
+def latest_signals(spec: dict, series: dict, top: int = 10, events: dict = None) -> dict:
     """마지막 날(자료 맨 끝 날짜) 종가로 사는 조건이 맞는 종목 → 다음 날 시가에 살 후보 (순위 순, 12/31).
     과거 시험과 같은 signal() 이라 시험한 규칙과 오늘 신호가 같다. 모의 스윙 직원(일봉 신호 → 다음 날 매수)이 쓸 자리."""
     spec = check_spec(spec)
@@ -260,7 +288,7 @@ def latest_signals(spec: dict, series: dict, top: int = 10) -> dict:
     for c, bars in series.items():
         if not bars or bars[-1]["date"] != last:
             continue  # 오늘 거래가 없던 종목(거래 정지 등)은 빼기
-        ok, rv = signal(spec, bars, len(bars) - 1, {})
+        ok, rv = signal(spec, bars, len(bars) - 1, {"ev": (events or {}).get(c, ())})
         if ok:
             cands.append((rv if rv is not None else 0, c, bars[-1]["close"]))
     cands.sort(reverse=spec["rank"]["order"] == "desc")
@@ -329,10 +357,12 @@ def buy_and_hold(series: dict, first: str, last: str):
     return sum(rets) / len(rets) if rets else None
 
 
-def run(spec: dict, series: dict, seed: int = 7) -> dict:
-    """series = {종목코드: [일봉 오래된 순 {date, open, high, low, close, value}]} → 결과."""
+def run(spec: dict, series: dict, seed: int = 7, events: dict = None) -> dict:
+    """series = {종목코드: [일봉 오래된 순 {date, open, high, low, close, value}]} → 결과.
+    events = {종목코드: [(YYYYMMDD, 공시 이름)] 날짜 순} — 'event' 조건 규칙표만 씀."""
     spec = check_spec(spec)
-    caches = {c: {} for c in series}
+    events = events or {}
+    caches = {c: {"ev": events.get(c, ())} for c in series}
     idx_of = {c: {b["date"]: i for i, b in enumerate(bars)} for c, bars in series.items()}
     days = sorted({b["date"] for bars in series.values() for b in bars})
     pos = {}  # 종목 → 나가는 날 (그날까지 들고 있음)

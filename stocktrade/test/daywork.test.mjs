@@ -50,8 +50,9 @@ test('하루봉 시험 자동 실행: 한 번도 성공 못 했으면 주말·�
   assert.equal(dailyJobDue({ nowMs: at('2027-01-04', '10:00') }), false); // 장 운영일 장중엔 안 돎 (토스 호출 겹침)
 });
 
-test('하루봉 시험 자동 실행: 일봉 받기 → 과거 시험 순서, 주문 명령 없음', () => {
-  assert.deepEqual(DAILYBT_STEPS.map((s) => s.args.join(' ')), ['-m stocklab marketdaily', '-m stocklab dailybt']);
+test('하루봉 시험 자동 실행: 일봉 받기 → 공시 이력 → 과거 시험 순서, 주문 명령 없음', () => {
+  assert.deepEqual(DAILYBT_STEPS.map((s) => s.args.join(' ')), ['-m stocklab marketdaily', '-m stocklab marketevents', '-m stocklab dailybt']);
+  assert.deepEqual(DAILYBT_STEPS.filter((s) => s.optional).map((s) => s.name), ['marketevents']); // 공시 이력 실패는 과거 시험을 막지 않음
   for (const s of DAILYBT_STEPS) assert.ok(s.timeoutMs > 0 && s.timeoutMs <= 3 * 3600_000);
 });
 

@@ -1,5 +1,6 @@
 // 하루봉 과거 시험 자동 실행 (2026-12-30). 장 운영일 16:30 뒤 하루 한 번:
 //   python3 -m stocklab marketdaily  (전 종목 일봉 이어받기, 토스 시세만 — 이 프로그램과 같은 토스 키를 환경 변수로 넘김)
+//   python3 -m stocklab marketevents (DART 시장 전체 공시 이어받기, 키는 stocklab/.env — 없으면 건너뜀, 실패해도 다음 단계로)
 //   python3 -m stocklab dailybt      (stocklab/specs/daily/*.json 규칙표 전부 → stocklab/data/report/dailybt_summary.json)
 // 결과·실패는 노트북 파일 data/dailybt/run.json + 상태 문서 dailybt 칸(5분 신호에 같이, 쓰기 늘지 않음) → 디지스트.
 // 주문 없음. Firestore 읽기 없음. 실패해도 매매 판단에는 영향 없음 (다른 프로세스).
@@ -72,10 +73,15 @@ export function startDailyJob({ config, log, noteError, isOpenToday }) {
       const r = await runStep(step, env);
       steps.push(r);
       log(`[하루봉 시험] ${step.name} ${r.ok ? '성공' : '실패'} (${r.sec}초)`);
+      if (!r.ok && step.optional) {
+        r.optional = true; // 공시 이력 실패는 과거 시험을 막지 않는다 ('공시' 규칙표만 자료가 모자람)
+        noteError(`하루봉 시험 ${step.name}`, r.why || (r.tail || []).slice(-1)[0] || '실패');
+        continue;
+      }
       if (!r.ok) break;
     }
-    const ok = steps.length === DAILYBT_STEPS.length && steps.every((s) => s.ok);
-    const bad = steps.find((s) => !s.ok);
+    const ok = steps.length === DAILYBT_STEPS.length && steps.every((s) => s.ok || s.optional);
+    const bad = steps.find((s) => !s.ok && !s.optional);
     last = {
       ...last,
       running: false,

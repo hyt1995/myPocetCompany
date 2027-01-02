@@ -90,6 +90,21 @@ CREATE TABLE IF NOT EXISTS market_daily (
   value REAL,                     -- 거래대금(원). 토스가 안 주면 종가×거래량 근사
   PRIMARY KEY (code, date)
 );
+-- 시장 전체 DART 공시 (하루봉 과거 시험의 '공시 다음 날' 조건용, 2027-01-02). 정정 공시는 빼고 저장.
+CREATE TABLE IF NOT EXISTS market_events (
+  rcept_no TEXT PRIMARY KEY,
+  code TEXT NOT NULL,             -- 종목코드 6자리 (상장사만)
+  corp_name TEXT, corp_cls TEXT,  -- Y 코스피 · K 코스닥
+  report_nm TEXT,
+  rcept_dt TEXT,                  -- YYYYMMDD (시각 없음 → 그날 종가 신호, 다음 날 시가에 삼)
+  ty TEXT                         -- 공시 종류 (B 주요사항보고 …)
+);
+CREATE INDEX IF NOT EXISTS market_events_code ON market_events (code, rcept_dt);
+CREATE TABLE IF NOT EXISTS market_event_months (
+  ty TEXT NOT NULL, bgn TEXT NOT NULL, end TEXT NOT NULL,
+  rows INTEGER, at TEXT,          -- 받은 날 (YYYYMMDD)
+  PRIMARY KEY (ty, bgn, end)
+);
 CREATE TABLE IF NOT EXISTS runs (
   task TEXT PRIMARY KEY,
   at TEXT, note TEXT

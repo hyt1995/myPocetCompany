@@ -148,7 +148,7 @@ pm2 save
 - 읽기: 주기적 읽기 없음. 다시 연결할 때 리스너 첫 읽기만 (직원 문서 수 + 3), 장중 최대 18번.
 
 ## 하루봉 신호 직원 (2027-01-01 주식팀장, universe.source `daily_signal`) — 통과한 규칙표만 사는 '자동 채용'
-- 노트북 mpc-stock 이 장 운영일 16:30 뒤 `python3 -m stocklab marketdaily` → `dailybt` 를 돌리면 stocklab 이 `stocklab/data/report/dailybt_signals.json` 에 규칙표별 판정·'어제 종가로 사는 조건이 맞은 종목'(순위 순)을 쓴다.
+- 노트북 mpc-stock 이 장 운영일 16:30 뒤 `python3 -m stocklab marketdaily` → `marketevents`(DART 공시 이력, 실패해도 다음 단계) → `dailybt` 를 돌리면 stocklab 이 `stocklab/data/report/dailybt_signals.json` 에 규칙표별 판정·'어제 종가로 사는 조건이 맞은 종목'(순위 순)을 쓴다.
 - 직원 규칙표 `universe: { source: 'daily_signal', dailySpec: '<규칙표 id>' }`. 판단 때 파일을 읽고(바뀌었을 때만, Firestore 읽기 0), **그 규칙표 판정이 '통과'일 때만** 장 시작 뒤 20분 안(시험의 '다음 날 시가' 흉내, 10시 개장일은 10:05~10:20)에 순위 위에서부터 산다.
 - 신호가 7일보다 오래됐거나, 신호 종가 ≠ 토스 전일 종가(0.5% 넘게)면 안 삼 (= 어젯밤 시험이 안 돌아 오래된 신호). 시장 현황판·AI 분석·분위기는 안 본다.
 - 직원 6명 (`protocol.mjs DAILY_SPEC_EMPLOYEES`, 사이트가 /stocks 를 열 때 켠 채 생성): gh52_swing · gh52_swing_nomax · quiet_dip_trend · reversal_week_liquid · shock_dip_liquid · rsi2_dip_ma200. 통과 전엔 '대기'(판단 메모에 판정이 나옴).

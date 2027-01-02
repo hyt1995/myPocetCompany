@@ -1,0 +1,13 @@
+{
+  "id": "buyback_next_open",
+  "name": "자기주식 취득 결정 공시 다음 날 (3일)",
+  "kind": "short",
+  "source": "한국 자사주 매입 공시 효과: J. Risk Financial Manag. 19, 253 (2026, https://mdpi-res.com/d_attachment/jrfm/jrfm-19-00253/article_deploy/jrfm-19-00253.pdf — 한국 상장사 2015~2024 공시 1,005건, 공시일·다음 날·+2일 비정상 수익 유의(다음 날이 가장 큼), +4일부터 사라짐, 주가 안정·주주가치 목적과 PBR 낮은 회사에서 큼, 비용 없음). 목적·PBR 은 공시 목록에 없어 안 거름. 기준값은 시험 전에 정함 (바꾼 횟수 0)",
+  "universe": { "min_value": 1000000000, "min_price": 1000 },
+  "entry": { "all": [
+    { "type": "event", "match": "자기주식취득결정", "days": 1 }
+  ] },
+  "rank": { "by": "value" },
+  "exit": { "tp": 8, "sl": 6, "max_days": 3 },
+  "portfolio": { "max_positions": 10, "max_new_per_day": 3 }
+}

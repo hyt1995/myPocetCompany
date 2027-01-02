@@ -519,6 +519,8 @@ export const DAILY_SPEC_EMPLOYEES = [
   { spec: 'reversal_week_liquid', name: '하루봉: 큰 종목 1주 낙폭 반등', tp: 6, sl: 6, maxDays: 5, desc: '거래대금 큰 종목이 5일 동안 8~25% 빠졌을 때(120일선 위) 다음 날 아침에 사서 +6% / −6% / 5거래일 (한국 단기 반전, KAIST 2024).' },
   { spec: 'shock_dip_liquid', name: '하루봉: 큰 종목 하루 급락 반등', tp: 6, sl: 8, maxDays: 5, desc: '거래대금 큰 종목이 하루 10~25% 빠진 다음 날 아침에 사서 +6% / −8% / 5거래일 (한국 가격 충격 뒤 반전, Lee·Park·Son 2023).' },
   { spec: 'rsi2_dip_ma200', name: '하루봉: 200일선 위 RSI(2) 과매도 반등', tp: 5, sl: 8, maxDays: 5, desc: '200일선 위 종목의 RSI(2)가 10 이하로 떨어진 다음 날 아침에 사서 +5% / −8% / 5거래일 (Connors & Alvarez 2008, 비용 넣은 우리 시험으로 판단).' },
+  // 2027-01-02: 첫 '공시' 규칙표. 신호 = stocklab 이 받은 DART 시장 전체 공시(market_events). DART 키가 없으면 시험이 '자료 없음' → 계속 대기.
+  { spec: 'buyback_next_open', name: '하루봉: 자기주식 취득 결정 공시 다음 날', tp: 8, sl: 6, maxDays: 3, desc: '자기주식 취득 결정(주요사항보고서)을 공시한 종목을 다음 날 아침에 사서 +8% / −6% / 3거래일 (한국 2015~2024 공시 뒤 +2일까지 초과 수익, JRFM 2026).' },
 ];
 export const dailySpecRules = (e) => ({
   universe: { source: 'daily_signal', max: 10, dailySpec: e.spec },

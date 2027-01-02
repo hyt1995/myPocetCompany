@@ -38,8 +38,8 @@ const quotes = new Map([
   ['444444', { price: 8000, base: 8000 }],
 ]);
 
-test('규칙표 6개 = stocklab/specs/daily 파일과 같은 숫자 (목표·손절·보유일·하루 3·동시 10), below_ma 규칙표는 안 옮김', () => {
-  assert.equal(DAILY_SPEC_EMPLOYEES.length, 6);
+test('규칙표 7개 = stocklab/specs/daily 파일과 같은 숫자 (목표·손절·보유일·하루 3·동시 10), below_ma 규칙표는 안 옮김', () => {
+  assert.equal(DAILY_SPEC_EMPLOYEES.length, 7);
   for (const e of DAILY_SPEC_EMPLOYEES) {
     const spec = JSON.parse(readFileSync(new URL(`../../stocklab/specs/daily/${e.spec}.json`, import.meta.url), 'utf8'));
     const r = rules(e.spec);
@@ -52,9 +52,9 @@ test('규칙표 6개 = stocklab/specs/daily 파일과 같은 숫자 (목표·손
     assert.equal(r.sizing.maxPositions, spec.portfolio.max_positions, e.spec);
     assert.equal(r.universe.dailySpec, spec.id);
   }
-  // 사이트가 /stocks 를 열 때 6명이 켠 채 생긴다 (통과 전엔 판단에서 '대기')
+  // 사이트가 /stocks 를 열 때 7명이 켠 채 생긴다 (통과 전엔 판단에서 '대기')
   const add = rosterAdditions([]).filter((m) => m.id.startsWith('stk-daily-'));
-  assert.equal(add.length, 6);
+  assert.equal(add.length, 7);
   assert.ok(add.every((m) => m.active === true && m.rules.universe.source === 'daily_signal'));
   assert.match(describeRules(rules()).join('\n'), /통과.*장 시작 뒤 20분 안/);
 });

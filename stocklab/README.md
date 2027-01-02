@@ -155,6 +155,17 @@ python3 -m stocklab marketdaily        # 코스피·코스닥 보통주 전부 5
 - 두 번째부터는 종목당 최근 1쪽만 받아 몇 분이면 끝. 테마 종목 표(`daily`)·KIS 수집·이벤트는 안 건드림.
 - `market_daily` 가 있으면 `dailybt` 는 그것(시장 전체)으로, 없으면 테마 종목 `daily` 로 시험. 전 종목 5년이면 규칙표 하나에 노트북에서 몇 분, 메모리 약 1.2GB.
 
+**공시 이력 (2027-01-02, '공시 다음 날' 규칙표용 — 예: `buyback_next_open` 자기주식 취득 결정):**
+
+```bash
+grep '^DART_API_KEY' marketwatch/collector/.env >> stocklab/.env   # 시장 현황판과 같은 DART 키 (없으면 marketevents 는 건너뜀)
+python3 -m stocklab marketevents       # DART 시장 전체 주요사항보고서 5년 → market_events 표 (달마다 이어받기, 정정 공시 뺌)
+```
+
+- mpc-stock 자동 실행이 `marketdaily` → `marketevents` → `dailybt` 순서로 돈다. `marketevents` 가 실패해도 과거 시험은 그대로 돌고 '공시' 규칙표만 '자료 없음'.
+- 조건 `{"type": "event", "match": "공시 이름 일부", "days": 1}`: 그날(쉬는 날 공시는 다음 거래일) 받은 공시 → 그날 종가 신호 → 다음 날 시가에 삼. DART 는 시각을 안 줘서 장 뒤 공시도 다음 날 아침에 산 것으로 본다.
+- 한계: 장 운영일 16:30 실행 뒤에 올라온 그날 공시는 그날 밤 '내일 살 후보'에서 빠진다 (과거 시험엔 들어감 → 모의 거래가 시험보다 적을 수 있음).
+
 ```bash
 python3 -m stocklab dailybt                          # specs/daily/*.json 전부
 python3 -m stocklab dailybt stocklab/specs/daily/gh52_swing.json   # 규칙표 하나

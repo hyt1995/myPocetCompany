@@ -324,3 +324,55 @@ def collect_market_daily(conn: sqlite3.Connection, client, years: float, markets
     mark_run(conn, "marketdaily", config.now_kst().isoformat(), f"{len(stocks)}종목 {saved}개 실패 {failed}")
     conn.commit()
     return {"stocks": len(stocks), "saved": saved, "failed": failed}
+
+
+# ---------------------------------------------------------------- 시장 전체 공시 (하루봉 '공시 다음 날' 조건, 2027-01-02)
+
+def collect_market_events(conn: sqlite3.Connection, years: float, types=("B",), lister=None, today: str = None) -> dict:
+    """DART 시장 전체 공시 목록을 market_events 에 받는다 (공시 종류마다 달력 한 달씩, 이어받기).
+    받은 달은 다시 안 받는다 — 다만 받은 날로부터 7일 안에 끝나는 달(이번 달·지난달)은 늦게 올라온 공시가 있을 수 있어 다시 받는다.
+    DART 키가 없으면 건너뛴다 (실패 아님 → 하루봉 시험은 그대로 돌고 '공시' 규칙표만 '자료 없음')."""
+    from .sources import dart
+
+    if lister is None:
+        if not config.DART_API_KEY:
+            log("공시 이력: DART_API_KEY 가 없어 건너뜀 (stocklab/.env 에 한 줄 넣으면 다음 실행부터 받음)")
+            mark_run(conn, "marketevents", config.now_kst().isoformat(), "DART 키 없음")
+            conn.commit()
+            return {"skipped": "no_key", "saved": 0}
+        lister = dart.market_list
+    today = today or config.today_str()
+    start = (datetime.strptime(today, "%Y%m%d") - timedelta(days=int(365 * years))).strftime("%Y%m%d")
+    saved = months = 0
+    error = None
+    for ty in types:
+        for bgn, end in dart.month_chunks(start, today):
+            row = conn.execute("SELECT at FROM market_event_months WHERE ty=? AND bgn=? AND end=?", (ty, bgn, end)).fetchone()
+            if row and end < (datetime.strptime(row["at"], "%Y%m%d") - timedelta(days=7)).strftime("%Y%m%d"):
+                continue
+            try:
+                items = lister(ty, bgn, end)
+            except Exception as e:  # 하루 호출 한도(020)·네트워크 → 받은 데까지 두고 다음 실행에 이어서
+                error = str(e)[:200]
+                log(f"공시 이력 {ty} {bgn}~{end} 실패 (다음에 이어서): {error}")
+                break
+            rows = []
+            for it in items:
+                code = str(it.get("stock_code") or "").strip()
+                name = str(it.get("report_nm") or "").strip()
+                if len(code) != 6 or not code.isdigit() or not name or name.startswith("["):  # 비상장·정정 공시([기재정정] 등) 빼기
+                    continue
+                rows.append((it.get("rcept_no"), code, it.get("corp_name"), it.get("corp_cls"), name, it.get("rcept_dt"), ty))
+            conn.executemany("INSERT OR REPLACE INTO market_events (rcept_no,code,corp_name,corp_cls,report_nm,rcept_dt,ty) VALUES (?,?,?,?,?,?,?)", rows)
+            conn.execute("INSERT OR REPLACE INTO market_event_months (ty,bgn,end,rows,at) VALUES (?,?,?,?,?)", (ty, bgn, end, len(rows), today))
+            conn.commit()
+            saved += len(rows)
+            months += 1
+        if error:
+            break
+    total = conn.execute("SELECT COUNT(*) n, MIN(rcept_dt) lo, MAX(rcept_dt) hi FROM market_events").fetchone()
+    note = f"이번에 {months}달 {saved}개 · 전체 {total['n']}개 ({total['lo']}~{total['hi']})" + (f" · 멈춤: {error}" if error else "")
+    log("공시 이력: " + note)
+    mark_run(conn, "marketevents", config.now_kst().isoformat(), note)
+    conn.commit()
+    return {"saved": saved, "months": months, "total": total["n"], "error": error}

@@ -38,7 +38,7 @@ AI 부서들이 일하고, 사장님은 폰으로 확인·지시하는 1인 회�
   수혜주 반응 기록(12/27, `stocktrade/react.mjs`, 판단에 안 씀): 대장이 +5% 에 닿은 테마의 수혜주 전부를 장 끝까지 하루 기록 `react` 칸에 → 디지스트 0-D.
   사는 순간(선택) `entry.setup: orb` = 시가 범위 돌파 (토스 1분봉 → 5분봉, day-trader-skill-kr 진입 타이머를 옮긴 `stocktrade/setups.mjs`, 출처 `stocktrade/THIRD_PARTY_NOTICES.md`).
   `entry.setup: vwap` = VWAP 자리 확인 (최근 5분봉 종가가 그날 VWAP 위·`vwapMaxPct`% 이하, 12/28) — 대조군·테마 대장주 단타의 쌍둥이 2명, 디지스트 0-E 쌍둥이 vs 원본.
-  판단 시간은 토스 장 운영 정보(장 시작 5분 뒤~끝 15분 전, 10시 개장일 포함, `stocktrade/daywork.mjs`). 장 운영일 16:30 뒤 하루 한 번 `python3 -m stocklab marketdaily`→`dailybt` 자동 실행 (`worker/src/dailyjob.js`, 디지스트 0-2-하루봉, 12/30).
+  판단 시간은 토스 장 운영 정보(장 시작 5분 뒤~끝 15분 전, 10시 개장일 포함, `stocktrade/daywork.mjs`). 장 운영일 16:30 뒤 하루 한 번 `python3 -m stocklab marketdaily`→`marketevents`(DART 공시 이력, 1/2)→`dailybt` 자동 실행 (`worker/src/dailyjob.js`, 디지스트 0-2-하루봉, 12/30).
   하루봉 신호 직원(`universe.source: daily_signal` + `dailySpec`, 1/1): stocklab 하루봉 과거 시험이 남기는 `stocklab/data/report/dailybt_signals.json` 의 어제 종가 신호를 그 규칙표 판정이 '통과'일 때만 장 시작 뒤 20분 안에 산다 (통과 전엔 대기, `DAILY_SPEC_EMPLOYEES`).
   퇴사는 `protocol.mjs` `ROSTER_RETIRE` (사이트가 /stocks 를 열 때 한 번 끔, 규칙표·기록 그대로).
   직원은 실제 주문을 내지 않는다. 테스트 `npm run test:stocktrade`.

@@ -8,6 +8,7 @@
   backfill        5년치 일봉·공시 → 이벤트 → 최근 1년 이벤트 날 분봉 (오래 걸려요, 중간에 끊겨도 다시 실행하면 이어서)
   bigkinds FILE.. 빅카인즈에서 내려받은 과거 뉴스 엑셀 가져오기
   marketdaily     코스피·코스닥 보통주 전부 5년 일봉 (토스증권 키, 하루봉 과거 시험용. 30분~1시간, 끊기면 다시 하면 이어서)
+  marketevents    시장 전체 DART 공시 5년 (주요사항보고서 — 자기주식 취득 결정 등, 하루봉 '공시 다음 날' 조건용. DART 키 없으면 건너뜀)
 
 매일 (장 마감 후, crontab 으로 자동):
   daily           최근 일봉·공시·분봉·네이버 뉴스 → 이벤트 다시 계산 → 보고서
@@ -118,6 +119,10 @@ def cmd_marketdaily(args, conn):
     collect.collect_market_daily(conn, Client(), args.years, limit=args.limit)
 
 
+def cmd_marketevents(args, conn):
+    collect.collect_market_events(conn, args.years, types=tuple(t for t in args.types.split(",") if t))
+
+
 def cmd_dailybt(args, conn):
     dailybt_run.build(conn, config.DATA_DIR / "report", args.specs)
 
@@ -159,6 +164,8 @@ def main(argv=None):
         sub.add_parser(name, parents=[common])
     md = sub.add_parser("marketdaily", parents=[common])
     md.add_argument("--limit", type=int, default=0, help="앞에서 N종목만 (시험용, 기본 전부)")
+    me = sub.add_parser("marketevents", parents=[common])
+    me.add_argument("--types", default="B", help="DART 공시 종류 (쉼표, 기본 B = 주요사항보고서)")
     db_ = sub.add_parser("dailybt", parents=[common])
     db_.add_argument("specs", nargs="*", help="규칙표 JSON 파일 (없으면 stocklab/specs/daily/*.json 전부)")
     b = sub.add_parser("bigkinds", parents=[common])

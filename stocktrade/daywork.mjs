@@ -30,6 +30,8 @@ export const DAILYBT_LAST_START_MIN = 23 * 60;
 export const DAILYBT_RETRY_MS = 3 * 3600_000;
 export const DAILYBT_STEPS = [
   { name: 'marketdaily', args: ['-m', 'stocklab', 'marketdaily'], timeoutMs: 150 * 60_000, what: '전 종목 일봉 받기 (토스, 이어받기)' },
+  // 2027-01-02: DART 시장 전체 공시 (주요사항보고서, '공시 다음 날' 규칙표용). 키가 없으면 stocklab 이 건너뛰고(성공), 실패해도 과거 시험은 그대로 돈다 (optional).
+  { name: 'marketevents', args: ['-m', 'stocklab', 'marketevents'], timeoutMs: 60 * 60_000, optional: true, what: 'DART 공시 이력 받기 (이어받기, 키 없으면 건너뜀)' },
   { name: 'dailybt', args: ['-m', 'stocklab', 'dailybt'], timeoutMs: 90 * 60_000, what: '하루봉 과거 시험 (stocklab/specs/daily 전부)' },
 ];
 
